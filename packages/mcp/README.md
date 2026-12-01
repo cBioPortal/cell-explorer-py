@@ -52,11 +52,13 @@ Over HTTP one process can serve two addresses:
   metadata names Cell Explorer (`<CELL_EXPLORER_URL>/api/oauth`) as the
   authorization server.
 
-The protected-resource metadata (RFC 9728) is served at the **host root**, path
-inserted: `/.well-known/oauth-protected-resource<MCP_SIGNED_IN_HTTP_PATH>`
-(e.g. `/.well-known/oauth-protected-resource/signed-in/mcp`). Clients find it
-through the `WWW-Authenticate` challenge, so a reverse proxy in front of the
-server must route that path to the MCP Service too, not just the MCP paths.
+The protected-resource metadata (RFC 9728) is served at the **host root**, at
+`/.well-known/oauth-protected-resource` followed by the path of `MCP_PUBLIC_URL`.
+For `MCP_PUBLIC_URL=https://mcp.cbioportal.org/cell-explorer/signed-in/mcp` that
+is `/.well-known/oauth-protected-resource/cell-explorer/signed-in/mcp`. Clients
+find it through the `WWW-Authenticate` challenge, so a reverse proxy in front of
+the server must route that path to the MCP Service unchanged (without stripping
+a prefix), not just the MCP paths.
 
 Add one address to a client, not both: the signed-in address also serves every
 public dataset.
