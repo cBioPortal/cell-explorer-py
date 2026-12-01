@@ -228,6 +228,8 @@ async def test_copy_from_sqlite(sqlite_url, migrated_url):
     assert counts == {
         "datasources": 1, "collections": 1, "datasets": 1, "dataset_metadata": 1,
         "chat_threads": 1, "chat_messages": 1, "chat_feedback": 1, "chat_usage": 0,
+        "oauth_clients": 0, "mcp_resources": 0, "oauth_pending_authorizations": 0,
+        "oauth_grants": 0, "oauth_codes": 0, "oauth_tokens": 0,
     }
 
     target = create_engine(migrated_url)
