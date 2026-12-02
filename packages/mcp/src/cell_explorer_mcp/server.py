@@ -51,8 +51,12 @@ approximates the group's markers versus all cells. It does not compare two
 groups. Differential expression is not offered: to compare candidate genes
 across groups use gene_expression with group_by (means and fractions, no
 statistics), and for a marker or differential analysis point users to the
-dataset page ({queries.UI_URL}/view?dataset=<slug>), where the chat assistant
-can compare groups if chat is enabled for that dataset.
+dataset page, where the chat assistant can compare groups if chat is enabled
+for that dataset.
+
+Datasets and collections carry a "url" to their Cell Explorer page
+(list_datasets, get_dataset_info, list_collections). Link to it as given;
+never build one.
 """
 
 catalog = CatalogClient(os.getenv("CELL_EXPLORER_API_URL", DEFAULT_API_URL))
@@ -151,7 +155,8 @@ async def list_datasets(
     collection: Annotated[str | None, Field(description="Only datasets in this collection slug.")] = None,
     query: Annotated[str | None, Field(description="Case-insensitive text filter on slug, name and description.")] = None,
 ) -> dict[str, Any]:
-    """List public Cell Explorer datasets with their size and collection."""
+    """List public Cell Explorer datasets with their size, collection, and
+    Cell Explorer page (url). Link to that url as given."""
     api_token = _api_token()
     datasets = await catalog.list_datasets(api_token=api_token)
     q = query.lower() if query else None
@@ -171,6 +176,7 @@ async def list_datasets(
             "description": d.get("description"),
             # Slug only; list_collections and get_dataset_info carry the details.
             "collection": _collection_slug(d),
+            "url": queries.dataset_url(d["slug"]),
             "n_cells": metadata.get("n_obs"),
             "n_genes": metadata.get("n_vars"),
         })
@@ -178,21 +184,25 @@ async def list_datasets(
 
 
 async def list_collections() -> dict[str, Any]:
-    """List dataset collections (groups of related datasets, e.g. from one study)."""
+    """List dataset collections (groups of related datasets, e.g. from one study),
+    each with its Cell Explorer page (url)."""
     collections = await catalog.list_collections(api_token=_api_token())
     keys = ("slug", "name", "description", "dataset_count", "publication_citation",
             "publication_url", "source_url", "license_name")
     return {
         "n_collections": len(collections),
-        "collections": [{k: c.get(k) for k in keys if c.get(k) is not None} for c in collections],
+        "collections": [
+            {**{k: c.get(k) for k in keys if c.get(k) is not None}, "url": queries.collection_url(c["slug"])}
+            for c in collections
+        ],
     }
 
 
 async def get_dataset_info(dataset: DatasetSlug) -> dict[str, Any]:
     """Dataset overview: cell and gene counts, obs (cell metadata) columns with
-    types and number of distinct values, var columns, embeddings, and the
-    columns with precomputed group statistics. Use obs_column_values for a
-    column's values."""
+    types and number of distinct values, var columns, embeddings, the
+    columns with precomputed group statistics, and the dataset's Cell Explorer
+    page (url). Use obs_column_values for a column's values."""
     ds, entry = await _open(dataset)
     return await _run(queries.dataset_info(ds, entry))
 
@@ -245,7 +255,8 @@ async def obs_column_values(
 
 SIGNED_IN_DESCRIPTIONS = {
     "list_datasets": "List the Cell Explorer datasets you can access (public ones and the"
-                     " private ones your account may open) with their size and collection.",
+                     " private ones your account may open) with their size, collection, and"
+                     " Cell Explorer page (url). Link to that url as given.",
 }
 
 TOOLS = (

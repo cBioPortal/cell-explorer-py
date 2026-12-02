@@ -9,7 +9,7 @@ import pytest_asyncio
 from fastmcp import Client
 from fastmcp.exceptions import ToolError
 
-from cell_explorer_mcp import server
+from cell_explorer_mcp import queries, server
 from cell_explorer_mcp.zarr_cache import DatasetCache
 
 from conftest import stub_catalog
@@ -54,9 +54,24 @@ async def test_list_datasets_reports_collection_slug(client):
     assert by_slug["pbmc3k"]["collection"] is None
 
 
+async def test_list_datasets_links_each_dataset_page(client):
+    result = (await client.call_tool("list_datasets", {})).data
+    by_slug = {d["slug"]: d for d in result["datasets"]}
+    assert by_slug["pbmc3k"]["url"] == f"{queries.UI_URL}/view?dataset=pbmc3k"
+    assert by_slug["strata-tiny"]["url"] == f"{queries.UI_URL}/view?dataset=strata-tiny"
+
+
+async def test_get_dataset_info_links_the_dataset_page(client):
+    result = (await client.call_tool("get_dataset_info", {"dataset": "pbmc3k"})).data
+    assert result["url"] == f"{queries.UI_URL}/view?dataset=pbmc3k"
+
+
 async def test_list_collections(client):
     result = (await client.call_tool("list_collections", {})).data
-    assert result["collections"] == [{"slug": "fixtures", "name": "Fixtures", "dataset_count": 1}]
+    assert result["collections"] == [{
+        "slug": "fixtures", "name": "Fixtures", "dataset_count": 1,
+        "url": f"{queries.UI_URL}/collections/fixtures",
+    }]
 
 
 async def test_gene_expression_tool(client):
@@ -102,8 +117,14 @@ def test_instructions_link_to_the_configured_cell_explorer():
     code = "from cell_explorer_mcp import server; print(server.mcp.instructions)"
     out = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, check=True).stdout
     assert "(https://btc.example.org)" in out
-    assert "(https://btc.example.org/view?dataset=<slug>)" in out
     assert "cbioportal.org" not in out
+
+
+def test_instructions_link_pages_by_their_url_field():
+    text = " ".join(server.mcp.instructions.split())
+    assert "Datasets and collections carry a \"url\" to their Cell Explorer page" in text
+    assert "never build one" in text
+    assert "view?dataset=<slug>" not in text
 
 
 def test_instructions_explain_scaled_data_and_differential_expression():
@@ -120,3 +141,10 @@ async def test_top_genes_description_is_not_a_group_comparison(client):
     description = " ".join(tools["top_genes"].description.split())
     assert "on scaled data the ranking approximates the group's markers versus all cells" in description
     assert "Not a comparison between two groups." in description
+
+
+async def test_tool_descriptions_point_to_the_page_url(client):
+    # Some clients drop server instructions; tool descriptions always reach the model.
+    tools = {t.name: " ".join(t.description.split()) for t in await client.list_tools()}
+    for name in ("list_datasets", "get_dataset_info", "list_collections"):
+        assert "Cell Explorer page (url)" in tools[name], name

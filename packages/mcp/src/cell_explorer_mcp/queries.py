@@ -138,6 +138,7 @@ async def dataset_info(ds: OpenDataset, entry: dict[str, Any]) -> dict[str, Any]
         "name": entry.get("name"),
         "description": entry.get("description"),
         "collection": entry.get("collection"),
+        "url": dataset_url(ds.slug),
         "n_cells": ds.n_obs,
         "n_genes": ds.n_vars,
         "gene_symbol_column": await ds.symbol_column(),
@@ -349,6 +350,11 @@ def _unknown_column(ds: OpenDataset, name: str) -> QueryError:
 def dataset_url(slug: str) -> str:
     """The dataset's page in the Cell Explorer UI (the frontend's /view route)."""
     return f"{UI_URL}/view?dataset={quote(slug, safe='')}"
+
+
+def collection_url(slug: str) -> str:
+    """The collection's page in the Cell Explorer UI (the frontend's /collections route)."""
+    return f"{UI_URL}/collections/{quote(slug, safe='')}"
 
 
 def _too_many_values(ds: OpenDataset, name: str, n_values: int) -> QueryError:
