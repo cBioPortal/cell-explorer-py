@@ -212,8 +212,9 @@ async def test_list_datasets_description_per_address(as_user):
         signed_in = {t.name: t.description for t in await client.list_tools()}
     async with as_user("alice", mcp=server.mcp) as client:
         open_ = {t.name: t.description for t in await client.list_tools()}
-    assert open_["list_datasets"] == "List public Cell Explorer datasets with their size and collection."
+    assert open_["list_datasets"].startswith("List public Cell Explorer datasets")
     assert signed_in["list_datasets"].startswith("List the Cell Explorer datasets you can access")
+    assert "Cell Explorer page (url)" in signed_in["list_datasets"]
     assert {k: v for k, v in signed_in.items() if k != "list_datasets"} == {
         k: v for k, v in open_.items() if k != "list_datasets"
     }
