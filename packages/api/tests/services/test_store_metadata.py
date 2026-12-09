@@ -17,7 +17,7 @@ pytestmark = pytest.mark.asyncio(loop_scope="session")
 
 async def _extract(base_url: str, name: str):
     store = await ZarrStore.open(f"{base_url}/{name}")
-    return await extract_store_metadata(store)
+    return await extract_store_metadata(store, f"{base_url}/{name}")
 
 
 async def test_extracts_shape_from_v3_store(zarr_server):
@@ -166,7 +166,7 @@ async def test_strata_summary_empty_without_strata(zarr_server):
     assert md.strata == {"schema_version": None, "atomic": None, "coarse": []}
 
 
-async def test_strata_read_failure_is_none(zarr_server, monkeypatch):
+async def test_strata_read_failure_is_none(zarr_server, monkeypatch, caplog):
     from zarr_access import StrataStore
 
     async def boom(cls, zarr_store):
@@ -176,3 +176,4 @@ async def test_strata_read_failure_is_none(zarr_server, monkeypatch):
     md = await _extract(zarr_server, "strata_v3.zarr")
     assert md.n_obs == 12
     assert md.strata is None
+    assert "strata_v3.zarr" in caplog.text

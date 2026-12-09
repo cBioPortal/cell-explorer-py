@@ -57,7 +57,7 @@ async def harvest_dataset_metadata(
 
     try:
         zarr_store = await ZarrStore.open(url, headers=headers)
-        metadata = await extract_store_metadata(zarr_store)
+        metadata = await extract_store_metadata(zarr_store, url)
     except Exception as exc:
         logger.warning("metadata harvest failed for dataset %s: %s", dataset.slug, exc)
         message = f"{type(exc).__name__}: {exc}"

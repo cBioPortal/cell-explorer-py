@@ -194,7 +194,7 @@ async def _harvest_obs_facets(
     return facets
 
 
-async def _strata_summary(zarr_store: ZarrStore) -> dict | None:
+async def _strata_summary(zarr_store: ZarrStore, source: str | None = None) -> dict | None:
     """Summarise uns/strata from group attrs, or None when it cannot be read.
 
     A failure here costs only the strata summary, never the harvest.
@@ -221,15 +221,15 @@ async def _strata_summary(zarr_store: ZarrStore) -> dict | None:
                 continue
         return {"schema_version": strata.schema_version(), "atomic": atomic, "coarse": coarse}
     except Exception as exc:
-        logger.warning("strata summary failed: %s", exc)
+        logger.warning("strata summary failed for %s: %s", source or "unknown store", exc)
         return None
 
 
-async def extract_store_metadata(zarr_store: ZarrStore) -> StoreMetadata:
+async def extract_store_metadata(zarr_store: ZarrStore, source: str | None = None) -> StoreMetadata:
     """Read catalog-facing metadata from an open store.
 
     Raises whatever AnnDataStore.open raises for a store that is not a
-    readable AnnData store.
+    readable AnnData store. ``source`` (the store URL) only labels log lines.
     """
     anndata = await AnnDataStore.open(zarr_store)
     x_encoding, x_dtype = await _x_encoding_and_dtype(zarr_store)
@@ -247,5 +247,5 @@ async def extract_store_metadata(zarr_store: ZarrStore) -> StoreMetadata:
         x_dtype=x_dtype,
         x_encoding=x_encoding,
         obs_facets=obs_facets,
-        strata=await _strata_summary(zarr_store),
+        strata=await _strata_summary(zarr_store, source),
     )
