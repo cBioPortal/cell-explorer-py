@@ -142,6 +142,21 @@ class DatasetUpdate(BaseModel):
     collection_id: str | None = None
 
 
+class StrataTableSummary(BaseModel):
+    axes: list[str]
+    n_strata: int
+
+
+class CoarseStrataTableSummary(StrataTableSummary):
+    slug: str
+
+
+class StrataSummary(BaseModel):
+    schema_version: str | None
+    atomic: StrataTableSummary | None
+    coarse: list[CoarseStrataTableSummary]
+
+
 class DatasetMetadataAdminResponse(BaseModel):
     """Harvested store metadata, including harvest bookkeeping.
 
@@ -157,6 +172,7 @@ class DatasetMetadataAdminResponse(BaseModel):
     layers: list[str]
     x_dtype: str | None
     x_encoding: str | None
+    strata: StrataSummary | None = None
     fetched_at: datetime | None
     last_attempt_at: datetime
     status: str
@@ -245,6 +261,7 @@ def _dataset_to_admin_response(
                 layers=metadata.layers,
                 x_dtype=metadata.x_dtype,
                 x_encoding=metadata.x_encoding,
+                strata=metadata.strata,
                 fetched_at=metadata.fetched_at,
                 last_attempt_at=metadata.last_attempt_at,
                 status=metadata.status,

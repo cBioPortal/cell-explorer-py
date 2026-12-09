@@ -140,6 +140,10 @@ class DatasetMetadata(SQLModel, table=True):
     layers: list[str] = Field(default_factory=list, sa_column=Column(JSON))
     x_dtype: str | None = Field(default=None)
     x_encoding: str | None = Field(default=None)
+    # Strata summary. NULL = unknown (never harvested with this column, or the
+    # strata read failed); {"schema_version": None, "atomic": None, "coarse": []}
+    # = harvested, no strata.
+    strata: dict | None = Field(default=None, sa_column=Column(JSON, nullable=True))
     fetched_at: datetime | None = Field(default=None)
 
     # --- last attempt ---

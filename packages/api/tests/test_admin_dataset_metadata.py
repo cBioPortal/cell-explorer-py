@@ -178,3 +178,21 @@ async def test_update_unrelated_field_does_not_reharvest(app_with_datasource):
         )
     assert res.status_code == 200
     assert res.json()["metadata"]["last_attempt_at"] == attempted_at
+
+
+async def test_admin_list_includes_strata(app_with_datasource):
+    app, datasource_id = app_with_datasource
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        res = await client.post(
+            "/api/admin/datasets",
+            json=_create_payload(datasource_id, "strata_v3.zarr", slug="strata"),
+            headers=AUTH_HEADER,
+        )
+        assert res.status_code == 201
+        listing = await client.get("/api/admin/datasets", headers=AUTH_HEADER)
+    strata = listing.json()["datasets"][0]["metadata"]["strata"]
+    assert strata == {
+        "schema_version": "1.0",
+        "atomic": {"axes": ["cell_type", "tissue"], "n_strata": 4},
+        "coarse": [{"slug": "cell_type", "axes": ["cell_type"], "n_strata": 2}],
+    }

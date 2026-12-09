@@ -215,3 +215,52 @@ async def test_clear_stale_values_clears_obs_facets(zarr_server):
 
     assert row.obs_facets == {}
     assert row.n_obs is None
+
+
+async def test_stores_strata_on_success(zarr_server):
+    engine, dataset_id = await _engine_with_dataset()
+    datasource = _datasource(zarr_server)
+    outcome = await harvest_dataset_metadata(_dataset(datasource, "strata_v3.zarr"), datasource)
+
+    async with AsyncSession(engine) as session:
+        await store_harvest_result(session, dataset_id, outcome)
+        await session.commit()
+        row = (await session.exec(select(DatasetMetadata))).one()
+
+    assert row.strata["atomic"] == {"axes": ["cell_type", "tissue"], "n_strata": 4}
+    assert row.strata["coarse"][0]["slug"] == "cell_type"
+
+
+async def test_failed_harvest_preserves_strata(zarr_server):
+    engine, dataset_id = await _engine_with_dataset()
+    datasource = _datasource(zarr_server)
+    good = await harvest_dataset_metadata(_dataset(datasource, "strata_v3.zarr"), datasource)
+    bad = await harvest_dataset_metadata(_dataset(datasource, "gone.zarr"), datasource)
+
+    async with AsyncSession(engine) as session:
+        await store_harvest_result(session, dataset_id, good)
+        await session.commit()
+        await store_harvest_result(session, dataset_id, bad)
+        await session.commit()
+        session.expire_all()
+        row = (await session.exec(select(DatasetMetadata))).one()
+
+    assert row.status == "error"
+    assert row.strata["schema_version"] == "1.0"
+
+
+async def test_clear_stale_values_clears_strata(zarr_server):
+    engine, dataset_id = await _engine_with_dataset()
+    datasource = _datasource(zarr_server)
+    good = await harvest_dataset_metadata(_dataset(datasource, "strata_v3.zarr"), datasource)
+    bad = await harvest_dataset_metadata(_dataset(datasource, "gone.zarr"), datasource)
+
+    async with AsyncSession(engine) as session:
+        await store_harvest_result(session, dataset_id, good)
+        await session.commit()
+        await store_harvest_result(session, dataset_id, bad, clear_stale_values=True)
+        await session.commit()
+        session.expire_all()
+        row = (await session.exec(select(DatasetMetadata))).one()
+
+    assert row.strata is None
