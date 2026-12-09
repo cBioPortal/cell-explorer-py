@@ -263,3 +263,23 @@ async def test_find_coarse_covering(strata_store):
     assert find_coarse_covering(strata_store, ["cell_type"]) == "cell_type"
     # No coarse covers ['donor']
     assert find_coarse_covering(strata_store, ["donor"]) is None
+
+
+async def test_schema_version_atomic(strata_store):
+    assert strata_store.schema_version() == "1.0"
+
+
+async def test_schema_version_no_strata_is_none(no_strata_store):
+    assert no_strata_store.schema_version() is None
+
+
+def test_schema_version_coarse_only():
+    store = StrataStore(
+        None,
+        atomic_axes=None,
+        atomic_strata_count=None,
+        coarse_axes_map={"cell_type": ["cell_type"]},
+        coarse_strata_count_map={"cell_type": 3},
+        schema_version="2.0",
+    )
+    assert store.schema_version() == "2.0"
