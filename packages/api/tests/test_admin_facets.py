@@ -64,3 +64,22 @@ def test_counts_datasets_carrying_each_column(seeded_app):
 def test_requires_admin_auth(seeded_app):
     # require_admin returns 403 for a missing credential in this codebase.
     assert TestClient(seeded_app).get("/api/admin/facets/unmapped").status_code == 403
+
+
+def test_facet_definitions_lists_all(seeded_app):
+    from cell_explorer_api.services.facets import FACET_DEFINITIONS
+
+    res = TestClient(seeded_app).get("/api/admin/facets/definitions", headers=AUTH_HEADER)
+    assert res.status_code == 200
+    facets = res.json()["facets"]
+    assert facets[0] == {
+        "key": "tissue",
+        "label": "Tissue",
+        "order": 10,
+        "columns": ["tissue", "organ", "tissue_site"],
+    }
+    assert len(facets) == len(FACET_DEFINITIONS)
+
+
+def test_facet_definitions_requires_admin(seeded_app):
+    assert TestClient(seeded_app).get("/api/admin/facets/definitions").status_code == 403
