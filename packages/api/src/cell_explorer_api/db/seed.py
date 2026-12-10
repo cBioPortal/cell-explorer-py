@@ -1,13 +1,24 @@
 """Seed the database with sample datasources and datasets for development."""
 
 import asyncio
+import importlib.util
+from pathlib import Path
 
 from sqlalchemy.ext.asyncio import create_async_engine
-from sqlmodel import SQLModel
+from sqlmodel import SQLModel, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from cell_explorer_api.config import Settings
-from cell_explorer_api.db.models import Dataset, Datasource, DatasourceType
+from cell_explorer_api.db.models import Dataset, Datasource, DatasourceType, Filter
+
+
+def _seed_filters():
+    """The default filters, as the migration that creates the table seeds them."""
+    path = Path(__file__).parents[3] / "alembic/versions/e3a9c7f1b2d4_add_filters_table.py"
+    spec = importlib.util.spec_from_file_location("filters_migration", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.SEED_FILTERS
 
 
 async def seed(database_url: str) -> None:
@@ -18,6 +29,12 @@ async def seed(database_url: str) -> None:
         await conn.run_sync(SQLModel.metadata.create_all)
 
     async with AsyncSession(engine) as session:
+        # create_all skips the migration, so add the default filters here.
+        if (await session.exec(select(Filter))).first() is None:
+            for key, label, order, canonical, suggested in _seed_filters():
+                session.add(Filter(key=key, label=label, order=order,
+                                   canonical=canonical, suggested=suggested))
+
         # Public datasource — dev server serving zarr stores without auth
         public_dev = Datasource(
             name="Local Dev Server",
