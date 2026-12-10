@@ -97,3 +97,24 @@ def test_put_facet_columns_does_not_harvest(seeded_app, monkeypatch):
 
     monkeypatch.setattr("cell_explorer_api.routes.admin.harvest_and_store", boom)
     assert _put(seeded_app, "full", {"tissue": "cell_type"}).status_code == 200
+
+
+def test_put_clears_mapping_without_column_facts(seeded_app):
+    res = _put(seeded_app, "empty", {})
+    assert res.status_code == 200
+    assert res.json()["facet_columns"] == {}
+
+
+def test_put_blocks_filter_without_column_facts(seeded_app):
+    res = _put(seeded_app, "empty", {"disease": None})
+    assert res.status_code == 200
+    assert res.json()["facet_columns"] == {"disease": None}
+    listed = TestClient(seeded_app).get("/api/admin/datasets", headers=AUTH_HEADER).json()
+    empty = next(d for d in listed["datasets"] if d["slug"] == "empty")
+    assert empty["facet_columns"] == {"disease": None}
+
+
+def test_put_rejects_null_facet_columns(seeded_app):
+    res = _put(seeded_app, "full", None)
+    assert res.status_code == 422
+    assert res.json()["detail"] == "facet_columns must be an object"

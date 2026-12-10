@@ -575,6 +575,8 @@ async def update_dataset(
             updates["default_view"] = validate_default_view(updates["default_view"])
         except DefaultViewError as exc:
             raise HTTPException(status_code=422, detail=f"invalid default_view: {exc}")
+    if "facet_columns" in updates and updates["facet_columns"] is None:
+        raise HTTPException(status_code=422, detail="facet_columns must be an object")
     if updates.get("facet_columns") is not None:
         metadata_row = (
             await db.exec(

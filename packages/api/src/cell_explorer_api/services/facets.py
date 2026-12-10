@@ -106,14 +106,14 @@ def validate_facet_columns(
 ) -> dict[str, str | None]:
     """Check a facet_columns mapping against the dataset's harvested columns.
 
-    A null value is always allowed (it switches the filter off). A column name
-    must be an eligible column of the latest successful harvest, and may feed
-    only one filter. Returns a new dict, safe to assign to the dataset.
+    A null value is always allowed (it switches the filter off), even before any
+    harvest. A column name needs recorded column facts, must be an eligible
+    column of the latest successful harvest, and may feed only one filter. Returns a new dict, safe to assign to the dataset.
     """
     for key in value:
         if key not in FACET_KEYS:
             raise FacetMappingError(f"unknown filter: {key}")
-    if not obs_facets:
+    if any(c is not None for c in value.values()) and not obs_facets:
         raise FacetMappingError("refresh this dataset's metadata first")
     eligible = {c.name for c in column_facts(obs_facets) if is_eligible(c.name, c.dtype, c.cardinality)}
     seen: set[str] = set()
