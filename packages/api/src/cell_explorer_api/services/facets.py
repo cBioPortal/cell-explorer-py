@@ -76,12 +76,14 @@ def resolve_dataset_facets(
     """Map column name -> facet key for one dataset; at most one column per filter.
 
     Only the enabled filters are passed in; mapping keys of any other filter
-    are ignored.
+    do not tag, but auto never takes a column any mapping key is set to (a
+    turned-off filter still holds its column).
     """
     by_name = {c.name: c for c in columns}
     overrides = facet_columns or {}
     result: dict[str, str] = {}
     taken: set[str] = set()
+    held = {column for column in overrides.values() if column is not None}
 
     for definition in definitions:
         if definition.key not in overrides:
@@ -93,7 +95,7 @@ def resolve_dataset_facets(
             taken.add(facts.name)
 
     for definition in definitions:
-        if definition.key in overrides or definition.canonical in taken:
+        if definition.key in overrides or definition.canonical in taken | held:
             continue
         facts = by_name.get(definition.canonical)
         if facts is None:

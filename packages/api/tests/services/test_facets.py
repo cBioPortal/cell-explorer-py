@@ -76,6 +76,15 @@ def test_a_definition_not_passed_tags_nothing():
     assert resolve_dataset_facets(cols, {}, without_disease) == {}
     assert resolve_dataset_facets(cols, {"disease": "condition"}, without_disease) == {}
 
+def test_auto_skips_a_column_a_turned_off_filter_holds():
+    # Disease is off but still set to `cell_type`: Cell type's auto must not take it,
+    # matching the admin picker, which shows the column as used by Disease (off).
+    without_disease = tuple(d for d in DEFS if d.key != "disease")
+    cols = [cat("cell_type"), cat("tissue")]
+    assert resolve_dataset_facets(cols, {"disease": "cell_type"}, without_disease) == {
+        "tissue": "tissue",
+    }
+
 
 # --- validate_facet_columns ---
 
