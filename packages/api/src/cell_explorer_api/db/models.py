@@ -98,6 +98,12 @@ class Dataset(SQLModel, table=True):
     anonymous_chat: bool = Field(default=False)
     # MCP clients may read this dataset when it is private (roles still apply).
     mcp_enabled: bool = Field(default=False)
+    # Per-dataset catalogue filter column choices: key absent = auto, string =
+    # that obs column, null = none (filter blocked).
+    facet_columns: dict = Field(
+        default_factory=dict,
+        sa_column=Column(JSON, nullable=False, server_default="{}"),
+    )
     created_at: datetime = Field(default_factory=utcnow)
     updated_at: datetime = Field(default_factory=utcnow)
 
