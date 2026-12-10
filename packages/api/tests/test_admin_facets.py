@@ -61,7 +61,7 @@ def test_counts_datasets_carrying_each_column(seeded_app):
     assert names["seurat_clusters"] == 2
 
 
-def test_unmapped_respects_facet_columns(app, seeded_app):
+def test_unmapped_respects_facet_columns(seeded_app):
     import asyncio
 
     from sqlmodel import select
