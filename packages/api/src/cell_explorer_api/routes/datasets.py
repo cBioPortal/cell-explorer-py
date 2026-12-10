@@ -1,5 +1,6 @@
 """Dataset discovery endpoints."""
 
+from collections.abc import Mapping
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -19,7 +20,7 @@ from cell_explorer_api.services.credentials import (
     cookie_domain,
     mint_credentials,
 )
-from cell_explorer_api.services.facets import resolve_facet
+from cell_explorer_api.services.facets import ColumnFacts, resolve_dataset_facets
 
 router = APIRouter(tags=["datasets"])
 
@@ -96,11 +97,13 @@ class DatasetAccessDenied(BaseModel):
     name: str
 
 
-def _obs_columns_response(metadata: DatasetMetadata) -> list[ObsColumnInfo]:
+def _obs_columns_response(
+    metadata: DatasetMetadata, facet_columns: Mapping[str, str | None] | None
+) -> list[ObsColumnInfo]:
     """Resolve stored facets into described columns.
 
     Stored data is keyed by the real column name and carries no interpretation.
-    The canonical facet is attached here, at read time, so correcting a mapping
+    The facet tags are attached here, at read time, so correcting a mapping
     takes effect on the next request rather than requiring a re-harvest.
 
     Falls back to the bare column list for rows harvested before facets existed,
@@ -108,17 +111,25 @@ def _obs_columns_response(metadata: DatasetMetadata) -> list[ObsColumnInfo]:
     """
     facets = metadata.obs_facets or {}
     if not facets:
+        names = list(metadata.obs_columns or [])
+        tags = resolve_dataset_facets(
+            [ColumnFacts(name, None, None) for name in names], facet_columns
+        )
         return [
-            ObsColumnInfo(name=name, dtype="string", facet=resolve_facet(name))
-            for name in (metadata.obs_columns or [])
+            ObsColumnInfo(name=name, dtype="string", facet=tags.get(name))
+            for name in names
         ]
+    tags = resolve_dataset_facets(
+        [ColumnFacts(n, f.get("dtype"), f.get("cardinality")) for n, f in facets.items()],
+        facet_columns,
+    )
     return [
         ObsColumnInfo(
             name=name,
             dtype=facet.get("dtype", "string"),
             cardinality=facet.get("cardinality"),
             values=facet.get("values"),
-            facet=resolve_facet(name),
+            facet=tags.get(name),
         )
         for name, facet in facets.items()
     ]
@@ -126,6 +137,7 @@ def _obs_columns_response(metadata: DatasetMetadata) -> list[ObsColumnInfo]:
 
 def _metadata_to_response(
     metadata: DatasetMetadata | None,
+    facet_columns: Mapping[str, str | None] | None,
 ) -> DatasetMetadataResponse | None:
     """Expose metadata only once a harvest has succeeded.
 
@@ -157,7 +169,7 @@ def _metadata_to_response(
         n_vars=metadata.n_vars,
         zarr_version=metadata.zarr_version,
         obsm_keys=metadata.obsm_keys,
-        obs_columns=_obs_columns_response(metadata),
+        obs_columns=_obs_columns_response(metadata, facet_columns),
         var_columns=metadata.var_columns,
         layers=metadata.layers,
         x_dtype=metadata.x_dtype,
@@ -186,7 +198,7 @@ def _dataset_to_response(
             if dataset.collection is not None
             else None
         ),
-        metadata=_metadata_to_response(metadata),
+        metadata=_metadata_to_response(metadata, dataset.facet_columns),
     )
 
 

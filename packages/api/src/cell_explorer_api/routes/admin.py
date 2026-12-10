@@ -26,7 +26,11 @@ from cell_explorer_api.routes.datasets import _obs_columns_response
 from cell_explorer_api.schemas.obs import ObsColumnInfo
 from cell_explorer_api.services import oauth_store
 from cell_explorer_api.services.default_view import DefaultViewError, validate_default_view
-from cell_explorer_api.services.facets import FACET_DEFINITIONS, resolve_facet
+from cell_explorer_api.services.facets import (
+    FACET_DEFINITIONS,
+    ColumnFacts,
+    resolve_dataset_facets,
+)
 from cell_explorer_api.services.metadata_harvest import harvest_and_store
 
 router = APIRouter(prefix="/admin", tags=["admin"], dependencies=[Depends(require_admin)])
@@ -194,6 +198,7 @@ class DatasetAdminResponse(BaseModel):
     chat_enabled: bool
     anonymous_chat: bool
     mcp_enabled: bool
+    facet_columns: dict[str, str | None]
     metadata: DatasetMetadataAdminResponse | None = None
 
 
@@ -233,7 +238,8 @@ class FacetDefinitionResponse(BaseModel):
     key: str
     label: str
     order: int
-    columns: list[str]
+    canonical: str
+    suggested: list[str]
 
 
 class FacetDefinitionListResponse(BaseModel):
@@ -261,13 +267,14 @@ def _dataset_to_admin_response(
         chat_enabled=dataset.chat_enabled,
         anonymous_chat=dataset.anonymous_chat,
         mcp_enabled=dataset.mcp_enabled,
+        facet_columns=dict(dataset.facet_columns or {}),
         metadata=(
             DatasetMetadataAdminResponse(
                 n_obs=metadata.n_obs,
                 n_vars=metadata.n_vars,
                 zarr_version=metadata.zarr_version,
                 obsm_keys=metadata.obsm_keys,
-                obs_columns=_obs_columns_response(metadata),
+                obs_columns=_obs_columns_response(metadata, dataset.facet_columns),
                 var_columns=metadata.var_columns,
                 layers=metadata.layers,
                 x_dtype=metadata.x_dtype,
@@ -368,11 +375,22 @@ async def list_unmapped_columns(
     Surfacing it is what turns "add an alias" into a decision someone can make,
     rather than a silence nobody notices.
     """
-    rows = (await db.exec(select(DatasetMetadata))).all()
+    rows = (
+        await db.exec(
+            select(Dataset, DatasetMetadata).join(
+                DatasetMetadata, DatasetMetadata.dataset_id == Dataset.id
+            )
+        )
+    ).all()
     counts: Counter[str] = Counter()
-    for row in rows:
-        for name in row.obs_facets or {}:
-            if resolve_facet(name) is None:
+    for dataset, row in rows:
+        facets = row.obs_facets or {}
+        tagged = resolve_dataset_facets(
+            [ColumnFacts(n, f.get("dtype"), f.get("cardinality")) for n, f in facets.items()],
+            dataset.facet_columns,
+        )
+        for name in facets:
+            if name not in tagged:
                 counts[name] += 1
     return UnmappedFacetsResponse(
         columns=[UnmappedColumn(name=n, dataset_count=c) for n, c in counts.most_common()]
@@ -385,7 +403,11 @@ async def list_facet_definitions() -> FacetDefinitionListResponse:
     return FacetDefinitionListResponse(
         facets=[
             FacetDefinitionResponse(
-                key=f.key, label=f.label, order=f.order, columns=list(f.columns)
+                key=f.key,
+                label=f.label,
+                order=f.order,
+                canonical=f.canonical,
+                suggested=list(f.suggested),
             )
             for f in sorted(FACET_DEFINITIONS, key=lambda f: f.order)
         ]

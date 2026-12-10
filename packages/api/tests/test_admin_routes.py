@@ -497,3 +497,39 @@ def test_admin_put_sets_anonymous_chat(seeded_app):
     )
     assert response.status_code == 200, response.text
     assert response.json()["anonymous_chat"] is True
+
+
+def test_admin_dataset_includes_facet_columns(seeded_app):
+    import asyncio
+    from datetime import datetime, timezone
+
+    from sqlmodel import select
+
+    from cell_explorer_api.db.models import Dataset, DatasetMetadata
+
+    async def _seed():
+        async with AsyncSession(seeded_app.state.db_engine) as session:
+            ds = (await session.exec(select(Datasource))).first()
+            d = Dataset(
+                datasource_id=ds.id, name="M", slug="m", path="m.zarr",
+                is_public=True, facet_columns={"cell_type": "author_cell_type"},
+            )
+            session.add(d)
+            await session.flush()
+            facts = {"dtype": "categorical", "cardinality": 3, "values": ["a"]}
+            session.add(DatasetMetadata(
+                dataset_id=d.id, status="ok", n_obs=1, n_vars=1, zarr_version=3,
+                obsm_keys=[], obs_columns=[], var_columns=[], layers=[],
+                fetched_at=datetime.now(timezone.utc).replace(tzinfo=None),
+                obs_facets={"cell_type": facts, "author_cell_type": facts},
+            ))
+            await session.commit()
+
+    asyncio.run(_seed())
+    res = TestClient(seeded_app).get("/api/admin/datasets", headers=AUTH_HEADER)
+    assert res.status_code == 200
+    body = res.json()["datasets"][0]
+    assert body["facet_columns"] == {"cell_type": "author_cell_type"}
+    cols = {c["name"]: c for c in body["metadata"]["obs_columns"]}
+    assert cols["author_cell_type"]["facet"] == "cell_type"
+    assert cols["cell_type"]["facet"] is None

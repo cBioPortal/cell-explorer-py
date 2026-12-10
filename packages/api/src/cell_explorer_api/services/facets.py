@@ -27,10 +27,6 @@ class FacetDefinition:
     canonical: str              # the one column name auto mode matches
     suggested: tuple[str, ...]  # admin hints only; never matched automatically
 
-    @property
-    def columns(self) -> tuple[str, ...]:
-        return (self.canonical, *self.suggested)
-
 
 FACET_DEFINITIONS: tuple[FacetDefinition, ...] = (
     FacetDefinition("tissue", "Tissue", 10, "tissue", ("organ", "tissue_site")),
@@ -90,18 +86,3 @@ def resolve_dataset_facets(
             taken.add(facts.name)
 
     return result
-
-
-def resolve_facet_with(
-    definitions: tuple[FacetDefinition, ...], column_name: str
-) -> str | None:
-    """Facet key whose canonical name equals the column. Removed in Task 3."""
-    for definition in definitions:
-        if column_name == definition.canonical:
-            return definition.key
-    return None
-
-
-def resolve_facet(column_name: str) -> str | None:
-    """Resolve against the module's definitions. Removed in Task 3."""
-    return resolve_facet_with(FACET_DEFINITIONS, column_name)

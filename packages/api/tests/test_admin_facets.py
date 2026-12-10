@@ -61,6 +61,24 @@ def test_counts_datasets_carrying_each_column(seeded_app):
     assert names["seurat_clusters"] == 2
 
 
+def test_unmapped_respects_facet_columns(app, seeded_app):
+    import asyncio
+
+    from sqlmodel import select
+
+    async def _set():
+        async with AsyncSession(seeded_app.state.db_engine) as session:
+            for d in (await session.exec(select(Dataset))).all():
+                d.facet_columns = {"disease": "seurat_clusters"}
+                session.add(d)
+            await session.commit()
+
+    asyncio.run(_set())
+    res = TestClient(seeded_app).get("/api/admin/facets/unmapped", headers=AUTH_HEADER)
+    names = {r["name"] for r in res.json()["columns"]}
+    assert "seurat_clusters" not in names
+
+
 def test_requires_admin_auth(seeded_app):
     # require_admin returns 403 for a missing credential in this codebase.
     assert TestClient(seeded_app).get("/api/admin/facets/unmapped").status_code == 403
@@ -72,12 +90,16 @@ def test_facet_definitions_lists_all(seeded_app):
     res = TestClient(seeded_app).get("/api/admin/facets/definitions", headers=AUTH_HEADER)
     assert res.status_code == 200
     facets = res.json()["facets"]
-    assert facets[0] == {
-        "key": "tissue",
-        "label": "Tissue",
-        "order": 10,
-        "columns": ["tissue", "organ", "tissue_site"],
-    }
+    assert facets == [
+        {"key": "tissue", "label": "Tissue", "order": 10,
+         "canonical": "tissue", "suggested": ["organ", "tissue_site"]},
+        {"key": "cell_type", "label": "Cell type", "order": 20,
+         "canonical": "cell_type", "suggested": ["celltype", "author_cell_type"]},
+        {"key": "disease", "label": "Disease", "order": 30,
+         "canonical": "disease", "suggested": ["condition"]},
+        {"key": "assay", "label": "Assay", "order": 40,
+         "canonical": "assay", "suggested": []},
+    ]
     assert len(facets) == len(FACET_DEFINITIONS)
 
 

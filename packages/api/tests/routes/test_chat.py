@@ -136,6 +136,42 @@ def test_get_context_resolves_facet_for_a_known_column(seeded_app):
     assert cols["tissue"]["facet"] == "tissue"
 
 
+def test_get_context_follows_facet_columns(seeded_app):
+    """A dataset whose tissue filter is set to none must not tag `tissue`."""
+    import asyncio
+
+    from sqlmodel import select
+    from sqlmodel.ext.asyncio.session import AsyncSession
+
+    from cell_explorer_api.db.models import Dataset
+
+    async def _set():
+        async with AsyncSession(seeded_app.state.db_engine) as session:
+            d = (await session.exec(
+                select(Dataset).where(Dataset.slug == "public-atlas")
+            )).first()
+            d.facet_columns = {"tissue": None}
+            session.add(d)
+            await session.commit()
+
+    asyncio.run(_set())
+    client = TestClient(seeded_app)
+    _set_auth_cookie(client, seeded_app)
+    fake = _FakeChatAgent(ctx=_FakeDatasetCtx(
+        obs_columns=[_FakeObsCol(name="tissue", values=["lung", "liver"])],
+    ))
+
+    async def _make_agent(**_):
+        return fake
+
+    with patch("cell_explorer_api.routes.chat.make_chat_agent", _make_agent):
+        response = client.get("/api/chat/public-atlas/context")
+
+    assert response.status_code == 200, response.text
+    cols = {c["name"]: c for c in response.json()["obs_columns"]}
+    assert cols["tissue"]["facet"] is None
+
+
 def test_get_context_anonymous_does_not_401(seeded_app):
     """After switching to optional_auth, /context returns 200 for anonymous
     users on chat-enabled datasets (with permission.reason='requires_auth')."""

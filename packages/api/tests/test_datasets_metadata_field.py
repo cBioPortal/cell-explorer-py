@@ -43,10 +43,13 @@ async def seeded_app(app):
         session.add(ds)
         await session.flush()
 
-        for slug in ("harvested", "stale", "never", "partial"):
+        for slug in ("harvested", "stale", "never", "partial", "mapped"):
             session.add(Dataset(
                 datasource_id=ds.id, name=slug.title(), slug=slug,
                 path=f"{slug}.zarr", is_public=True,
+                facet_columns=(
+                    {"cell_type": "author_cell_type"} if slug == "mapped" else {}
+                ),
             ))
         await session.flush()
 
@@ -62,6 +65,19 @@ async def seeded_app(app):
                 "organ_unknown": {"dtype": "categorical", "cardinality": 2,
                                   "values": ["a", "b"]},
                 "n_counts": {"dtype": "numeric", "cardinality": None, "values": None},
+            },
+        ))
+        session.add(DatasetMetadata(
+            dataset_id=ids["mapped"], n_obs=12, n_vars=5, zarr_version=3,
+            obsm_keys=[], obs_columns=["cell_type"], var_columns=[],
+            layers=[], x_dtype="float32", x_encoding="array",
+            fetched_at=_utcnow(), status="ok",
+            obs_facets={
+                "cell_type": {"dtype": "categorical", "cardinality": 3,
+                              "values": ["a", "b", "c"]},
+                "author_cell_type": {"dtype": "categorical", "cardinality": 3,
+                                     "values": ["a", "b", "c"]},
+                "sex": {"dtype": "categorical", "cardinality": 2, "values": ["F", "M"]},
             },
         ))
         session.add(DatasetMetadata(
@@ -165,6 +181,13 @@ def test_an_unmapped_column_is_served_with_a_null_facet(seeded_app):
     cols = _cols(TestClient(seeded_app), "harvested")
     assert cols["organ_unknown"]["facet"] is None
     assert cols["organ_unknown"]["values"] == ["a", "b"]
+
+
+def test_public_columns_follow_facet_columns(seeded_app):
+    cols = _cols(TestClient(seeded_app), "mapped")
+    assert cols["author_cell_type"]["facet"] == "cell_type"
+    assert cols["cell_type"]["facet"] is None
+    assert cols["sex"]["facet"] is None
 
 
 def test_name_is_the_real_column_not_the_canonical_key(seeded_app):
