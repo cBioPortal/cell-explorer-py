@@ -18,13 +18,9 @@ from typing import Literal
 
 from zarr_access import AnnDataStore, StrataStore, ZarrStore
 
+from cell_explorer_api.services.facets import is_eligible
+
 logger = logging.getLogger(__name__)
-
-
-# Above this many distinct values a column is not a usable filter, and shipping
-# its values would dominate the catalogue response. Cardinality is still
-# reported — it is free from the consolidated metadata.
-FACET_VALUE_CAP = 100
 
 
 @dataclass(frozen=True)
@@ -163,13 +159,7 @@ def discover_obs_facets(zarr_store: ZarrStore, obs_columns: list[str]) -> dict[s
 
 
 def _eligible_for_values(column: str, facet: ObsFacet) -> bool:
-    return (
-        facet.dtype == "categorical"
-        and facet.cardinality is not None
-        and facet.cardinality <= FACET_VALUE_CAP
-        # Ontology ids duplicate a readable column and are never useful labels.
-        and not column.endswith("_ontology_term_id")
-    )
+    return is_eligible(column, facet.dtype, facet.cardinality)
 
 
 async def read_categories(zarr_store: ZarrStore, column: str) -> list[str]:
