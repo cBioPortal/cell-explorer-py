@@ -246,3 +246,41 @@ def test_editing_seeded_cell_type_filter_is_not_blocked_by_its_own_celltype(clie
     res = client.put("/api/admin/filters/cell_type", headers=AUTH,
                      json={"suggested": ["celltype", "author_cell_type", "ct"]})
     assert res.status_code == 200, res.text
+
+
+def test_own_canonical_repeated_as_the_same_string_object():
+    # The self-duplicate check skips the canonical by position, not identity:
+    # a suggestion that is the very same str object must still be caught.
+    from fastapi import HTTPException
+
+    from cell_explorer_api.routes.filters import _check_names
+
+    canonical = "grade"
+    with pytest.raises(HTTPException) as exc:
+        _check_names("grade", "Grade", canonical, [canonical], [])
+    assert exc.value.detail == "grade is already used by Grade"
+
+
+def test_concurrent_add_with_same_key_is_422(client, monkeypatch):
+    # Another request adds the key after this one's duplicate check, before its
+    # commit: the primary key rejects the insert, reported like the check would.
+    from sqlalchemy import insert
+
+    from cell_explorer_api.db.models import Filter
+    from cell_explorer_api.routes import filters as routes
+
+    real_all = routes._all
+
+    async def racing_all(db):
+        rows = await real_all(db)
+        now = utcnow()
+        await (await db.connection()).execute(insert(Filter.__table__).values(
+            key="grade", label="Other", order=99, canonical="other_grade", suggested=[],
+            enabled=True, created_at=now, updated_at=now,
+        ))
+        return rows
+
+    monkeypatch.setattr(routes, "_all", racing_all)
+    res = client.post("/api/admin/filters", json=NEW, headers=AUTH)
+    assert res.status_code == 422, res.text
+    assert res.json()["detail"] == "key already exists: grade"

@@ -4,6 +4,7 @@ import re
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import select
 
@@ -116,11 +117,11 @@ def _check_names(
         for name in (other.canonical, *other.suggested):
             owner.setdefault(normalise(name), other.label)
     taken = {normalise(canonical): label}
-    for name in (canonical, *suggested):
+    for i, name in enumerate((canonical, *suggested)):
         norm = normalise(name)
         if norm in owner:
             raise _invalid(f"{name} is already used by {owner[norm]}")
-        if name is not canonical and norm in taken and norm not in kept:
+        if i > 0 and norm in taken and norm not in kept:
             raise _invalid(f"{name} is already used by {label}")
         taken[norm] = label
 
@@ -155,7 +156,12 @@ async def add_filter(body: FilterCreate, db: AsyncSession = Depends(get_db)):
         order=max((r.order for r in rows), default=0) + ORDER_STEP, enabled=True,
     )
     db.add(row)
-    await db.commit()
+    try:
+        await db.commit()
+    except IntegrityError:
+        # Another request added the same key after the check above.
+        await db.rollback()
+        raise _invalid(f"key already exists: {body.key}")
     await db.refresh(row)
     return _to_admin(row)
 
