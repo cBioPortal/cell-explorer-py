@@ -361,7 +361,7 @@
           "admin"
         ],
         "summary": "List Unmapped Columns",
-        "description": "Obs columns that matched no facet definition, most common first.\n\nAn unmapped column is a dataset quietly missing a facet it should have.\nSurfacing it is what turns \"add an alias\" into a decision someone can make,\nrather than a silence nobody notices.",
+        "description": "Obs columns the dataset's resolver did not tag, most common first.\n\nIncludes a canonical column displaced by an override or ineligible. An\nuntagged column is a dataset possibly missing a filter it should have;\nsurfacing it turns \"set a mapping\" into a decision someone can make.",
         "operationId": "list_unmapped_columns_api_admin_facets_unmapped_get",
         "responses": {
           "200": {
@@ -2537,6 +2537,20 @@
             "type": "boolean",
             "title": "Mcp Enabled"
           },
+          "facet_columns": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "object",
+            "title": "Facet Columns"
+          },
           "metadata": {
             "anyOf": [
               {
@@ -2563,7 +2577,8 @@
           "default_view",
           "chat_enabled",
           "anonymous_chat",
-          "mcp_enabled"
+          "mcp_enabled",
+          "facet_columns"
         ],
         "title": "DatasetAdminResponse"
       },
@@ -3211,6 +3226,27 @@
               }
             ],
             "title": "Collection Id"
+          },
+          "facet_columns": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Facet Columns"
           }
         },
         "type": "object",
@@ -3416,12 +3452,16 @@
             "type": "integer",
             "title": "Order"
           },
-          "columns": {
+          "canonical": {
+            "type": "string",
+            "title": "Canonical"
+          },
+          "suggested": {
             "items": {
               "type": "string"
             },
             "type": "array",
-            "title": "Columns"
+            "title": "Suggested"
           }
         },
         "type": "object",
@@ -3429,7 +3469,8 @@
           "key",
           "label",
           "order",
-          "columns"
+          "canonical",
+          "suggested"
         ],
         "title": "FacetDefinitionResponse"
       },

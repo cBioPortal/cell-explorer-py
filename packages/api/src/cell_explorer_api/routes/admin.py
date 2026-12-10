@@ -28,8 +28,10 @@ from cell_explorer_api.services import oauth_store
 from cell_explorer_api.services.default_view import DefaultViewError, validate_default_view
 from cell_explorer_api.services.facets import (
     FACET_DEFINITIONS,
-    ColumnFacts,
+    FacetMappingError,
+    column_facts,
     resolve_dataset_facets,
+    validate_facet_columns,
 )
 from cell_explorer_api.services.metadata_harvest import harvest_and_store
 
@@ -144,6 +146,8 @@ class DatasetUpdate(BaseModel):
     anonymous_chat: bool | None = None
     mcp_enabled: bool | None = None
     collection_id: str | None = None
+    # Whole-object replacement: filter key -> obs column, or None for "no column".
+    facet_columns: dict[str, str | None] | None = None
 
 
 class StrataTableSummary(BaseModel):
@@ -369,11 +373,11 @@ async def update_datasource(
 async def list_unmapped_columns(
     db: AsyncSession = Depends(get_db),
 ) -> UnmappedFacetsResponse:
-    """Obs columns that matched no facet definition, most common first.
+    """Obs columns the dataset's resolver did not tag, most common first.
 
-    An unmapped column is a dataset quietly missing a facet it should have.
-    Surfacing it is what turns "add an alias" into a decision someone can make,
-    rather than a silence nobody notices.
+    Includes a canonical column displaced by an override or ineligible. An
+    untagged column is a dataset possibly missing a filter it should have;
+    surfacing it turns "set a mapping" into a decision someone can make.
     """
     rows = (
         await db.exec(
@@ -386,8 +390,7 @@ async def list_unmapped_columns(
     for dataset, row in rows:
         facets = row.obs_facets or {}
         tagged = resolve_dataset_facets(
-            [ColumnFacts(n, f.get("dtype"), f.get("cardinality")) for n, f in facets.items()],
-            dataset.facet_columns,
+            column_facts(facets), dataset.facet_columns,
         )
         for name in facets:
             if name not in tagged:
@@ -572,6 +575,18 @@ async def update_dataset(
             updates["default_view"] = validate_default_view(updates["default_view"])
         except DefaultViewError as exc:
             raise HTTPException(status_code=422, detail=f"invalid default_view: {exc}")
+    if updates.get("facet_columns") is not None:
+        metadata_row = (
+            await db.exec(
+                select(DatasetMetadata).where(DatasetMetadata.dataset_id == dataset.id)
+            )
+        ).first()
+        try:
+            updates["facet_columns"] = validate_facet_columns(
+                updates["facet_columns"], metadata_row.obs_facets if metadata_row else None
+            )
+        except FacetMappingError as exc:
+            raise HTTPException(status_code=422, detail=str(exc))
     previous_path = dataset.path
     previous_datasource_id = dataset.datasource_id
     for key, value in updates.items():

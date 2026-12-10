@@ -86,3 +86,43 @@ def resolve_dataset_facets(
             taken.add(facts.name)
 
     return result
+
+
+def column_facts(obs_facets: Mapping[str, Mapping] | None) -> list[ColumnFacts]:
+    """ColumnFacts for each column of a harvested `DatasetMetadata.obs_facets`."""
+    return [
+        ColumnFacts(name, f.get("dtype"), f.get("cardinality"))
+        for name, f in (obs_facets or {}).items()
+    ]
+
+
+class FacetMappingError(ValueError):
+    """An admin-supplied facet_columns mapping that cannot be stored."""
+
+
+def validate_facet_columns(
+    value: Mapping[str, str | None],
+    obs_facets: Mapping[str, Mapping] | None,
+) -> dict[str, str | None]:
+    """Check a facet_columns mapping against the dataset's harvested columns.
+
+    A null value is always allowed (it switches the filter off). A column name
+    must be an eligible column of the latest successful harvest, and may feed
+    only one filter. Returns a new dict, safe to assign to the dataset.
+    """
+    for key in value:
+        if key not in FACET_KEYS:
+            raise FacetMappingError(f"unknown filter: {key}")
+    if not obs_facets:
+        raise FacetMappingError("refresh this dataset's metadata first")
+    eligible = {c.name for c in column_facts(obs_facets) if is_eligible(c.name, c.dtype, c.cardinality)}
+    seen: set[str] = set()
+    for column in value.values():
+        if column is None:
+            continue
+        if column not in eligible:
+            raise FacetMappingError(f"{column} is not a categorical column with recorded values")
+        if column in seen:
+            raise FacetMappingError(f"a column can feed only one filter: {column}")
+        seen.add(column)
+    return dict(value)

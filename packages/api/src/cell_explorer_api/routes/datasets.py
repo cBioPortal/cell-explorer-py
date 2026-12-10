@@ -20,7 +20,7 @@ from cell_explorer_api.services.credentials import (
     cookie_domain,
     mint_credentials,
 )
-from cell_explorer_api.services.facets import ColumnFacts, resolve_dataset_facets
+from cell_explorer_api.services.facets import ColumnFacts, column_facts, resolve_dataset_facets
 
 router = APIRouter(tags=["datasets"])
 
@@ -120,8 +120,7 @@ def _obs_columns_response(
             for name in names
         ]
     tags = resolve_dataset_facets(
-        [ColumnFacts(n, f.get("dtype"), f.get("cardinality")) for n, f in facets.items()],
-        facet_columns,
+        column_facts(facets), facet_columns,
     )
     return [
         ObsColumnInfo(
