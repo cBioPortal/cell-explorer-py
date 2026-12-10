@@ -1,17 +1,21 @@
-"""The four catalogue filters, and which obs column feeds each one per dataset.
+"""The catalogue's priority filters, and which obs column feeds each one per dataset.
+
+The filters live in the `filters` table (seeded with tissue, cell_type, disease
+and assay) and are loaded once per request; a turned-off filter is not loaded
+for tagging, so it tags nothing, but datasets keep their mapping for it.
 
 Datasets do not share a schema, so nothing is guessed from column names. Auto
-mode takes only the exact canonical column (`tissue`, `cell_type`, `disease`,
-`assay`) when it is present and eligible. Suggested names (`organ`, `celltype`,
-...) are hints shown to admins; they never tag a column on their own. A
-per-dataset `facet_columns` mapping overrides auto: a column name sets the
-feeding column, None switches the filter off for that dataset.
+mode takes only the exact canonical column (e.g. `tissue`) when it is present
+and eligible. Suggested names (`organ`, `celltype`, ...) are hints shown to
+admins; they never tag a column on their own. A per-dataset `facet_columns`
+mapping overrides auto: a column name sets the feeding column, None switches
+the filter off for that dataset.
 
 These rules are applied when a response is built, never when data is stored, so
 changing a mapping takes effect on the next request without re-harvesting.
 """
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 
 from sqlmodel import select
@@ -32,16 +36,6 @@ class FacetDefinition:
     canonical: str              # the one column name auto mode matches
     suggested: tuple[str, ...]  # admin hints only; never matched automatically
     enabled: bool = True
-
-
-FACET_DEFINITIONS: tuple[FacetDefinition, ...] = (
-    FacetDefinition("tissue", "Tissue", 10, "tissue", ("organ", "tissue_site")),
-    FacetDefinition("cell_type", "Cell type", 20, "cell_type", ("celltype", "author_cell_type")),
-    FacetDefinition("disease", "Disease", 30, "disease", ("condition",)),
-    FacetDefinition("assay", "Assay", 40, "assay", ()),
-)
-
-FACET_KEYS: frozenset[str] = frozenset(d.key for d in FACET_DEFINITIONS)
 
 
 async def load_filters(db: AsyncSession, *, enabled_only: bool) -> tuple[FacetDefinition, ...]:
@@ -77,14 +71,19 @@ def is_eligible(name: str, dtype: str | None, cardinality: int | None) -> bool:
 def resolve_dataset_facets(
     columns: Iterable[ColumnFacts],
     facet_columns: Mapping[str, str | None] | None,
+    definitions: Sequence[FacetDefinition],
 ) -> dict[str, str]:
-    """Map column name -> facet key for one dataset; at most one column per filter."""
+    """Map column name -> facet key for one dataset; at most one column per filter.
+
+    Only the enabled filters are passed in; mapping keys of any other filter
+    are ignored.
+    """
     by_name = {c.name: c for c in columns}
     overrides = facet_columns or {}
     result: dict[str, str] = {}
     taken: set[str] = set()
 
-    for definition in FACET_DEFINITIONS:
+    for definition in definitions:
         if definition.key not in overrides:
             continue
         column = overrides[definition.key]
@@ -93,7 +92,7 @@ def resolve_dataset_facets(
             result[facts.name] = definition.key
             taken.add(facts.name)
 
-    for definition in FACET_DEFINITIONS:
+    for definition in definitions:
         if definition.key in overrides or definition.canonical in taken:
             continue
         facts = by_name.get(definition.canonical)
@@ -121,27 +120,51 @@ class FacetMappingError(ValueError):
 def validate_facet_columns(
     value: Mapping[str, str | None],
     obs_facets: Mapping[str, Mapping] | None,
+    definitions_all: Sequence[FacetDefinition],
+    stored: Mapping[str, str | None],
 ) -> dict[str, str | None]:
-    """Check a facet_columns mapping against the dataset's harvested columns.
+    """Check a facet_columns mapping against the filters and harvested columns.
 
-    A null value is always allowed (it switches the filter off), even before any
-    harvest. A column name needs recorded column facts, must be an eligible
-    column of the latest successful harvest, and may feed only one filter. Returns a new dict, safe to assign to the
-    dataset.
+    `definitions_all` is every filter, on or off; `stored` is the dataset's
+    current mapping. Keys of enabled filters are replaced by the request. Keys
+    of turned-off filters cannot change: one the request leaves out keeps its
+    stored value, and one it carries must equal it. Turned-off filters still
+    own their set columns, so another filter cannot take one.
+
+    For enabled filters: a null value is always allowed (it switches the filter
+    off for this dataset), even before any harvest. A column name needs
+    recorded column facts, must be an eligible column of the latest successful
+    harvest, and may feed only one filter. Returns a new dict, safe to assign
+    to the dataset.
     """
+    by_key = {d.key: d for d in definitions_all}
     for key in value:
-        if key not in FACET_KEYS:
+        if key not in by_key:
             raise FacetMappingError(f"unknown filter: {key}")
-    if any(c is not None for c in value.values()) and not obs_facets:
+    turned_off = {key for key, d in by_key.items() if not d.enabled}
+    for key in value:
+        if key in turned_off and (key not in stored or stored[key] != value[key]):
+            raise FacetMappingError(f"{by_key[key].label} is turned off")
+
+    enabled = {k: c for k, c in value.items() if k not in turned_off}
+    kept = {k: c for k, c in stored.items() if k in turned_off}
+
+    if any(c is not None for c in enabled.values()) and not obs_facets:
         raise FacetMappingError("refresh this dataset's metadata first")
     eligible = {c.name for c in column_facts(obs_facets) if is_eligible(c.name, c.dtype, c.cardinality)}
-    seen: set[str] = set()
-    for column in value.values():
+    # Turned-off filters' stored columns are held as is: not re-checked, but taken.
+    holders = {column: by_key[key] for key, column in kept.items() if column is not None}
+    for key, column in enabled.items():
         if column is None:
             continue
         if column not in eligible:
             raise FacetMappingError(f"{column} is not a categorical column with recorded values")
-        if column in seen:
+        holder = holders.get(column)
+        if holder is not None and not holder.enabled:
+            raise FacetMappingError(
+                f"a column can feed only one filter: {column} (used by {holder.label}, turned off)"
+            )
+        if holder is not None:
             raise FacetMappingError(f"a column can feed only one filter: {column}")
-        seen.add(column)
-    return dict(value)
+        holders[column] = by_key[key]
+    return {**enabled, **kept}

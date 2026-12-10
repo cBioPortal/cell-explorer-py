@@ -21,7 +21,7 @@ def app():
 
 
 @pytest_asyncio.fixture()
-async def seeded_app(app):
+async def seeded_app(app, seed_filters):
     engine = create_engine("sqlite+aiosqlite://")
     async with engine.begin() as conn:
         await conn.run_sync(SQLModel.metadata.create_all)
@@ -29,6 +29,7 @@ async def seeded_app(app):
         ds = Datasource(name="CDN", type=DatasourceType.S3_CLOUDFRONT,
                         base_url="https://cdn.example.com")
         session.add(ds)
+        seed_filters(session)
         await session.flush()
         for slug in ("a", "b"):
             d = Dataset(datasource_id=ds.id, name=slug, slug=slug,
@@ -85,8 +86,6 @@ def test_requires_admin_auth(seeded_app):
 
 
 def test_facet_definitions_lists_all(seeded_app):
-    from cell_explorer_api.services.facets import FACET_DEFINITIONS
-
     res = TestClient(seeded_app).get("/api/admin/facets/definitions", headers=AUTH_HEADER)
     assert res.status_code == 200
     facets = res.json()["facets"]
@@ -100,7 +99,32 @@ def test_facet_definitions_lists_all(seeded_app):
         {"key": "assay", "label": "Assay", "order": 40,
          "canonical": "assay", "suggested": []},
     ]
-    assert len(facets) == len(FACET_DEFINITIONS)
+
+
+def test_facet_definitions_follow_the_filters_table(seeded_app, edit_filter):
+    engine = seeded_app.state.db_engine
+    edit_filter(engine, "disease", enabled=False)
+    edit_filter(engine, "grade", label="Grade", order=5, canonical="grade", suggested=["tumor_grade"])
+    res = TestClient(seeded_app).get("/api/admin/facets/definitions", headers=AUTH_HEADER)
+    facets = res.json()["facets"]
+    assert [f["key"] for f in facets] == ["grade", "tissue", "cell_type", "assay"]
+    assert facets[0] == {"key": "grade", "label": "Grade", "order": 5,
+                         "canonical": "grade", "suggested": ["tumor_grade"]}
+
+
+def test_unmapped_counts_columns_of_turned_off_filters(seeded_app, edit_filter):
+    edit_filter(seeded_app.state.db_engine, "tissue", enabled=False)
+    res = TestClient(seeded_app).get("/api/admin/facets/unmapped", headers=AUTH_HEADER)
+    names = {r["name"] for r in res.json()["columns"]}
+    assert "tissue" in names, "a turned-off filter tags nothing"
+
+
+def test_unmapped_follows_added_filter(seeded_app, edit_filter):
+    edit_filter(seeded_app.state.db_engine, "cluster", label="Cluster", order=50,
+                canonical="seurat_clusters", suggested=[])
+    res = TestClient(seeded_app).get("/api/admin/facets/unmapped", headers=AUTH_HEADER)
+    names = {r["name"] for r in res.json()["columns"]}
+    assert "seurat_clusters" not in names
 
 
 def test_facet_definitions_requires_admin(seeded_app):

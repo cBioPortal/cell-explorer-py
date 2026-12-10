@@ -29,7 +29,7 @@ def app():
 
 
 @pytest_asyncio.fixture()
-async def seeded_app(app):
+async def seeded_app(app, seed_filters):
     """Four datasets: harvested, harvest-then-failed, never harvested, and
     partially-populated (a row that should never occur from a real harvest,
     but must still not be served as real metadata if it does)."""
@@ -41,6 +41,7 @@ async def seeded_app(app):
             name="CDN", type=DatasourceType.S3_CLOUDFRONT, base_url="https://cdn.example.com"
         )
         session.add(ds)
+        seed_filters(session)
         await session.flush()
 
         for slug in ("harvested", "stale", "never", "partial", "mapped"):
@@ -221,3 +222,18 @@ def test_status_and_error_still_never_exposed(seeded_app):
         md = dataset["metadata"]
         if md is not None:
             assert "status" not in md and "error" not in md
+
+
+def test_public_columns_follow_added_filter(seeded_app, edit_filter):
+    edit_filter(seeded_app.state.db_engine, "organ", label="Organ", order=50,
+                canonical="organ_unknown", suggested=[])
+    cols = _cols(TestClient(seeded_app), "harvested")
+    assert cols["organ_unknown"]["facet"] == "organ"
+
+
+def test_turned_off_filter_tags_nothing_publicly(seeded_app, edit_filter):
+    edit_filter(seeded_app.state.db_engine, "tissue", enabled=False)
+    cols = _cols(TestClient(seeded_app), "harvested")
+    assert cols["tissue"]["facet"] is None
+    detail = TestClient(seeded_app).get("/api/datasets/harvested").json()
+    assert {c["name"]: c["facet"] for c in detail["metadata"]["obs_columns"]}["tissue"] is None

@@ -172,6 +172,25 @@ def test_get_context_follows_facet_columns(seeded_app):
     assert cols["tissue"]["facet"] is None
 
 
+def test_get_context_turned_off_filter_tags_nothing(seeded_app, edit_filter):
+    edit_filter(seeded_app.state.db_engine, "tissue", enabled=False)
+    client = TestClient(seeded_app)
+    _set_auth_cookie(client, seeded_app)
+    fake = _FakeChatAgent(ctx=_FakeDatasetCtx(
+        obs_columns=[_FakeObsCol(name="tissue", values=["lung", "liver"])],
+    ))
+
+    async def _make_agent(**_):
+        return fake
+
+    with patch("cell_explorer_api.routes.chat.make_chat_agent", _make_agent):
+        response = client.get("/api/chat/public-atlas/context")
+
+    assert response.status_code == 200, response.text
+    cols = {c["name"]: c for c in response.json()["obs_columns"]}
+    assert cols["tissue"]["facet"] is None
+
+
 def test_get_context_anonymous_does_not_401(seeded_app):
     """After switching to optional_auth, /context returns 200 for anonymous
     users on chat-enabled datasets (with permission.reason='requires_auth')."""

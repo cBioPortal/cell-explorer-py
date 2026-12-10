@@ -17,6 +17,7 @@ AUTH_HEADER = {"Authorization": f"Bearer {API_KEY}"}
 FACTS = {
     "cell_type": {"dtype": "categorical", "cardinality": 3, "values": ["a"]},
     "author_cell_type": {"dtype": "categorical", "cardinality": 3, "values": ["a"]},
+    "condition": {"dtype": "categorical", "cardinality": 2, "values": ["a"]},
     "barcode": {"dtype": "categorical", "cardinality": 5000, "values": None},
     "total_counts": {"dtype": "numeric", "cardinality": None, "values": None},
 }
@@ -28,7 +29,7 @@ def app():
 
 
 @pytest_asyncio.fixture()
-async def seeded_app(app):
+async def seeded_app(app, seed_filters):
     engine = create_engine("sqlite+aiosqlite://")
     async with engine.begin() as conn:
         await conn.run_sync(SQLModel.metadata.create_all)
@@ -36,6 +37,7 @@ async def seeded_app(app):
         ds = Datasource(name="CDN", type=DatasourceType.S3_CLOUDFRONT,
                         base_url="https://cdn.example.com")
         session.add(ds)
+        seed_filters(session)
         await session.flush()
         for slug, facts in (("full", FACTS), ("empty", {})):
             d = Dataset(datasource_id=ds.id, name=slug, slug=slug,
@@ -118,3 +120,74 @@ def test_put_rejects_null_facet_columns(seeded_app):
     res = _put(seeded_app, "full", None)
     assert res.status_code == 422
     assert res.json()["detail"] == "facet_columns must be an object"
+
+
+# --- Turned-off filters ---
+
+
+def _admin_dataset(app, slug):
+    res = TestClient(app).get("/api/admin/datasets", headers=AUTH_HEADER)
+    return next(d for d in res.json()["datasets"] if d["slug"] == slug)
+
+
+def _facets(dataset):
+    return {c["name"]: c["facet"] for c in dataset["metadata"]["obs_columns"]}
+
+
+def test_turning_filter_off_and_on_keeps_mapping(seeded_app, edit_filter):
+    engine = seeded_app.state.db_engine
+    assert _put(seeded_app, "full", {"cell_type": "author_cell_type"}).status_code == 200
+
+    edit_filter(engine, "cell_type", enabled=False)
+    off = _admin_dataset(seeded_app, "full")
+    assert off["facet_columns"] == {"cell_type": "author_cell_type"}
+    assert _facets(off)["author_cell_type"] is None, "a turned-off filter tags nothing"
+    assert _facets(off)["cell_type"] is None
+
+    edit_filter(engine, "cell_type", enabled=True)
+    on = _admin_dataset(seeded_app, "full")
+    assert on["facet_columns"] == {"cell_type": "author_cell_type"}
+    assert _facets(on)["author_cell_type"] == "cell_type"
+
+
+def test_put_keeps_stored_keys_of_turned_off_filters(seeded_app, edit_filter):
+    assert _put(seeded_app, "full", {"disease": "condition", "tissue": None}).status_code == 200
+    edit_filter(seeded_app.state.db_engine, "disease", enabled=False)
+
+    res = _put(seeded_app, "full", {"cell_type": "author_cell_type"})
+    assert res.status_code == 200, res.text
+    assert res.json()["facet_columns"] == {"cell_type": "author_cell_type", "disease": "condition"}
+
+
+def test_put_accepts_turned_off_key_unchanged(seeded_app, edit_filter):
+    assert _put(seeded_app, "full", {"disease": "condition"}).status_code == 200
+    edit_filter(seeded_app.state.db_engine, "disease", enabled=False)
+    res = _put(seeded_app, "full", {"disease": "condition", "tissue": None})
+    assert res.status_code == 200, res.text
+    assert res.json()["facet_columns"] == {"disease": "condition", "tissue": None}
+
+
+def test_put_rejects_changing_turned_off_filter(seeded_app, edit_filter):
+    assert _put(seeded_app, "full", {"disease": "condition"}).status_code == 200
+    edit_filter(seeded_app.state.db_engine, "disease", enabled=False)
+    res = _put(seeded_app, "full", {"disease": None})
+    assert res.status_code == 422
+    assert res.json()["detail"] == "Disease is turned off"
+
+
+def test_put_rejects_column_held_by_turned_off_filter(seeded_app, edit_filter):
+    assert _put(seeded_app, "full", {"disease": "condition"}).status_code == 200
+    edit_filter(seeded_app.state.db_engine, "disease", enabled=False)
+    res = _put(seeded_app, "full", {"tissue": "condition"})
+    assert res.status_code == 422
+    assert res.json()["detail"] == (
+        "a column can feed only one filter: condition (used by Disease, turned off)"
+    )
+
+
+def test_put_validates_against_added_filter(seeded_app, edit_filter):
+    edit_filter(seeded_app.state.db_engine, "grade", label="Grade", order=50,
+                canonical="grade", suggested=[])
+    res = _put(seeded_app, "full", {"grade": "condition"})
+    assert res.status_code == 200, res.text
+    assert _facets(_admin_dataset(seeded_app, "full"))["condition"] == "grade"

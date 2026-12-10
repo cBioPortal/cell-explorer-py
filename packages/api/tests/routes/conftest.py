@@ -43,7 +43,7 @@ def app(settings):
 
 
 @pytest_asyncio.fixture()
-async def seeded_app(app, db_url):
+async def seeded_app(app, db_url, seed_filters):
     from cell_explorer_api.db import create_engine
     # Use project helper so the SQLite foreign_keys pragma listener is
     # attached automatically (needed for ON DELETE CASCADE in tests).
@@ -58,6 +58,7 @@ async def seeded_app(app, db_url):
             base_url="https://cdn.example.com",
         )
         session.add(ds)
+        seed_filters(session)
         await session.flush()
         session.add(Dataset(
             datasource_id=ds.id,

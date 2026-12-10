@@ -42,7 +42,7 @@ from cell_explorer_api.services.chat_session import (
     assert_chat_access,
     make_chat_agent,
 )
-from cell_explorer_api.services.facets import ColumnFacts, resolve_dataset_facets
+from cell_explorer_api.services.facets import ColumnFacts, load_filters, resolve_dataset_facets
 from cell_explorer_api.services.threads import (
     ThreadAccessDeniedError,
     ThreadNotFoundError,
@@ -302,6 +302,7 @@ async def get_chat_context(
     tags = resolve_dataset_facets(
         [ColumnFacts(c.name, c.dtype, c.cardinality) for c in ctx.obs_columns],
         dataset.facet_columns if dataset is not None else None,
+        await load_filters(db, enabled_only=True),
     )
     return ContextResponse(
         slug=ctx.slug,

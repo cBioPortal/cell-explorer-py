@@ -1,6 +1,6 @@
 """Dataset discovery endpoints."""
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -20,7 +20,13 @@ from cell_explorer_api.services.credentials import (
     cookie_domain,
     mint_credentials,
 )
-from cell_explorer_api.services.facets import ColumnFacts, column_facts, resolve_dataset_facets
+from cell_explorer_api.services.facets import (
+    ColumnFacts,
+    FacetDefinition,
+    column_facts,
+    load_filters,
+    resolve_dataset_facets,
+)
 
 router = APIRouter(tags=["datasets"])
 
@@ -98,7 +104,9 @@ class DatasetAccessDenied(BaseModel):
 
 
 def _obs_columns_response(
-    metadata: DatasetMetadata, facet_columns: Mapping[str, str | None] | None
+    metadata: DatasetMetadata,
+    facet_columns: Mapping[str, str | None] | None,
+    definitions: Sequence[FacetDefinition],
 ) -> list[ObsColumnInfo]:
     """Resolve stored facets into described columns.
 
@@ -113,14 +121,14 @@ def _obs_columns_response(
     if not facets:
         names = list(metadata.obs_columns or [])
         tags = resolve_dataset_facets(
-            [ColumnFacts(name, None, None) for name in names], facet_columns
+            [ColumnFacts(name, None, None) for name in names], facet_columns, definitions
         )
         return [
             ObsColumnInfo(name=name, dtype="string", facet=tags.get(name))
             for name in names
         ]
     tags = resolve_dataset_facets(
-        column_facts(facets), facet_columns,
+        column_facts(facets), facet_columns, definitions,
     )
     return [
         ObsColumnInfo(
@@ -137,6 +145,7 @@ def _obs_columns_response(
 def _metadata_to_response(
     metadata: DatasetMetadata | None,
     facet_columns: Mapping[str, str | None] | None,
+    definitions: Sequence[FacetDefinition],
 ) -> DatasetMetadataResponse | None:
     """Expose metadata only once a harvest has succeeded.
 
@@ -168,7 +177,7 @@ def _metadata_to_response(
         n_vars=metadata.n_vars,
         zarr_version=metadata.zarr_version,
         obsm_keys=metadata.obsm_keys,
-        obs_columns=_obs_columns_response(metadata, facet_columns),
+        obs_columns=_obs_columns_response(metadata, facet_columns, definitions),
         var_columns=metadata.var_columns,
         layers=metadata.layers,
         x_dtype=metadata.x_dtype,
@@ -178,7 +187,9 @@ def _metadata_to_response(
 
 
 def _dataset_to_response(
-    dataset: Dataset, metadata: DatasetMetadata | None = None
+    dataset: Dataset,
+    metadata: DatasetMetadata | None,
+    definitions: Sequence[FacetDefinition],
 ) -> DatasetResponse:
     """Convert a Dataset model to API response."""
     url = None
@@ -197,7 +208,7 @@ def _dataset_to_response(
             if dataset.collection is not None
             else None
         ),
-        metadata=_metadata_to_response(metadata, dataset.facet_columns),
+        metadata=_metadata_to_response(metadata, dataset.facet_columns, definitions),
     )
 
 
@@ -215,12 +226,13 @@ async def list_datasets(
         .order_by(Dataset.created_at, Dataset.id)
     )
     result = await db.exec(statement)
+    definitions = await load_filters(db, enabled_only=True)
     datasets = []
     for dataset, datasource, collection, metadata in result.all():
         dataset.datasource = datasource
         dataset.collection = collection
         if user_can_access(dataset, user=user):
-            datasets.append(_dataset_to_response(dataset, metadata))
+            datasets.append(_dataset_to_response(dataset, metadata, definitions))
     return DatasetListResponse(datasets=datasets)
 
 
@@ -266,7 +278,8 @@ async def get_dataset(
         )
         body = DatasetAccessDenied(detail=detail, slug=dataset.slug, name=dataset.name)
         return JSONResponse(status_code=status, content=body.model_dump())
-    return _dataset_to_response(dataset, metadata)
+    definitions = await load_filters(db, enabled_only=True)
+    return _dataset_to_response(dataset, metadata, definitions)
 
 
 def _set_signed_cookies(

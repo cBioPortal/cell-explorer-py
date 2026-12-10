@@ -224,6 +224,46 @@ def _seed_filters():
     return module.SEED_FILTERS
 
 
+def _add_seed_filters(session) -> None:
+    """Add the migration's filter rows to a session; the caller commits."""
+    from cell_explorer_api.db.models import Filter
+
+    for key, label, order, canonical, suggested in _seed_filters():
+        session.add(Filter(key=key, label=label, order=order, canonical=canonical,
+                           suggested=suggested))
+
+
+@pytest.fixture()
+def seed_filters():
+    """For app fixtures: `seed_filters(session)` adds the four default filters."""
+    return _add_seed_filters
+
+
+@pytest.fixture()
+def edit_filter():
+    """Sync helper: `edit_filter(engine, key, **fields)` updates or adds a filter row."""
+    import asyncio
+
+    from sqlmodel.ext.asyncio.session import AsyncSession
+
+    from cell_explorer_api.db.models import Filter
+
+    def _edit(engine, key, **fields):
+        async def run():
+            async with AsyncSession(engine) as session:
+                row = await session.get(Filter, key)
+                if row is None:
+                    row = Filter(key=key, **fields)
+                for name, value in fields.items():
+                    setattr(row, name, value)
+                session.add(row)
+                await session.commit()
+
+        asyncio.run(run())
+
+    return _edit
+
+
 @pytest_asyncio.fixture()
 async def filter_db():
     """In-memory DB session with the four default filters, as the migration seeds."""
@@ -231,15 +271,11 @@ async def filter_db():
     from sqlmodel import SQLModel
     from sqlmodel.ext.asyncio.session import AsyncSession
 
-    from cell_explorer_api.db.models import Filter
-
     engine = create_async_engine("sqlite+aiosqlite://")
     async with engine.begin() as conn:
         await conn.run_sync(SQLModel.metadata.create_all)
     async with AsyncSession(engine) as session:
-        for key, label, order, canonical, suggested in _seed_filters():
-            session.add(Filter(key=key, label=label, order=order, canonical=canonical,
-                               suggested=suggested))
+        _add_seed_filters(session)
         await session.commit()
         yield session
     await engine.dispose()

@@ -25,11 +25,14 @@ def app():
 
 
 @pytest_asyncio.fixture()
-async def ready_app(app):
-    """App with tables created."""
+async def ready_app(app, seed_filters):
+    """App with tables created and the default filters seeded."""
     engine = create_async_engine("sqlite+aiosqlite://")
     async with engine.begin() as conn:
         await conn.run_sync(SQLModel.metadata.create_all)
+    async with AsyncSession(engine) as session:
+        seed_filters(session)
+        await session.commit()
     app.state.db_engine = engine
     return app
 
