@@ -211,3 +211,35 @@ async def zarr_server(zarr_fixtures):
 
     yield f"http://127.0.0.1:{port}"
     await runner.cleanup()
+
+
+def _seed_filters():
+    """The migration's seed rows: the single source for tests."""
+    import importlib.util
+
+    path = Path(__file__).parents[1] / "alembic/versions/e3a9c7f1b2d4_add_filters_table.py"
+    spec = importlib.util.spec_from_file_location("filters_migration", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.SEED_FILTERS
+
+
+@pytest_asyncio.fixture()
+async def filter_db():
+    """In-memory DB session with the four default filters, as the migration seeds."""
+    from sqlalchemy.ext.asyncio import create_async_engine
+    from sqlmodel import SQLModel
+    from sqlmodel.ext.asyncio.session import AsyncSession
+
+    from cell_explorer_api.db.models import Filter
+
+    engine = create_async_engine("sqlite+aiosqlite://")
+    async with engine.begin() as conn:
+        await conn.run_sync(SQLModel.metadata.create_all)
+    async with AsyncSession(engine) as session:
+        for key, label, order, canonical, suggested in _seed_filters():
+            session.add(Filter(key=key, label=label, order=order, canonical=canonical,
+                               suggested=suggested))
+        await session.commit()
+        yield session
+    await engine.dispose()

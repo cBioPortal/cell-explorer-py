@@ -14,6 +14,11 @@ changing a mapping takes effect on the next request without re-harvesting.
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
+from sqlmodel import select
+from sqlmodel.ext.asyncio.session import AsyncSession
+
+from cell_explorer_api.db.models import Filter
+
 # Above this many distinct values a column is not a usable filter, and shipping
 # its values would dominate the catalogue response.
 FACET_VALUE_CAP = 100
@@ -26,6 +31,7 @@ class FacetDefinition:
     order: int                  # sidebar ordering
     canonical: str              # the one column name auto mode matches
     suggested: tuple[str, ...]  # admin hints only; never matched automatically
+    enabled: bool = True
 
 
 FACET_DEFINITIONS: tuple[FacetDefinition, ...] = (
@@ -36,6 +42,18 @@ FACET_DEFINITIONS: tuple[FacetDefinition, ...] = (
 )
 
 FACET_KEYS: frozenset[str] = frozenset(d.key for d in FACET_DEFINITIONS)
+
+
+async def load_filters(db: AsyncSession, *, enabled_only: bool) -> tuple[FacetDefinition, ...]:
+    """Filter definitions from the database, ordered; read once per request."""
+    stmt = select(Filter).order_by(Filter.order, Filter.key)
+    if enabled_only:
+        stmt = stmt.where(Filter.enabled == True)  # noqa: E712
+    rows = (await db.exec(stmt)).all()
+    return tuple(
+        FacetDefinition(r.key, r.label, r.order, r.canonical, tuple(r.suggested), r.enabled)
+        for r in rows
+    )
 
 
 @dataclass(frozen=True)
