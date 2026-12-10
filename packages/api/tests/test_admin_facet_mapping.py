@@ -191,3 +191,22 @@ def test_put_validates_against_added_filter(seeded_app, edit_filter):
     res = _put(seeded_app, "full", {"grade": "condition"})
     assert res.status_code == 200, res.text
     assert _facets(_admin_dataset(seeded_app, "full"))["condition"] == "grade"
+
+
+def test_put_response_shows_turned_off_filter_column_untagged(seeded_app, edit_filter):
+    assert _put(seeded_app, "full", {"disease": "condition"}).status_code == 200
+    edit_filter(seeded_app.state.db_engine, "disease", enabled=False)
+    res = _put(seeded_app, "full", {"cell_type": "author_cell_type"})
+    assert res.status_code == 200, res.text
+    assert _facets(res.json())["condition"] is None
+    assert _facets(res.json())["author_cell_type"] == "cell_type"
+
+
+def test_put_rejects_same_request_clash_with_turned_off_holder(seeded_app, edit_filter):
+    assert _put(seeded_app, "full", {"disease": "condition"}).status_code == 200
+    edit_filter(seeded_app.state.db_engine, "disease", enabled=False)
+    res = _put(seeded_app, "full", {"disease": "condition", "tissue": "condition"})
+    assert res.status_code == 422
+    assert res.json()["detail"] == (
+        "a column can feed only one filter: condition (used by Disease, turned off)"
+    )
