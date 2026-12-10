@@ -33,6 +33,7 @@ from cell_explorer_api.db.models import (
     DatasetMetadata,
     Datasource,
     DatasourceType,
+    Filter,
 )
 from cell_explorer_api.main import create_app
 
@@ -220,6 +221,11 @@ async def test_copy_from_sqlite(sqlite_url, migrated_url):
             session.add(message)
             await session.flush()
             session.add(ChatFeedback(message_id=message.id, user_sub="user-1", rating="up"))
+            # Admin edits to the migration-seeded filters replace the target's seed.
+            tissue = await session.get(Filter, "tissue")
+            tissue.label = "Organ site"
+            session.add(tissue)
+            session.add(Filter(key="sex", label="Sex", order=50, canonical="sex"))
             await session.commit()
     finally:
         await source.dispose()
@@ -229,7 +235,7 @@ async def test_copy_from_sqlite(sqlite_url, migrated_url):
         "datasources": 1, "collections": 1, "datasets": 1, "dataset_metadata": 1,
         "chat_threads": 1, "chat_messages": 1, "chat_feedback": 1, "chat_usage": 0,
         "oauth_clients": 0, "mcp_resources": 0, "oauth_pending_authorizations": 0,
-        "oauth_grants": 0, "oauth_codes": 0, "oauth_tokens": 0,
+        "oauth_grants": 0, "oauth_codes": 0, "oauth_tokens": 0, "filters": 5,
     }
 
     target = create_engine(migrated_url)
@@ -241,6 +247,8 @@ async def test_copy_from_sqlite(sqlite_url, migrated_url):
             assert copied.created_at == dataset.created_at
             assert (await session.get(Datasource, ds.id)).type is DatasourceType.HTTP_TOKEN
             assert (await session.get(ChatMessageRow, message.id)).content == "hi ✓"
+            assert (await session.get(Filter, "tissue")).label == "Organ site"
+            assert (await session.get(Filter, "sex")).canonical == "sex"
     finally:
         await target.dispose()
 
