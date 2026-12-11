@@ -2,6 +2,126 @@
 
 <!-- version list -->
 
+## v0.16.0 (2026-12-11)
+
+### Bug Fixes
+
+- **api**: Allow clearing facet_columns without column facts
+  ([`79d19a1`](https://github.com/cBioPortal/cell-explorer-py/commit/79d19a1e4aed6ed8984cf5a693edc7f5da92cd1e))
+
+- **api**: Auto skips columns held by turned-off filters
+  ([`f240a02`](https://github.com/cBioPortal/cell-explorer-py/commit/f240a02ae11a42762cc3a074bc7777b6b230fa54))
+
+- **api**: Filter create race and self-duplicate check
+  ([`2dbbc7f`](https://github.com/cBioPortal/cell-explorer-py/commit/2dbbc7f3fe9653fdfbbfd096b2241922ad68e6ea))
+
+- **api**: Harden consent origin check, redirect host display and csrf compare
+  ([`4951cfa`](https://github.com/cBioPortal/cell-explorer-py/commit/4951cfa187a0abb3b973d4e6ecf3ef864c67a87b))
+
+- **api**: Harden the MCP sign-in OAuth server
+  ([`1a49f83`](https://github.com/cBioPortal/cell-explorer-py/commit/1a49f83ae7e67aee3a280ea649b85597ba0cd494))
+
+- **api**: Keep requested scopes on MCP connections
+  ([`36f77b0`](https://github.com/cBioPortal/cell-explorer-py/commit/36f77b0729b7eaa2808ed90d1d968ff94cfbbb42))
+
+- **api**: Let copy_to_postgres replace migration-seeded filters
+  ([`f9d3b38`](https://github.com/cBioPortal/cell-explorer-py/commit/f9d3b3897e77289ffd41b5d4ec9d250eed894cb8))
+
+- **api**: Name the store in strata summary failure log
+  ([`201928d`](https://github.com/cBioPortal/cell-explorer-py/commit/201928d9a993372c462fb55a803434f394a918d9))
+
+### Chores
+
+- **api**: Seed default filters in db-seed
+  ([`7ba22b3`](https://github.com/cBioPortal/cell-explorer-py/commit/7ba22b3c780ab0c5e4cc73837f351891cc992c71))
+
+### Code Style
+
+- **api**: Wrap facet validation docstring
+  ([`865a53a`](https://github.com/cBioPortal/cell-explorer-py/commit/865a53a120083b75a5808623dd69c946895ce04b))
+
+### Documentation
+
+- **api**: Describe per-dataset facet tag
+  ([`cdaf647`](https://github.com/cBioPortal/cell-explorer-py/commit/cdaf647be21c6fcc52e91cf21b94601eb7d8f7cd))
+
+### Features
+
+- **api**: Accept MCP API tokens on collection routes
+  ([`9fbbe8e`](https://github.com/cBioPortal/cell-explorer-py/commit/9fbbe8e7b440c01cb404ade7f9cce6edae9939c7))
+
+- **api**: Accept MCP API tokens on dataset routes
+  ([`410c617`](https://github.com/cBioPortal/cell-explorer-py/commit/410c6171055de1c7222a2ae840be30d67e7317f2))
+
+- **api**: Admin endpoints for MCP resources and connections
+  ([`618e11f`](https://github.com/cBioPortal/cell-explorer-py/commit/618e11f8664450842671c318f12061f49859f5b5))
+
+- **api**: Admin settings for priority filters
+  ([`493cf4c`](https://github.com/cBioPortal/cell-explorer-py/commit/493cf4c3ccfd95b06b0cb5b72c6f1c7fdf6ac846))
+
+- **api**: Admins can read every dataset
+  ([`6b747f4`](https://github.com/cBioPortal/cell-explorer-py/commit/6b747f4838670cb3a5301a7794d106233fc6a14e))
+
+- **api**: Four main filters with per-dataset facet resolver
+  ([`8623be4`](https://github.com/cBioPortal/cell-explorer-py/commit/8623be4e6e205ba9d774577db59e6273be5b9f22))
+
+- **api**: Hashed OAuth token and MCP key store
+  ([`f499e16`](https://github.com/cBioPortal/cell-explorer-py/commit/f499e1634aa60c0775ddbd4b0c2807ffe2243047))
+
+- **api**: List facet definitions for admins
+  ([`bc69779`](https://github.com/cBioPortal/cell-explorer-py/commit/bc69779106b66e75f507306b4cd9591ca10f74a2))
+
+- **api**: Load filter definitions per request
+  ([`32d2215`](https://github.com/cBioPortal/cell-explorer-py/commit/32d221579beb7204f9344dff6e7ce52390f346e7))
+
+- **api**: Mount MCP sign-in routes and consent page under /api/oauth
+  ([`070b1d6`](https://github.com/cBioPortal/cell-explorer-py/commit/070b1d64933901ca988968f4986d3a8a42552525))
+
+- **api**: OAuth provider for MCP sign-in backed by Postgres
+  ([`76c8f30`](https://github.com/cBioPortal/cell-explorer-py/commit/76c8f303877d09f4cd2f30163d54c37f51a6b762))
+
+- **api**: OAuth tables and PUBLIC_URL setting for MCP sign-in
+  ([`dbcb0d5`](https://github.com/cBioPortal/cell-explorer-py/commit/dbcb0d5c5c04f9eb8116f4d690e5971fb75c7a2b))
+
+- **api**: Per-dataset MCP flag for private datasets
+  ([`490f2d1`](https://github.com/cBioPortal/cell-explorer-py/commit/490f2d1f248b24fe7e66b4779a91463d26b8aafc))
+
+- **api**: Record strata summary in dataset metadata harvest
+  ([`6212320`](https://github.com/cBioPortal/cell-explorer-py/commit/62123205eecfe2ef005026f980673141af639cf1))
+
+- **api**: Rotate an MCP server's key by re-registering its URL
+  ([`a17e24a`](https://github.com/cBioPortal/cell-explorer-py/commit/a17e24a591493c90e403e66c5c3d1c966c288c95))
+
+- **api**: Set facet_columns through the admin dataset update
+  ([`96a43ae`](https://github.com/cBioPortal/cell-explorer-py/commit/96a43ae2e1a59100f2553d04b2ac5f54dfdd1520))
+
+- **api**: Store per-dataset facet_columns
+  ([`524dd3b`](https://github.com/cBioPortal/cell-explorer-py/commit/524dd3bd35ebd5685d69b94a9eda9c6fcd4a9c50))
+
+- **api**: Store priority filters in the database
+  ([`55e4aef`](https://github.com/cBioPortal/cell-explorer-py/commit/55e4aefc8a220364e4abf9c6f1fbce88f0e06e1a))
+
+- **api**: Tag columns with the per-dataset facet resolver
+  ([`8c87e8c`](https://github.com/cBioPortal/cell-explorer-py/commit/8c87e8c43105128d63f1b4498d73da5797bd92db))
+
+- **api**: Token exchange for MCP servers
+  ([`ca2b3e2`](https://github.com/cBioPortal/cell-explorer-py/commit/ca2b3e2f2a6008b879617eaa3db26d19a4ee281c))
+
+### Testing
+
+- **api**: Drop unused app fixture
+  ([`b57b308`](https://github.com/cBioPortal/cell-explorer-py/commit/b57b308a9e008e109378642715fdd0625bc1c50b))
+
+- **api**: Expect the OAuth tables in the SQLite-to-Postgres copy
+  ([`61e71d9`](https://github.com/cBioPortal/cell-explorer-py/commit/61e71d97f2a86f98fff46bfedd6a72cc9799ad3a))
+
+- **api**: Prove admin revoke hides datasets from issued MCP tokens
+  ([`0669a15`](https://github.com/cBioPortal/cell-explorer-py/commit/0669a1528083015dbfa931a4810d0ea8d9b3822b))
+
+- **api**: Turned-off filter columns in the dataset PUT response and clash
+  ([`43abd0d`](https://github.com/cBioPortal/cell-explorer-py/commit/43abd0d00143a73a0cba5ff8d50a6dadb150e06f))
+
+
 ## v0.15.0 (2026-11-10)
 
 ### Bug Fixes
