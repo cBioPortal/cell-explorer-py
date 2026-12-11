@@ -382,6 +382,33 @@
         ]
       }
     },
+    "/api/admin/facets/definitions": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "List Facet Definitions",
+        "description": "Canonical facet definitions, in sidebar order.",
+        "operationId": "list_facet_definitions_api_admin_facets_definitions_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FacetDefinitionListResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/api/admin/datasets": {
       "get": {
         "tags": [
@@ -793,6 +820,166 @@
         "responses": {
           "204": {
             "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/mcp-resources": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "List Mcp Resources",
+        "operationId": "list_mcp_resources_api_admin_mcp_resources_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpResourceListResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Create Mcp Resource",
+        "description": "Register an MCP server. The key is returned here once and never again.",
+        "operationId": "create_mcp_resource_api_admin_mcp_resources_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/McpResourceCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpResourceCreated"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/admin/mcp-resources/{resource_id}": {
+      "delete": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Revoke Mcp Resource",
+        "operationId": "revoke_mcp_resource_api_admin_mcp_resources__resource_id__delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "resource_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Resource Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/oauth/grants/{user_sub}": {
+      "delete": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Revoke User Grants",
+        "description": "End all of a user's MCP connections; their tokens stop working at once.",
+        "operationId": "revoke_user_grants_api_admin_oauth_grants__user_sub__delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "user_sub",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "User Sub"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GrantsRevokedResponse"
+                }
+              }
+            }
           },
           "422": {
             "description": "Validation Error",
@@ -1572,6 +1759,32 @@
         ],
         "title": "ChatPermissionResponse"
       },
+      "CoarseStrataTableSummary": {
+        "properties": {
+          "axes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Axes"
+          },
+          "n_strata": {
+            "type": "integer",
+            "title": "N Strata"
+          },
+          "slug": {
+            "type": "string",
+            "title": "Slug"
+          }
+        },
+        "type": "object",
+        "required": [
+          "axes",
+          "n_strata",
+          "slug"
+        ],
+        "title": "CoarseStrataTableSummary"
+      },
       "CollectionAdminListResponse": {
         "properties": {
           "collections": {
@@ -2320,6 +2533,10 @@
             "type": "boolean",
             "title": "Anonymous Chat"
           },
+          "mcp_enabled": {
+            "type": "boolean",
+            "title": "Mcp Enabled"
+          },
           "metadata": {
             "anyOf": [
               {
@@ -2345,7 +2562,8 @@
           "prompt_addendum",
           "default_view",
           "chat_enabled",
-          "anonymous_chat"
+          "anonymous_chat",
+          "mcp_enabled"
         ],
         "title": "DatasetAdminResponse"
       },
@@ -2518,6 +2736,11 @@
             "type": "boolean",
             "title": "Anonymous Chat",
             "default": false
+          },
+          "mcp_enabled": {
+            "type": "boolean",
+            "title": "Mcp Enabled",
+            "default": false
           }
         },
         "type": "object",
@@ -2629,6 +2852,16 @@
               }
             ],
             "title": "X Encoding"
+          },
+          "strata": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StrataSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "fetched_at": {
             "anyOf": [
@@ -2957,6 +3190,17 @@
             ],
             "title": "Anonymous Chat"
           },
+          "mcp_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mcp Enabled"
+          },
           "collection_id": {
             "anyOf": [
               {
@@ -3142,6 +3386,53 @@
         "type": "object",
         "title": "DatasourceUpdate"
       },
+      "FacetDefinitionListResponse": {
+        "properties": {
+          "facets": {
+            "items": {
+              "$ref": "#/components/schemas/FacetDefinitionResponse"
+            },
+            "type": "array",
+            "title": "Facets"
+          }
+        },
+        "type": "object",
+        "required": [
+          "facets"
+        ],
+        "title": "FacetDefinitionListResponse"
+      },
+      "FacetDefinitionResponse": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "order": {
+            "type": "integer",
+            "title": "Order"
+          },
+          "columns": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Columns"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "label",
+          "order",
+          "columns"
+        ],
+        "title": "FacetDefinitionResponse"
+      },
       "FeedbackRequest": {
         "properties": {
           "rating": {
@@ -3204,6 +3495,19 @@
           "updated_at"
         ],
         "title": "FeedbackResponse"
+      },
+      "GrantsRevokedResponse": {
+        "properties": {
+          "revoked": {
+            "type": "integer",
+            "title": "Revoked"
+          }
+        },
+        "type": "object",
+        "required": [
+          "revoked"
+        ],
+        "title": "GrantsRevokedResponse"
       },
       "HTTPValidationError": {
         "properties": {
@@ -3293,6 +3597,110 @@
         ],
         "title": "InfoResponse"
       },
+      "McpResourceCreate": {
+        "properties": {
+          "url": {
+            "type": "string",
+            "title": "Url"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          }
+        },
+        "type": "object",
+        "required": [
+          "url",
+          "name"
+        ],
+        "title": "McpResourceCreate"
+      },
+      "McpResourceCreated": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "url": {
+            "type": "string",
+            "title": "Url"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "key": {
+            "type": "string",
+            "title": "Key"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "url",
+          "name",
+          "key"
+        ],
+        "title": "McpResourceCreated"
+      },
+      "McpResourceListResponse": {
+        "properties": {
+          "mcp_resources": {
+            "items": {
+              "$ref": "#/components/schemas/McpResourceResponse"
+            },
+            "type": "array",
+            "title": "Mcp Resources"
+          }
+        },
+        "type": "object",
+        "required": [
+          "mcp_resources"
+        ],
+        "title": "McpResourceListResponse"
+      },
+      "McpResourceResponse": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "url": {
+            "type": "string",
+            "title": "Url"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "revoked_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revoked At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "url",
+          "name",
+          "created_at",
+          "revoked_at"
+        ],
+        "title": "McpResourceResponse"
+      },
       "ObsColumnInfo": {
         "properties": {
           "name": {
@@ -3381,6 +3789,66 @@
           "status"
         ],
         "title": "RefreshResult"
+      },
+      "StrataSummary": {
+        "properties": {
+          "schema_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Schema Version"
+          },
+          "atomic": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StrataTableSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "coarse": {
+            "items": {
+              "$ref": "#/components/schemas/CoarseStrataTableSummary"
+            },
+            "type": "array",
+            "title": "Coarse"
+          }
+        },
+        "type": "object",
+        "required": [
+          "schema_version",
+          "atomic",
+          "coarse"
+        ],
+        "title": "StrataSummary"
+      },
+      "StrataTableSummary": {
+        "properties": {
+          "axes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Axes"
+          },
+          "n_strata": {
+            "type": "integer",
+            "title": "N Strata"
+          }
+        },
+        "type": "object",
+        "required": [
+          "axes",
+          "n_strata"
+        ],
+        "title": "StrataTableSummary"
       },
       "ThreadDetailResponse": {
         "properties": {
@@ -3644,6 +4112,11 @@
             "type": "array",
             "title": "Roles",
             "default": []
+          },
+          "via_mcp": {
+            "type": "boolean",
+            "title": "Via Mcp",
+            "default": false
           }
         },
         "type": "object",

@@ -12,10 +12,13 @@ or curated, so they have a proper encoding-type and an X. Callers convert the
 exception into a recorded harvest error.
 """
 
+import logging
 from dataclasses import dataclass
 from typing import Literal
 
-from zarr_access import AnnDataStore, ZarrStore
+from zarr_access import AnnDataStore, StrataStore, ZarrStore
+
+logger = logging.getLogger(__name__)
 
 
 # Above this many distinct values a column is not a usable filter, and shipping
@@ -47,6 +50,9 @@ class StoreMetadata:
     x_dtype: str | None
     x_encoding: str | None  # "array" | "csr_matrix" | "csc_matrix"
     obs_facets: dict[str, "ObsFacet"]
+    # None = unknown (the strata read raised); the empty summary
+    # {"schema_version": None, "atomic": None, "coarse": []} = no strata.
+    strata: dict | None = None
 
 
 async def _layer_keys(zarr_store: ZarrStore) -> list[str]:
@@ -188,11 +194,42 @@ async def _harvest_obs_facets(
     return facets
 
 
-async def extract_store_metadata(zarr_store: ZarrStore) -> StoreMetadata:
+async def _strata_summary(zarr_store: ZarrStore, source: str | None = None) -> dict | None:
+    """Summarise uns/strata from group attrs, or None when it cannot be read.
+
+    A failure here costs only the strata summary, never the harvest.
+    """
+    try:
+        strata = await StrataStore.open(zarr_store)
+        atomic = None
+        axes = strata.atomic_axes()
+        count = strata.atomic_strata_count()
+        if axes is not None and count is not None:
+            atomic = {"axes": axes, "n_strata": count}
+        coarse = []
+        for slug in strata.coarse_slugs():
+            try:
+                coarse.append(
+                    {
+                        "slug": slug,
+                        "axes": strata.coarse_axes(slug),
+                        "n_strata": strata.coarse_strata_count(slug),
+                    }
+                )
+            except KeyError:
+                # n_strata attr missing: leave the table out.
+                continue
+        return {"schema_version": strata.schema_version(), "atomic": atomic, "coarse": coarse}
+    except Exception as exc:
+        logger.warning("strata summary failed for %s: %s", source or "unknown store", exc)
+        return None
+
+
+async def extract_store_metadata(zarr_store: ZarrStore, source: str | None = None) -> StoreMetadata:
     """Read catalog-facing metadata from an open store.
 
     Raises whatever AnnDataStore.open raises for a store that is not a
-    readable AnnData store.
+    readable AnnData store. ``source`` (the store URL) only labels log lines.
     """
     anndata = await AnnDataStore.open(zarr_store)
     x_encoding, x_dtype = await _x_encoding_and_dtype(zarr_store)
@@ -210,4 +247,5 @@ async def extract_store_metadata(zarr_store: ZarrStore) -> StoreMetadata:
         x_dtype=x_dtype,
         x_encoding=x_encoding,
         obs_facets=obs_facets,
+        strata=await _strata_summary(zarr_store, source),
     )

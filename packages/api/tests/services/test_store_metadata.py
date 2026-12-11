@@ -17,7 +17,7 @@ pytestmark = pytest.mark.asyncio(loop_scope="session")
 
 async def _extract(base_url: str, name: str):
     store = await ZarrStore.open(f"{base_url}/{name}")
-    return await extract_store_metadata(store)
+    return await extract_store_metadata(store, f"{base_url}/{name}")
 
 
 async def test_extracts_shape_from_v3_store(zarr_server):
@@ -149,3 +149,31 @@ async def test_a_failing_values_read_does_not_fail_the_harvest(zarr_server, monk
     assert md.obs_facets["tissue"].values is None
     assert md.obs_facets["cell_type"].values is not None, "other columns still read"
     assert md.n_obs == 12, "counts unaffected"
+
+
+async def test_strata_summary_from_store(zarr_server):
+    md = await _extract(zarr_server, "strata_v3.zarr")
+    assert md.strata == {
+        "schema_version": "1.0",
+        "atomic": {"axes": ["cell_type", "tissue"], "n_strata": 4},
+        "coarse": [{"slug": "cell_type", "axes": ["cell_type"], "n_strata": 2}],
+    }
+
+
+async def test_strata_summary_empty_without_strata(zarr_server):
+    # Harvested-and-none is distinct from unknown (None).
+    md = await _extract(zarr_server, "tiny_v3.zarr")
+    assert md.strata == {"schema_version": None, "atomic": None, "coarse": []}
+
+
+async def test_strata_read_failure_is_none(zarr_server, monkeypatch, caplog):
+    from zarr_access import StrataStore
+
+    async def boom(cls, zarr_store):
+        raise RuntimeError("strata unreadable")
+
+    monkeypatch.setattr(StrataStore, "open", classmethod(boom))
+    md = await _extract(zarr_server, "strata_v3.zarr")
+    assert md.n_obs == 12
+    assert md.strata is None
+    assert "strata_v3.zarr" in caplog.text

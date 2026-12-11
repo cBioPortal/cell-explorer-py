@@ -152,6 +152,20 @@ def zarr_fixtures(tmp_path_factory) -> Path:
     zarr.consolidate_metadata(str(root / "tiny_v2.zarr"))
 
     ad.settings.zarr_write_format = 3
+    _tiny_adata().write_zarr(str(root / "strata_v3.zarr"))
+    strata_root = zarr.open_group(str(root / "strata_v3.zarr"), mode="a")
+    atomic = strata_root.create_group("uns/strata/atomic")
+    atomic.attrs.update(
+        {"schema_version": "1.0", "axes": ["cell_type", "tissue"], "n_strata": 4}
+    )
+    coarse = strata_root.create_group("uns/strata/coarse_cell_type")
+    coarse.attrs.update(
+        {"schema_version": "1.0", "axes": ["cell_type"], "n_strata": 2}
+    )
+    # The store is served with consolidated metadata; refresh it so the new
+    # groups are visible, as cell2zarr does after writing strata.
+    zarr.consolidate_metadata(str(root / "strata_v3.zarr"))
+
     _chat_obs_adata().write_zarr(str(root / "chat_obs_v3.zarr"))
     ad.settings.zarr_write_format = 2
     _chat_obs_adata().write_zarr(str(root / "chat_obs_v2.zarr"))

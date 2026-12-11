@@ -57,7 +57,7 @@ async def harvest_dataset_metadata(
 
     try:
         zarr_store = await ZarrStore.open(url, headers=headers)
-        metadata = await extract_store_metadata(zarr_store)
+        metadata = await extract_store_metadata(zarr_store, url)
     except Exception as exc:
         logger.warning("metadata harvest failed for dataset %s: %s", dataset.slug, exc)
         message = f"{type(exc).__name__}: {exc}"
@@ -117,6 +117,7 @@ async def store_harvest_result(
         row.layers = list(md.layers)
         row.x_dtype = md.x_dtype
         row.x_encoding = md.x_encoding
+        row.strata = md.strata
         row.fetched_at = now
         row.error = None
     else:
@@ -132,6 +133,7 @@ async def store_harvest_result(
             row.layers = []
             row.x_dtype = None
             row.x_encoding = None
+            row.strata = None
             row.fetched_at = None
 
     db.add(row)

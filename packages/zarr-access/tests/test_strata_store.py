@@ -263,3 +263,54 @@ async def test_find_coarse_covering(strata_store):
     assert find_coarse_covering(strata_store, ["cell_type"]) == "cell_type"
     # No coarse covers ['donor']
     assert find_coarse_covering(strata_store, ["donor"]) is None
+
+
+async def test_schema_version_atomic(strata_store):
+    assert strata_store.schema_version() == "1.0"
+
+
+async def test_schema_version_no_strata_is_none(no_strata_store):
+    assert no_strata_store.schema_version() is None
+
+
+async def _open_served(tmp_path, groups: dict[str, str]):
+    """Write uns/strata/<name> groups with given schema_versions; open via StrataStore.open()."""
+    import socket
+
+    import zarr
+    from aiohttp import web
+
+    root = zarr.open_group(str(tmp_path / "s.zarr"), mode="w", zarr_format=3)
+    strata = root.require_group("uns").require_group("strata")
+    for name, version in groups.items():
+        g = strata.require_group(name)
+        g.attrs.update({"schema_version": version, "axes": ["a"], "n_strata": 1})
+
+    app = web.Application()
+    app.router.add_static("/", tmp_path, show_index=True)
+    with socket.socket() as sock:
+        sock.bind(("", 0))
+        port = sock.getsockname()[1]
+    runner = web.AppRunner(app)
+    await runner.setup()
+    await web.TCPSite(runner, "127.0.0.1", port).start()
+    try:
+        zarr_store = await ZarrStore.open(f"http://127.0.0.1:{port}/s.zarr")
+        return await StrataStore.open(zarr_store)
+    finally:
+        await runner.cleanup()
+
+
+async def test_schema_version_coarse_only_picks_sorted_first_slug(tmp_path):
+    store = await _open_served(
+        tmp_path, {"coarse_zeta": "3.0", "coarse_alpha": "2.0"}
+    )
+    assert store.has_atomic() is False
+    assert store.schema_version() == "2.0"
+
+
+async def test_schema_version_atomic_wins_over_coarse(tmp_path):
+    store = await _open_served(
+        tmp_path, {"atomic": "1.5", "coarse_alpha": "2.0"}
+    )
+    assert store.schema_version() == "1.5"
