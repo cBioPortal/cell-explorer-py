@@ -7,8 +7,9 @@ from logging.handlers import TimedRotatingFileHandler
 from pathlib import Path
 
 from fastapi import FastAPI, Request
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from cell_explorer_api.branding import load_bundle
 from cell_explorer_api.config import Settings, validate_static_dir
@@ -21,6 +22,34 @@ logger = logging.getLogger(__name__)
 # reachable at a stable URL across restarts, so they get a short revalidation
 # window rather than the immutable treatment hashed /assets/* filenames get.
 BRAND_ASSET_CACHE_CONTROL = "public, max-age=300"
+
+# Built frontend files under /assets/ have content-hashed names: a changed file
+# always gets a new name, so a hit can be kept for good.
+HASHED_ASSET_CACHE_CONTROL = "public, max-age=31536000, immutable"
+
+
+class HashedAssets(StaticFiles):
+    """The built frontend's /assets/ files, with explicit caching.
+
+    Without a Cache-Control of our own, the CDN adds its default browser TTL
+    to every response, 404s included. Mid-rollout, a page from a new pod can
+    ask an old pod for a file only the new build has; a cached 404 then leaves
+    that browser on a blank page for hours. So a miss is never stored, and a
+    hit is kept for good.
+    """
+
+    async def get_response(self, path, scope):
+        try:
+            response = await super().get_response(path, scope)
+        except StarletteHTTPException as exc:
+            if exc.status_code == 404:
+                return PlainTextResponse(
+                    "Not Found", status_code=404, headers={"Cache-Control": "no-store"}
+                )
+            raise
+        if response.status_code in (200, 304):
+            response.headers["Cache-Control"] = HASHED_ASSET_CACHE_CONTROL
+        return response
 
 
 def _resolve_static_file(static_dir: Path, path: str) -> Path | None:
@@ -227,7 +256,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if assets_dir.is_dir():
                 app.mount(
                     "/assets",
-                    StaticFiles(directory=str(assets_dir)),
+                    HashedAssets(directory=str(assets_dir)),
                     name="assets",
                 )
 
