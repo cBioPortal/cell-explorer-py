@@ -2,6 +2,14 @@
 
 <!-- version list -->
 
+## v0.16.1 (2026-12-11)
+
+### Bug Fixes
+
+- **api**: Never cache a missing frontend asset; keep hashed ones for good
+  ([`482d517`](https://github.com/cBioPortal/cell-explorer-py/commit/482d517ba834ce3e0aef3112ac73564f94dcb929))
+
+
 ## v0.16.0 (2026-12-11)
 
 ### Bug Fixes
