@@ -1,5 +1,6 @@
 """Dataset discovery endpoints."""
 
+from collections.abc import Mapping, Sequence
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -19,7 +20,13 @@ from cell_explorer_api.services.credentials import (
     cookie_domain,
     mint_credentials,
 )
-from cell_explorer_api.services.facets import resolve_facet
+from cell_explorer_api.services.facets import (
+    ColumnFacts,
+    FacetDefinition,
+    column_facts,
+    load_filters,
+    resolve_dataset_facets,
+)
 
 router = APIRouter(tags=["datasets"])
 
@@ -96,11 +103,15 @@ class DatasetAccessDenied(BaseModel):
     name: str
 
 
-def _obs_columns_response(metadata: DatasetMetadata) -> list[ObsColumnInfo]:
+def _obs_columns_response(
+    metadata: DatasetMetadata,
+    facet_columns: Mapping[str, str | None] | None,
+    definitions: Sequence[FacetDefinition],
+) -> list[ObsColumnInfo]:
     """Resolve stored facets into described columns.
 
     Stored data is keyed by the real column name and carries no interpretation.
-    The canonical facet is attached here, at read time, so correcting a mapping
+    The facet tags are attached here, at read time, so correcting a mapping
     takes effect on the next request rather than requiring a re-harvest.
 
     Falls back to the bare column list for rows harvested before facets existed,
@@ -108,17 +119,24 @@ def _obs_columns_response(metadata: DatasetMetadata) -> list[ObsColumnInfo]:
     """
     facets = metadata.obs_facets or {}
     if not facets:
+        names = list(metadata.obs_columns or [])
+        tags = resolve_dataset_facets(
+            [ColumnFacts(name, None, None) for name in names], facet_columns, definitions
+        )
         return [
-            ObsColumnInfo(name=name, dtype="string", facet=resolve_facet(name))
-            for name in (metadata.obs_columns or [])
+            ObsColumnInfo(name=name, dtype="string", facet=tags.get(name))
+            for name in names
         ]
+    tags = resolve_dataset_facets(
+        column_facts(facets), facet_columns, definitions,
+    )
     return [
         ObsColumnInfo(
             name=name,
             dtype=facet.get("dtype", "string"),
             cardinality=facet.get("cardinality"),
             values=facet.get("values"),
-            facet=resolve_facet(name),
+            facet=tags.get(name),
         )
         for name, facet in facets.items()
     ]
@@ -126,6 +144,8 @@ def _obs_columns_response(metadata: DatasetMetadata) -> list[ObsColumnInfo]:
 
 def _metadata_to_response(
     metadata: DatasetMetadata | None,
+    facet_columns: Mapping[str, str | None] | None,
+    definitions: Sequence[FacetDefinition],
 ) -> DatasetMetadataResponse | None:
     """Expose metadata only once a harvest has succeeded.
 
@@ -157,7 +177,7 @@ def _metadata_to_response(
         n_vars=metadata.n_vars,
         zarr_version=metadata.zarr_version,
         obsm_keys=metadata.obsm_keys,
-        obs_columns=_obs_columns_response(metadata),
+        obs_columns=_obs_columns_response(metadata, facet_columns, definitions),
         var_columns=metadata.var_columns,
         layers=metadata.layers,
         x_dtype=metadata.x_dtype,
@@ -167,7 +187,9 @@ def _metadata_to_response(
 
 
 def _dataset_to_response(
-    dataset: Dataset, metadata: DatasetMetadata | None = None
+    dataset: Dataset,
+    metadata: DatasetMetadata | None,
+    definitions: Sequence[FacetDefinition],
 ) -> DatasetResponse:
     """Convert a Dataset model to API response."""
     url = None
@@ -186,7 +208,7 @@ def _dataset_to_response(
             if dataset.collection is not None
             else None
         ),
-        metadata=_metadata_to_response(metadata),
+        metadata=_metadata_to_response(metadata, dataset.facet_columns, definitions),
     )
 
 
@@ -204,12 +226,13 @@ async def list_datasets(
         .order_by(Dataset.created_at, Dataset.id)
     )
     result = await db.exec(statement)
+    definitions = await load_filters(db, enabled_only=True)
     datasets = []
     for dataset, datasource, collection, metadata in result.all():
         dataset.datasource = datasource
         dataset.collection = collection
         if user_can_access(dataset, user=user):
-            datasets.append(_dataset_to_response(dataset, metadata))
+            datasets.append(_dataset_to_response(dataset, metadata, definitions))
     return DatasetListResponse(datasets=datasets)
 
 
@@ -255,7 +278,8 @@ async def get_dataset(
         )
         body = DatasetAccessDenied(detail=detail, slug=dataset.slug, name=dataset.name)
         return JSONResponse(status_code=status, content=body.model_dump())
-    return _dataset_to_response(dataset, metadata)
+    definitions = await load_filters(db, enabled_only=True)
+    return _dataset_to_response(dataset, metadata, definitions)
 
 
 def _set_signed_cookies(

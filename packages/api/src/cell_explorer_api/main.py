@@ -162,10 +162,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app.router.lifespan_context = lifespan
 
-    from cell_explorer_api.routes import create_admin_router, create_auth_router
+    from cell_explorer_api.routes import (
+        create_admin_filters_router,
+        create_admin_router,
+        create_auth_router,
+    )
 
     app.include_router(create_auth_router(), prefix="/api")
     app.include_router(create_admin_router(), prefix="/api")
+    app.include_router(create_admin_filters_router(), prefix="/api")
 
     # MCP sign-in OAuth server: only with auth on and PUBLIC_URL set.
     if settings.oauth_enabled:

@@ -98,6 +98,12 @@ class Dataset(SQLModel, table=True):
     anonymous_chat: bool = Field(default=False)
     # MCP clients may read this dataset when it is private (roles still apply).
     mcp_enabled: bool = Field(default=False)
+    # Per-dataset catalogue filter column choices: key absent = auto, string =
+    # that obs column, null = none (filter blocked).
+    facet_columns: dict = Field(
+        default_factory=dict,
+        sa_column=Column(JSON, nullable=False, server_default="{}"),
+    )
     created_at: datetime = Field(default_factory=utcnow)
     updated_at: datetime = Field(default_factory=utcnow)
 
@@ -233,3 +239,21 @@ class ChatFeedback(SQLModel, table=True):
 
 # Register the OAuth tables on the same metadata, so create_all sees them.
 from cell_explorer_api.db import oauth_models  # noqa: E402,F401
+
+
+class Filter(SQLModel, table=True):
+    """A priority filter: the catalogue facet and the obs column name that feeds it."""
+
+    __tablename__ = "filters"
+
+    key: str = Field(primary_key=True)  # immutable identity, e.g. "tissue"
+    label: str
+    order: int
+    canonical: str  # the one column name auto mode matches
+    suggested: list[str] = Field(
+        default_factory=list,
+        sa_column=Column(JSON, nullable=False, server_default="[]"),
+    )
+    enabled: bool = Field(default=True)
+    created_at: datetime = Field(default_factory=utcnow)
+    updated_at: datetime = Field(default_factory=utcnow)

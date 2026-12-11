@@ -4,6 +4,8 @@ One-off move of a deployment's catalog off SQLite. Every table is copied in
 foreign-key order with its ids unchanged (all primary keys are UUIDs, so no
 sequences need resetting), then read back and compared row by row. The copy
 is one transaction: on any failure nothing is written, and it can be re-run.
+Tables a migration seeds (the default filters) are replaced by the source's
+rows, so a freshly migrated target still counts as empty.
 
 Usage:
     cd packages/api
@@ -28,6 +30,8 @@ from cell_explorer_api.db import create_engine
 from cell_explorer_api.db import models  # noqa: F401 — register tables
 
 BATCH_SIZE = 500
+# Tables `alembic upgrade head` fills with default rows; the source's rows replace them.
+SEEDED = {"filters"}
 
 
 class CopyError(Exception):
@@ -88,7 +92,9 @@ async def copy(sqlite_url: str, postgres_url: str) -> dict[str, int]:
                     f"revision mismatch: source {source_rev}, target {target_rev}; "
                     "run `alembic upgrade head` against both first"
                 )
-            not_empty = [t.name for t in _tables() if await _count(target, t)]
+            not_empty = [
+                t.name for t in _tables() if t.name not in SEEDED and await _count(target, t)
+            ]
             if not_empty:
                 raise CopyError(f"target tables are not empty: {', '.join(not_empty)}")
             orphans = await _orphans(source)
@@ -98,6 +104,8 @@ async def copy(sqlite_url: str, postgres_url: str) -> dict[str, int]:
             counts = {}
             for table in _tables():
                 rows = await _rows(source, table)
+                if table.name in SEEDED:
+                    await target.execute(table.delete())
                 for start in range(0, len(rows), BATCH_SIZE):
                     await target.execute(insert(table), rows[start : start + BATCH_SIZE])
                 if await _rows(target, table) != rows:

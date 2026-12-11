@@ -361,7 +361,7 @@
           "admin"
         ],
         "summary": "List Unmapped Columns",
-        "description": "Obs columns that matched no facet definition, most common first.\n\nAn unmapped column is a dataset quietly missing a facet it should have.\nSurfacing it is what turns \"add an alias\" into a decision someone can make,\nrather than a silence nobody notices.",
+        "description": "Obs columns the dataset's resolver did not tag, most common first.\n\nIncludes a canonical column displaced by an override or ineligible. An\nuntagged column is a dataset possibly missing a filter it should have;\nsurfacing it turns \"set a mapping\" into a decision someone can make.",
         "operationId": "list_unmapped_columns_api_admin_facets_unmapped_get",
         "responses": {
           "200": {
@@ -388,7 +388,7 @@
           "admin"
         ],
         "summary": "List Facet Definitions",
-        "description": "Canonical facet definitions, in sidebar order.",
+        "description": "The enabled filters, in sidebar order.",
         "operationId": "list_facet_definitions_api_admin_facets_definitions_get",
         "responses": {
           "200": {
@@ -994,6 +994,179 @@
         }
       }
     },
+    "/api/admin/filters": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "List Filters",
+        "operationId": "list_filters_api_admin_filters_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FilterListAdmin"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Add Filter",
+        "operationId": "add_filter_api_admin_filters_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FilterCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FilterAdminResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/admin/filters/order": {
+      "put": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Reorder Filters",
+        "operationId": "reorder_filters_api_admin_filters_order_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FilterOrder"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FilterListAdmin"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/admin/filters/{key}": {
+      "put": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Update Filter",
+        "operationId": "update_filter_api_admin_filters__key__put",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FilterUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FilterAdminResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/health": {
       "get": {
         "tags": [
@@ -1222,6 +1395,27 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/filters": {
+      "get": {
+        "tags": [
+          "filters"
+        ],
+        "summary": "List Public Filters",
+        "operationId": "list_public_filters_api_filters_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FilterListPublic"
                 }
               }
             }
@@ -2537,6 +2731,20 @@
             "type": "boolean",
             "title": "Mcp Enabled"
           },
+          "facet_columns": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "object",
+            "title": "Facet Columns"
+          },
           "metadata": {
             "anyOf": [
               {
@@ -2563,7 +2771,8 @@
           "default_view",
           "chat_enabled",
           "anonymous_chat",
-          "mcp_enabled"
+          "mcp_enabled",
+          "facet_columns"
         ],
         "title": "DatasetAdminResponse"
       },
@@ -3211,6 +3420,27 @@
               }
             ],
             "title": "Collection Id"
+          },
+          "facet_columns": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Facet Columns"
           }
         },
         "type": "object",
@@ -3416,12 +3646,16 @@
             "type": "integer",
             "title": "Order"
           },
-          "columns": {
+          "canonical": {
+            "type": "string",
+            "title": "Canonical"
+          },
+          "suggested": {
             "items": {
               "type": "string"
             },
             "type": "array",
-            "title": "Columns"
+            "title": "Suggested"
           }
         },
         "type": "object",
@@ -3429,7 +3663,8 @@
           "key",
           "label",
           "order",
-          "columns"
+          "canonical",
+          "suggested"
         ],
         "title": "FacetDefinitionResponse"
       },
@@ -3495,6 +3730,202 @@
           "updated_at"
         ],
         "title": "FeedbackResponse"
+      },
+      "FilterAdminResponse": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "order": {
+            "type": "integer",
+            "title": "Order"
+          },
+          "canonical": {
+            "type": "string",
+            "title": "Canonical"
+          },
+          "suggested": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Suggested"
+          },
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "label",
+          "order",
+          "canonical",
+          "suggested",
+          "enabled"
+        ],
+        "title": "FilterAdminResponse"
+      },
+      "FilterCreate": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "canonical": {
+            "type": "string",
+            "title": "Canonical"
+          },
+          "suggested": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Suggested",
+            "default": []
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "label",
+          "canonical"
+        ],
+        "title": "FilterCreate"
+      },
+      "FilterListAdmin": {
+        "properties": {
+          "filters": {
+            "items": {
+              "$ref": "#/components/schemas/FilterAdminResponse"
+            },
+            "type": "array",
+            "title": "Filters"
+          }
+        },
+        "type": "object",
+        "required": [
+          "filters"
+        ],
+        "title": "FilterListAdmin"
+      },
+      "FilterListPublic": {
+        "properties": {
+          "filters": {
+            "items": {
+              "$ref": "#/components/schemas/FilterPublic"
+            },
+            "type": "array",
+            "title": "Filters"
+          }
+        },
+        "type": "object",
+        "required": [
+          "filters"
+        ],
+        "title": "FilterListPublic"
+      },
+      "FilterOrder": {
+        "properties": {
+          "keys": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Keys"
+          }
+        },
+        "type": "object",
+        "required": [
+          "keys"
+        ],
+        "title": "FilterOrder"
+      },
+      "FilterPublic": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "order": {
+            "type": "integer",
+            "title": "Order"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "label",
+          "order"
+        ],
+        "title": "FilterPublic"
+      },
+      "FilterUpdate": {
+        "properties": {
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "canonical": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Canonical"
+          },
+          "suggested": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Suggested"
+          },
+          "enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enabled"
+          }
+        },
+        "type": "object",
+        "title": "FilterUpdate"
       },
       "GrantsRevokedResponse": {
         "properties": {
@@ -3759,7 +4190,7 @@
           "dtype"
         ],
         "title": "ObsColumnInfo",
-        "description": "One obs column as described to API callers.\n\n`name` is always the column's real name in the file. `facet` is the\ncanonical facet it was resolved to, or None when it matched no definition \u2014\nthe interpretation, kept separate from the fact.\n\n`values` and `cardinality` are produced by two different paths with\ndifferent limits, not one shared computation: the catalogue\n(`/api/datasets`) serves values harvested and capped at\n`FACET_VALUE_CAP` (100) at store-discovery time, while chat\n(`/api/chat/{slug}/context`) derives them live from the open store under\nits own separate cap. The two routes can legitimately disagree \u2014 e.g. a\ncolumn may report values on one route and not the other, or ontology\ncolumns may appear on chat's response but never the catalogue's. Do not\nassume the two routes describe the same column identically."
+        "description": "One obs column as described to API callers.\n\n`name` is always the column's real name in the file. `facet` is the\nfilter this column feeds for this dataset after the per-dataset mapping\n(auto, set or none), or None \u2014 the interpretation, kept separate from the\nfact.\n\n`values` and `cardinality` are produced by two different paths with\ndifferent limits, not one shared computation: the catalogue\n(`/api/datasets`) serves values harvested and capped at\n`FACET_VALUE_CAP` (100) at store-discovery time, while chat\n(`/api/chat/{slug}/context`) derives them live from the open store under\nits own separate cap. The two routes can legitimately disagree \u2014 e.g. a\ncolumn may report values on one route and not the other, or ontology\ncolumns may appear on chat's response but never the catalogue's. Do not\nassume the two routes describe the same column identically."
       },
       "RefreshResult": {
         "properties": {

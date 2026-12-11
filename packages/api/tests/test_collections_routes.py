@@ -32,7 +32,7 @@ def app():
 
 
 @pytest_asyncio.fixture()
-async def seeded_app(app):
+async def seeded_app(app, seed_filters):
     """One public collection, one entirely private collection."""
     engine = create_async_engine("sqlite+aiosqlite://")
     async with engine.begin() as conn:
@@ -50,6 +50,7 @@ async def seeded_app(app):
         )
         shut_c = Collection(name="Gated Study", slug="gated-study")
         session.add_all([ds, open_c, shut_c])
+        seed_filters(session)
         await session.commit()
         for obj in (ds, open_c, shut_c):
             await session.refresh(obj)
@@ -112,6 +113,18 @@ def test_collection_detail_carries_dataset_metadata(seeded_app):
     assert dataset["metadata"]["n_obs"] == 12, (
         "the collection page renders the same table as the catalogue and needs the same counts"
     )
+
+
+def _collection_facets(app):
+    body = TestClient(app).get("/api/collections/open-study").json()
+    dataset = next(d for d in body["datasets"] if d["slug"] == "public-a")
+    return {c["name"]: c["facet"] for c in dataset["metadata"]["obs_columns"]}
+
+
+def test_collection_datasets_follow_the_filters_table(seeded_app, edit_filter):
+    assert _collection_facets(seeded_app)["cell_type"] == "cell_type"
+    edit_filter(seeded_app.state.db_engine, "cell_type", enabled=False)
+    assert _collection_facets(seeded_app)["cell_type"] is None
 
 
 def test_fully_gated_collection_is_404_not_403(seeded_app):

@@ -184,3 +184,33 @@ async def test_dataset_default_view_defaults_to_none():
         await session.commit()
         await session.refresh(dataset)
         assert dataset.default_view is None
+
+
+@pytest.mark.asyncio
+async def test_dataset_facet_columns_defaults_to_empty():
+    from sqlalchemy.ext.asyncio import create_async_engine
+    from sqlmodel import SQLModel
+    from sqlmodel.ext.asyncio.session import AsyncSession
+
+    from cell_explorer_api.db.models import Dataset, Datasource, DatasourceType
+
+    engine = create_async_engine("sqlite+aiosqlite://")
+    async with engine.begin() as conn:
+        await conn.run_sync(SQLModel.metadata.create_all)
+
+    async with AsyncSession(engine) as session:
+        ds = Datasource(name="cdn", type=DatasourceType.S3_CLOUDFRONT, base_url="https://cdn")
+        session.add(ds)
+        await session.commit()
+        await session.refresh(ds)
+        dataset = Dataset(datasource_id=ds.id, name="D", slug="fc", path="d.zarr")
+        session.add(dataset)
+        await session.commit()
+        await session.refresh(dataset)
+        assert dataset.facet_columns == {}
+
+        dataset.facet_columns = {"cell_type": "author_cell_type", "disease": None}
+        session.add(dataset)
+        await session.commit()
+        await session.refresh(dataset)
+        assert dataset.facet_columns == {"cell_type": "author_cell_type", "disease": None}

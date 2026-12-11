@@ -21,7 +21,7 @@ def app():
 
 
 @pytest_asyncio.fixture()
-async def seeded_app(app):
+async def seeded_app(app, seed_filters):
     engine = create_engine("sqlite+aiosqlite://")
     async with engine.begin() as conn:
         await conn.run_sync(SQLModel.metadata.create_all)
@@ -29,6 +29,7 @@ async def seeded_app(app):
         ds = Datasource(name="CDN", type=DatasourceType.S3_CLOUDFRONT,
                         base_url="https://cdn.example.com")
         session.add(ds)
+        seed_filters(session)
         await session.flush()
         for slug in ("a", "b"):
             d = Dataset(datasource_id=ds.id, name=slug, slug=slug,
@@ -61,24 +62,69 @@ def test_counts_datasets_carrying_each_column(seeded_app):
     assert names["seurat_clusters"] == 2
 
 
+def test_unmapped_respects_facet_columns(seeded_app):
+    import asyncio
+
+    from sqlmodel import select
+
+    async def _set():
+        async with AsyncSession(seeded_app.state.db_engine) as session:
+            for d in (await session.exec(select(Dataset))).all():
+                d.facet_columns = {"disease": "seurat_clusters"}
+                session.add(d)
+            await session.commit()
+
+    asyncio.run(_set())
+    res = TestClient(seeded_app).get("/api/admin/facets/unmapped", headers=AUTH_HEADER)
+    names = {r["name"] for r in res.json()["columns"]}
+    assert "seurat_clusters" not in names
+
+
 def test_requires_admin_auth(seeded_app):
     # require_admin returns 403 for a missing credential in this codebase.
     assert TestClient(seeded_app).get("/api/admin/facets/unmapped").status_code == 403
 
 
 def test_facet_definitions_lists_all(seeded_app):
-    from cell_explorer_api.services.facets import FACET_DEFINITIONS
-
     res = TestClient(seeded_app).get("/api/admin/facets/definitions", headers=AUTH_HEADER)
     assert res.status_code == 200
     facets = res.json()["facets"]
-    assert facets[0] == {
-        "key": "tissue",
-        "label": "Tissue",
-        "order": 10,
-        "columns": ["tissue", "organ", "tissue_site"],
-    }
-    assert len(facets) == len(FACET_DEFINITIONS)
+    assert facets == [
+        {"key": "tissue", "label": "Tissue", "order": 10,
+         "canonical": "tissue", "suggested": ["organ", "tissue_site"]},
+        {"key": "cell_type", "label": "Cell type", "order": 20,
+         "canonical": "cell_type", "suggested": ["celltype", "author_cell_type"]},
+        {"key": "disease", "label": "Disease", "order": 30,
+         "canonical": "disease", "suggested": ["condition"]},
+        {"key": "assay", "label": "Assay", "order": 40,
+         "canonical": "assay", "suggested": []},
+    ]
+
+
+def test_facet_definitions_follow_the_filters_table(seeded_app, edit_filter):
+    engine = seeded_app.state.db_engine
+    edit_filter(engine, "disease", enabled=False)
+    edit_filter(engine, "grade", label="Grade", order=5, canonical="grade", suggested=["tumor_grade"])
+    res = TestClient(seeded_app).get("/api/admin/facets/definitions", headers=AUTH_HEADER)
+    facets = res.json()["facets"]
+    assert [f["key"] for f in facets] == ["grade", "tissue", "cell_type", "assay"]
+    assert facets[0] == {"key": "grade", "label": "Grade", "order": 5,
+                         "canonical": "grade", "suggested": ["tumor_grade"]}
+
+
+def test_unmapped_counts_columns_of_turned_off_filters(seeded_app, edit_filter):
+    edit_filter(seeded_app.state.db_engine, "tissue", enabled=False)
+    res = TestClient(seeded_app).get("/api/admin/facets/unmapped", headers=AUTH_HEADER)
+    names = {r["name"] for r in res.json()["columns"]}
+    assert "tissue" in names, "a turned-off filter tags nothing"
+
+
+def test_unmapped_follows_added_filter(seeded_app, edit_filter):
+    edit_filter(seeded_app.state.db_engine, "cluster", label="Cluster", order=50,
+                canonical="seurat_clusters", suggested=[])
+    res = TestClient(seeded_app).get("/api/admin/facets/unmapped", headers=AUTH_HEADER)
+    names = {r["name"] for r in res.json()["columns"]}
+    assert "seurat_clusters" not in names
 
 
 def test_facet_definitions_requires_admin(seeded_app):

@@ -211,3 +211,71 @@ async def zarr_server(zarr_fixtures):
 
     yield f"http://127.0.0.1:{port}"
     await runner.cleanup()
+
+
+def _seed_filters():
+    """The migration's seed rows: the single source for tests."""
+    import importlib.util
+
+    path = Path(__file__).parents[1] / "alembic/versions/e3a9c7f1b2d4_add_filters_table.py"
+    spec = importlib.util.spec_from_file_location("filters_migration", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.SEED_FILTERS
+
+
+def _add_seed_filters(session) -> None:
+    """Add the migration's filter rows to a session; the caller commits."""
+    from cell_explorer_api.db.models import Filter
+
+    for key, label, order, canonical, suggested in _seed_filters():
+        session.add(Filter(key=key, label=label, order=order, canonical=canonical,
+                           suggested=suggested))
+
+
+@pytest.fixture()
+def seed_filters():
+    """For app fixtures: `seed_filters(session)` adds the four default filters."""
+    return _add_seed_filters
+
+
+@pytest.fixture()
+def edit_filter():
+    """Sync helper: `edit_filter(engine, key, **fields)` updates or adds a filter row."""
+    import asyncio
+
+    from sqlmodel.ext.asyncio.session import AsyncSession
+
+    from cell_explorer_api.db.models import Filter
+
+    def _edit(engine, key, **fields):
+        async def run():
+            async with AsyncSession(engine) as session:
+                row = await session.get(Filter, key)
+                if row is None:
+                    row = Filter(key=key, **fields)
+                for name, value in fields.items():
+                    setattr(row, name, value)
+                session.add(row)
+                await session.commit()
+
+        asyncio.run(run())
+
+    return _edit
+
+
+@pytest_asyncio.fixture()
+async def filter_db():
+    """In-memory DB session with the four default filters, as the migration seeds."""
+    from sqlalchemy.ext.asyncio import create_async_engine
+    from sqlmodel import SQLModel
+    from sqlmodel.ext.asyncio.session import AsyncSession
+
+    engine = create_async_engine("sqlite+aiosqlite://")
+    async with engine.begin() as conn:
+        await conn.run_sync(SQLModel.metadata.create_all)
+    async with AsyncSession(engine) as session:
+        _add_seed_filters(session)
+        await session.commit()
+        yield session
+    await engine.dispose()

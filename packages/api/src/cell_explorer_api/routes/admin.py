@@ -2,6 +2,7 @@
 
 import uuid
 from collections import Counter
+from collections.abc import Sequence
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlparse
 
@@ -26,7 +27,14 @@ from cell_explorer_api.routes.datasets import _obs_columns_response
 from cell_explorer_api.schemas.obs import ObsColumnInfo
 from cell_explorer_api.services import oauth_store
 from cell_explorer_api.services.default_view import DefaultViewError, validate_default_view
-from cell_explorer_api.services.facets import FACET_DEFINITIONS, resolve_facet
+from cell_explorer_api.services.facets import (
+    FacetDefinition,
+    FacetMappingError,
+    column_facts,
+    load_filters,
+    resolve_dataset_facets,
+    validate_facet_columns,
+)
 from cell_explorer_api.services.metadata_harvest import harvest_and_store
 
 router = APIRouter(prefix="/admin", tags=["admin"], dependencies=[Depends(require_admin)])
@@ -140,6 +148,8 @@ class DatasetUpdate(BaseModel):
     anonymous_chat: bool | None = None
     mcp_enabled: bool | None = None
     collection_id: str | None = None
+    # Whole-object replacement: filter key -> obs column, or None for "no column".
+    facet_columns: dict[str, str | None] | None = None
 
 
 class StrataTableSummary(BaseModel):
@@ -194,6 +204,7 @@ class DatasetAdminResponse(BaseModel):
     chat_enabled: bool
     anonymous_chat: bool
     mcp_enabled: bool
+    facet_columns: dict[str, str | None]
     metadata: DatasetMetadataAdminResponse | None = None
 
 
@@ -233,7 +244,8 @@ class FacetDefinitionResponse(BaseModel):
     key: str
     label: str
     order: int
-    columns: list[str]
+    canonical: str
+    suggested: list[str]
 
 
 class FacetDefinitionListResponse(BaseModel):
@@ -244,7 +256,9 @@ DEFAULT_STALE_HOURS = 24
 
 
 def _dataset_to_admin_response(
-    dataset: Dataset, metadata: DatasetMetadata | None = None
+    dataset: Dataset,
+    metadata: DatasetMetadata | None,
+    definitions: Sequence[FacetDefinition],
 ) -> DatasetAdminResponse:
     return DatasetAdminResponse(
         id=str(dataset.id),
@@ -261,13 +275,14 @@ def _dataset_to_admin_response(
         chat_enabled=dataset.chat_enabled,
         anonymous_chat=dataset.anonymous_chat,
         mcp_enabled=dataset.mcp_enabled,
+        facet_columns=dict(dataset.facet_columns or {}),
         metadata=(
             DatasetMetadataAdminResponse(
                 n_obs=metadata.n_obs,
                 n_vars=metadata.n_vars,
                 zarr_version=metadata.zarr_version,
                 obsm_keys=metadata.obsm_keys,
-                obs_columns=_obs_columns_response(metadata),
+                obs_columns=_obs_columns_response(metadata, dataset.facet_columns, definitions),
                 var_columns=metadata.var_columns,
                 layers=metadata.layers,
                 x_dtype=metadata.x_dtype,
@@ -362,17 +377,28 @@ async def update_datasource(
 async def list_unmapped_columns(
     db: AsyncSession = Depends(get_db),
 ) -> UnmappedFacetsResponse:
-    """Obs columns that matched no facet definition, most common first.
+    """Obs columns the dataset's resolver did not tag, most common first.
 
-    An unmapped column is a dataset quietly missing a facet it should have.
-    Surfacing it is what turns "add an alias" into a decision someone can make,
-    rather than a silence nobody notices.
+    Includes a canonical column displaced by an override or ineligible. An
+    untagged column is a dataset possibly missing a filter it should have;
+    surfacing it turns "set a mapping" into a decision someone can make.
     """
-    rows = (await db.exec(select(DatasetMetadata))).all()
+    rows = (
+        await db.exec(
+            select(Dataset, DatasetMetadata).join(
+                DatasetMetadata, DatasetMetadata.dataset_id == Dataset.id
+            )
+        )
+    ).all()
+    definitions = await load_filters(db, enabled_only=True)
     counts: Counter[str] = Counter()
-    for row in rows:
-        for name in row.obs_facets or {}:
-            if resolve_facet(name) is None:
+    for dataset, row in rows:
+        facets = row.obs_facets or {}
+        tagged = resolve_dataset_facets(
+            column_facts(facets), dataset.facet_columns, definitions,
+        )
+        for name in facets:
+            if name not in tagged:
                 counts[name] += 1
     return UnmappedFacetsResponse(
         columns=[UnmappedColumn(name=n, dataset_count=c) for n, c in counts.most_common()]
@@ -380,14 +406,20 @@ async def list_unmapped_columns(
 
 
 @router.get("/facets/definitions")
-async def list_facet_definitions() -> FacetDefinitionListResponse:
-    """Canonical facet definitions, in sidebar order."""
+async def list_facet_definitions(
+    db: AsyncSession = Depends(get_db),
+) -> FacetDefinitionListResponse:
+    """The enabled filters, in sidebar order."""
     return FacetDefinitionListResponse(
         facets=[
             FacetDefinitionResponse(
-                key=f.key, label=f.label, order=f.order, columns=list(f.columns)
+                key=f.key,
+                label=f.label,
+                order=f.order,
+                canonical=f.canonical,
+                suggested=list(f.suggested),
             )
-            for f in sorted(FACET_DEFINITIONS, key=lambda f: f.order)
+            for f in await load_filters(db, enabled_only=True)
         ]
     )
 
@@ -405,8 +437,9 @@ async def list_datasets_admin(
         .order_by(Dataset.created_at, Dataset.id)
     )
     result = await db.exec(statement)
+    definitions = await load_filters(db, enabled_only=True)
     return DatasetAdminListResponse(
-        datasets=[_dataset_to_admin_response(d, m) for d, m in result.all()]
+        datasets=[_dataset_to_admin_response(d, m, definitions) for d, m in result.all()]
     )
 
 
@@ -451,7 +484,8 @@ async def create_dataset(
     await db.refresh(dataset)
     await db.refresh(metadata)
 
-    return _dataset_to_admin_response(dataset, metadata)
+    definitions = await load_filters(db, enabled_only=True)
+    return _dataset_to_admin_response(dataset, metadata, definitions)
 
 
 @router.post("/datasets/metadata/refresh")
@@ -526,7 +560,8 @@ async def refresh_dataset_metadata(
     # raises MissingGreenlet under the async driver (see create_dataset above).
     await db.refresh(dataset)
     await db.refresh(metadata)
-    return _dataset_to_admin_response(dataset, metadata)
+    definitions = await load_filters(db, enabled_only=True)
+    return _dataset_to_admin_response(dataset, metadata, definitions)
 
 
 @router.put("/datasets/{slug}")
@@ -550,6 +585,26 @@ async def update_dataset(
             updates["default_view"] = validate_default_view(updates["default_view"])
         except DefaultViewError as exc:
             raise HTTPException(status_code=422, detail=f"invalid default_view: {exc}")
+    if "facet_columns" in updates and updates["facet_columns"] is None:
+        raise HTTPException(status_code=422, detail="facet_columns must be an object")
+    # Every filter, on or off: validation needs the turned-off ones, tagging does not.
+    definitions_all = await load_filters(db, enabled_only=False)
+    definitions = tuple(d for d in definitions_all if d.enabled)
+    if updates.get("facet_columns") is not None:
+        metadata_row = (
+            await db.exec(
+                select(DatasetMetadata).where(DatasetMetadata.dataset_id == dataset.id)
+            )
+        ).first()
+        try:
+            updates["facet_columns"] = validate_facet_columns(
+                updates["facet_columns"],
+                metadata_row.obs_facets if metadata_row else None,
+                definitions_all,
+                dataset.facet_columns or {},
+            )
+        except FacetMappingError as exc:
+            raise HTTPException(status_code=422, detail=str(exc))
     previous_path = dataset.path
     previous_datasource_id = dataset.datasource_id
     for key, value in updates.items():
@@ -590,7 +645,7 @@ async def update_dataset(
             )
         ).first()
 
-    return _dataset_to_admin_response(dataset, metadata)
+    return _dataset_to_admin_response(dataset, metadata, definitions)
 
 
 @router.delete("/datasets/{slug}", status_code=204)

@@ -85,7 +85,7 @@ async def test_reports_cardinality_but_no_values_over_the_cap(zarr_server, monke
         return await real(store, column)
 
     monkeypatch.setattr(sm, "read_categories", spy)
-    monkeypatch.setattr(sm, "FACET_VALUE_CAP", 2)
+    monkeypatch.setattr("cell_explorer_api.services.facets.FACET_VALUE_CAP", 2)
     md = await _extract(zarr_server, "tiny_v3.zarr")
 
     assert md.obs_facets["tissue"].cardinality == 3, "cardinality is free from metadata, always reported"
