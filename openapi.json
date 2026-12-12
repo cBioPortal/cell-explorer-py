@@ -990,7 +990,7 @@
           "admin"
         ],
         "summary": "Revoke User Grants",
-        "description": "End all of a user's MCP connections; their tokens stop working at once.",
+        "description": "End all of a user's MCP connections; their tokens stop working at once.\n\nSuperseded by ``POST /admin/users/{id}/revoke-mcp``. A stored user's revocation\nis audited; a subject with no users row has nothing to audit against.",
         "operationId": "revoke_user_grants_api_admin_oauth_grants__user_sub__delete",
         "security": [
           {
