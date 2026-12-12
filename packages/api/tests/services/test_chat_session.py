@@ -455,3 +455,25 @@ async def test_dataset_open_failure_logged(caplog):
     assert rec.ds == "pbmc3k"
     assert rec.path == "pbmc3k.zarr"
     assert rec.error == "OSError: connection refused"
+
+
+@pytest.mark.asyncio
+async def test_open_failed_error_is_length_capped(caplog):
+    import logging
+
+    from cell_explorer_api.services.chat_session import ZarrUnreachableError
+
+    dataset = MagicMock(slug="pbmc3k", is_public=True, required_roles=[],
+                        chat_enabled=True, path="pbmc3k.zarr")
+    datasource = MagicMock(fetch_base_url="https://example.com")
+    db = await _mk_db_session(_make_db_row(dataset, datasource))
+    with patch("cell_explorer_api.services.chat_session.ZarrStore") as MockZS, \
+         caplog.at_level(logging.WARNING):
+        MockZS.open = AsyncMock(side_effect=OSError("x" * 5000))
+        with pytest.raises(ZarrUnreachableError):
+            await make_chat_agent(
+                user=_FakeUser(roles=[]), dataset_slug="pbmc3k", db=db,
+                settings=MagicMock(), llm=FakeLLMClient(scripts=[]),
+            )
+    (rec,) = [r for r in caplog.records if r.getMessage() == "dataset.open_failed"]
+    assert len(rec.error) == 500

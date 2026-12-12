@@ -18,7 +18,7 @@ _app_logger = logging.getLogger("cell_explorer_api.request")
 
 _VALID_ID = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 _HEADER = b"x-request-id"
-_SKIP_PATHS = frozenset({"/api/health"})
+_SKIP_PATHS = frozenset({"/api/health", "/health"})
 
 
 def new_request_id() -> str:
@@ -29,7 +29,7 @@ def _incoming_id(scope) -> str | None:
     for name, value in scope.get("headers", ()):
         if name == _HEADER:
             candidate = value.decode("latin-1")
-            return candidate if _VALID_ID.match(candidate) else None
+            return candidate if _VALID_ID.fullmatch(candidate) else None
     return None
 
 
@@ -45,7 +45,9 @@ class RequestLogMiddleware:
         request_id = _incoming_id(scope) or new_request_id()
         token = request_context.start(request_id)
         ctx = request_context.current()
-        skip = scope["path"] in _SKIP_PATHS
+        skip = scope["path"] in _SKIP_PATHS or any(
+            name == b"user-agent" and value.startswith(b"kube-probe/") for name, value in scope.get("headers", ())
+        )
         started = time.perf_counter()
         status: int | None = None
         completed = False

@@ -580,9 +580,13 @@ class KubernetesLogSource:
         async with self._client(timeout=self._timeout) as client:
             pods = await self._list_pods(client)
             streams = [(pod, prev) for pod in pods for prev in ((True, False) if pod.restarted else (False,))]
-            results = await asyncio.gather(
-                *(self._tail(client, pod, prev, keep, cur_t, f) for pod, prev in streams)
-            )
+            raw = await asyncio.gather(*(self._fetch(client, pod, prev) for pod, prev in streams))
+        results = await asyncio.to_thread(
+            lambda: [
+                self._collect(pod, prev, lines, keep, cur_t, f)
+                for (pod, prev), lines in zip(streams, raw)
+            ]
+        )
 
         merged = []
         firsts = []
@@ -609,14 +613,29 @@ class KubernetesLogSource:
         k = sum(1 for item in page if item[0] == last) + (cur_k if last == cur_t else 0)
         return [item[4] for item in page], _encode_cursor({"s": "k8s", "t": last.isoformat(), "k": k})
 
-    async def _tail(self, client, pod: _Pod, previous: bool, keep: int, cur_t, f):
+    def _collect(self, pod: _Pod, previous: bool, lines: list[str], keep: int, cur_t, f):
         """The last ``keep`` matching records at or before ``cur_t`` from one container log,
-        and the time of the first line read (for ``oldest``)."""
+        and the time of the first line read (for ``oldest``). CPU-bound: run off the loop."""
+        kept: deque = deque(maxlen=keep)
+        first = None
+        i = 0
+        for line in lines:
+            rec, key, _ = self._parse(line, pod.name)
+            i += 1
+            if first is None and key is not _MIN_TIME:
+                first = key
+            if cur_t is not None and key > cur_t:
+                continue
+            if f.matches(rec):
+                kept.append((key, pod.name, 0 if previous else 1, i, rec))
+        return list(kept), first
+
+    async def _fetch(self, client, pod: _Pod, previous: bool) -> list[str]:
+        """Raw non-blank lines of one container log."""
         extra = {"tailLines": str(self._max_lines)}
         if previous:
             extra["previous"] = "true"
-        kept: deque = deque(maxlen=keep)
-        first = None
+        lines: list[str] = []
         try:
             async with client.stream(
                 "GET", f"{self._pods_path}/{pod.name}/log", params=self._log_params(pod, **extra)
@@ -624,22 +643,13 @@ class KubernetesLogSource:
                 if resp.status_code in (401, 403):
                     raise KubernetesUnavailable("permission denied")
                 if resp.status_code != 200:
-                    return [], None  # no previous container, or not started yet
-                i = 0
+                    return []  # no previous container, or not started yet
                 async for line in resp.aiter_lines():
-                    if not line.strip():
-                        continue
-                    rec, key, _ = self._parse(line, pod.name)
-                    i += 1
-                    if first is None and key is not _MIN_TIME:
-                        first = key
-                    if cur_t is not None and key > cur_t:
-                        continue
-                    if f.matches(rec):
-                        kept.append((key, pod.name, 0 if previous else 1, i, rec))
+                    if line.strip():
+                        lines.append(line)
         except httpx.HTTPError as exc:
             raise KubernetesUnavailable("Kubernetes API unreachable") from exc
-        return list(kept), first
+        return lines
 
     # follow -------------------------------------------------------------------
 
@@ -825,7 +835,13 @@ async def resolve_source(
     except OSError:
         namespace = None
     if not namespace:
-        result = (file_source, _fallback_note("not in Kubernetes") if mode == "kubernetes" else None)
+        if mode == "kubernetes":
+            note = _fallback_note("not in Kubernetes")
+        elif host:
+            note = _fallback_note("no service account token")
+        else:
+            note = None
+        result = (file_source, note)
     else:
         api_host = f"[{host}]" if ":" in host else host
         source = KubernetesLogSource(

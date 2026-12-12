@@ -318,6 +318,23 @@ class TestKubernetesSource:
         lists = [r for r in fake.requests if r.url.path == f"/api/v1/namespaces/{NS}/pods"]
         assert parse_qs(lists[0].url.query.decode())["labelSelector"] == ["app=cell-explorer"]
 
+    async def test_recent_parses_off_the_event_loop(self, tmp_path, monkeypatch):
+        import asyncio
+
+        calls = []
+        real_to_thread = asyncio.to_thread
+
+        async def spy(fn, *a, **k):
+            calls.append(fn)
+            return await real_to_thread(fn, *a, **k)
+
+        monkeypatch.setattr(asyncio, "to_thread", spy)
+        fake = FakeK8s(pods=[_pod("api-a")], logs={"api-a": [_k8s_line(i) for i in range(3)]})
+        src = _k8s_source(tmp_path, fake)
+        records, _ = await src.recent(10, None, NO_FILTER)
+        assert calls
+        assert _msgs(records) == ["m2", "m1", "m0"]
+
     async def test_selector_override_skips_own_pod_lookup(self, tmp_path):
         fake = FakeK8s(
             pods=[_pod("api-a"), _pod("mcp-1", app="cell-explorer-mcp")],
@@ -563,6 +580,12 @@ class TestResolve:
         )
         assert isinstance(source, FileLogSource)
         assert "unreachable" in note
+
+    async def test_auto_in_k8s_without_token_notes_fallback(self, tmp_path):
+        settings = Settings(app_data_dir=tmp_path, log_source="auto")
+        source, note = await resolve_source(settings, env=K8S_ENV, sa_dir=tmp_path / "missing")
+        assert isinstance(source, FileLogSource)
+        assert note == "Kubernetes logs unavailable (no service account token); showing this pod's file only"
 
     async def test_explicit_file(self, tmp_path):
         settings = Settings(app_data_dir=tmp_path, log_source="file")

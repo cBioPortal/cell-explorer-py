@@ -158,4 +158,16 @@ def stop_listener() -> None:
                 pass
 
 
-atexit.register(stop_listener)
+def _drain_at_exit() -> None:
+    """Write lines enqueued after the lifespan stopped the writer (uvicorn's
+    shutdown messages), then stop it again."""
+    if _listener is None:
+        return
+    if getattr(_listener, "_thread", None) is None:
+        if _queue.empty():
+            return
+        _listener.start()
+    stop_listener()
+
+
+atexit.register(_drain_at_exit)

@@ -390,3 +390,19 @@ def test_auth_route_reasons_and_token_exchange_user(authed):
     assert (failed["status"], failed["reason"]) == (401, "not signed in")
     assert re.fullmatch(r"[0-9a-f-]{36}", exchanged["user_id"])
     assert (bad.status_code, disabled["reason"]) == (403, "account disabled")
+
+
+def test_health_and_probe_requests_not_logged(real, settings):
+    real.get("/health")
+    real.get("/api/datasets", headers={"User-Agent": "kube-probe/1.30"})
+    real.get("/api/datasets")
+    recs = _access(settings)
+    assert len(recs) == 1
+    assert recs[0]["route"] != "/health"
+
+
+def test_request_id_with_trailing_newline_rejected(real):
+    from cell_explorer_api.request_log import _incoming_id
+
+    assert _incoming_id({"headers": [(b"x-request-id", b"abc\n")]}) is None
+    assert _incoming_id({"headers": [(b"x-request-id", b"abc")]}) == "abc"

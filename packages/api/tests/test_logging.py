@@ -221,3 +221,13 @@ def test_startup_line_survives_missing_package_metadata(tmp_path, monkeypatch):
     startup = [line for line in _lines(settings) if line["msg"] == "startup"]
     assert len(startup) == 1
     assert startup[0]["version"] == "unknown"
+
+
+def test_exit_hook_drains_lines_logged_after_stop(tmp_path):
+    settings = _settings(tmp_path)
+    configure_logging(settings)
+    stop_listener()  # the lifespan's stop
+    logging.getLogger("late").info("Application shutdown complete.")
+    logging_setup._drain_at_exit()
+    text = (settings.log_dir / settings.log_filename).read_text()
+    assert "Application shutdown complete." in text

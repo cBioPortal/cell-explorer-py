@@ -185,7 +185,7 @@ async def make_chat_agent(
     except Exception as exc:
         logger.warning(
             "dataset.open_failed",
-            extra={"ds": dataset.slug, "path": dataset.path, "error": f"{type(exc).__name__}: {exc}"},
+            extra={"ds": dataset.slug, "path": dataset.path, "error": f"{type(exc).__name__}: {exc}"[:500]},
         )
         raise ZarrUnreachableError(str(exc)) from exc
 
