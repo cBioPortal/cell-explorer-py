@@ -21,7 +21,8 @@ from cell_explorer_api.db.user_models import UserAccount, UserAudit, UserRole
 from cell_explorer_api.services import users
 from cell_explorer_api.services.access_report import build_access_report
 
-router = APIRouter(prefix="/admin", tags=["admin"])
+# Each route also takes ``actor``; FastAPI runs require_admin once per request.
+router = APIRouter(prefix="/admin", tags=["admin"], dependencies=[Depends(require_admin)])
 
 T = TypeVar("T")
 
