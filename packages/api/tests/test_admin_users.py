@@ -5,12 +5,14 @@ import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import StaticPool
+from datetime import timedelta
+
 from sqlmodel import SQLModel, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from cell_explorer_api.auth.models import User
 from cell_explorer_api.config import Settings
-from cell_explorer_api.db.models import Collection, Dataset, Datasource, DatasourceType
+from cell_explorer_api.db.models import Collection, Dataset, Datasource, DatasourceType, utcnow
 from cell_explorer_api.db.oauth_models import OAuthGrant
 from cell_explorer_api.db.user_models import UserAccount, UserAudit, UserRole
 from cell_explorer_api.main import create_app
@@ -264,6 +266,7 @@ async def test_disable_and_enable_are_audited(engine, signed_in):
     body = resp.json()
     assert body["id"] == str(target.id)
     assert body["disabled_at"] is not None
+    assert [e["action"] for e in body["audit"]] == ["disable"]  # the detail shape
     async with AsyncSession(engine) as db:
         row = await db.get(UserAccount, target.id)
         assert row.disabled_at is not None
@@ -271,7 +274,9 @@ async def test_disable_and_enable_are_audited(engine, signed_in):
 
     resp = await signed_in.post(f"/api/admin/users/{target.id}/enable")
     assert resp.status_code == 200
-    assert resp.json() == {"id": str(target.id), "disabled_at": None}
+    body = resp.json()
+    assert (body["id"], body["disabled_at"]) == (str(target.id), None)
+    assert [e["action"] for e in body["audit"]] == ["enable", "disable"]
     async with AsyncSession(engine) as db:
         row = await db.get(UserAccount, target.id)
         assert row.disabled_at is None
@@ -351,3 +356,201 @@ async def test_unknown_user_is_404(client):
     assert (await client.put(f"/api/admin/users/{missing}/roles", json={"roles": []}, headers=KEY)).status_code == 404
     for action in ("disable", "enable", "revoke-mcp"):
         assert (await client.post(f"/api/admin/users/{missing}/{action}", headers=KEY)).status_code == 404, action
+
+
+async def _person(engine, sub, *, name=None, email=None, provider=(), app=(), seen=0, disabled=False) -> UserAccount:
+    """A stored user last seen ``seen`` minutes ago."""
+    async with AsyncSession(engine, expire_on_commit=False) as db:
+        now = utcnow()
+        account = UserAccount(
+            issuer=ISSUER, provider_sub=sub, name=name, email=email, provider_roles=list(provider),
+            last_seen_at=now - timedelta(minutes=seen), disabled_at=now if disabled else None,
+        )
+        db.add(account)
+        await db.flush()
+        for role in app:
+            db.add(UserRole(user_id=account.id, role=role))
+        await db.commit()
+        return account
+
+
+async def _list(client, **params) -> dict:
+    resp = await client.get("/api/admin/users", params=params, headers=KEY)
+    assert resp.status_code == 200, resp.text
+    return resp.json()
+
+
+def _subs(body) -> list[str]:
+    return [u["provider_sub"] for u in body["users"]]
+
+
+async def test_list_search_and_filters(engine, client):
+    await _person(engine, "s-ann", name="Ann Lee", email="ann@lab.org", seen=1)
+    await _person(engine, "s-bob", name="Bob", email="bob@uni.edu", provider=["admin"], seen=2)
+    await _person(engine, "s-cat", name="Cat", email="cat@lab.org", app=["admin", "a"], seen=3, disabled=True)
+    await _person(engine, "x_100%", name="Dee", email="dee@x.org", provider=["a"], seen=4)
+
+    everyone = await _list(client)
+    assert _subs(everyone) == ["s-ann", "s-bob", "s-cat", "x_100%"]  # last seen first
+    assert everyone["total"] == 4
+
+    assert _subs(await _list(client, q="ANN")) == ["s-ann"]  # name, case-insensitive
+    assert _subs(await _list(client, q="lab.org")) == ["s-ann", "s-cat"]  # email
+    assert _subs(await _list(client, q="s-bo")) == ["s-bob"]  # sub
+    assert _subs(await _list(client, q="0%")) == ["x_100%"]  # wildcards are literal
+    assert _subs(await _list(client, q="_")) == ["x_100%"]
+
+    assert _subs(await _list(client, disabled="true")) == ["s-cat"]
+    assert _subs(await _list(client, disabled="false")) == ["s-ann", "s-bob", "x_100%"]
+
+    admins = await _list(client, role="admin")  # from the provider or the app
+    assert _subs(admins) == ["s-bob", "s-cat"]
+    assert admins["total"] == 2
+    assert _subs(await _list(client, role="a")) == ["s-cat", "x_100%"]
+    assert _subs(await _list(client, role="adm")) == []  # whole roles only
+    assert _subs(await _list(client, role="admin", disabled="false", q="bob")) == ["s-bob"]
+
+    cat = (await _list(client, q="cat"))["users"][0]
+    assert cat["roles"] == ["a", "admin"]
+    assert cat["app_roles"] == ["a", "admin"]
+    assert cat["disabled_at"] is not None
+
+
+async def test_list_shows_sub_when_no_name(engine, client):
+    account = await _person(engine, "anon-sub", provider=["a"], app=["b"])
+    item = (await _list(client))["users"][0]
+    assert item == {
+        "id": str(account.id),
+        "name": None,
+        "email": None,
+        "provider_sub": "anon-sub",
+        "roles": ["a", "b"],
+        "app_roles": ["b"],
+        "last_seen_at": item["last_seen_at"],
+        "disabled_at": None,
+    }
+    assert item["last_seen_at"] is not None
+
+
+async def test_list_pages(engine, client):
+    for i in range(55):
+        await _person(engine, f"s{i:02d}", seen=i)
+    first = await _list(client)
+    assert len(first["users"]) == 50  # default page
+    assert first["total"] == 55
+    rest = await _list(client, offset=50, limit=10)
+    assert _subs(rest) == ["s50", "s51", "s52", "s53", "s54"]
+    assert rest["total"] == 55
+    assert len((await _list(client, limit=200))["users"]) == 55
+    assert (await client.get("/api/admin/users", params={"limit": 201}, headers=KEY)).status_code == 422
+    assert (await client.get("/api/admin/users", params={"limit": 0}, headers=KEY)).status_code == 422
+
+
+async def test_detail_lists_active_mcp_grants_only(engine, client):
+    target = await _account(engine, TARGET, roles=["a"])
+    async with AsyncSession(engine) as db:
+        live = await store.create_grant(db, user=TARGET, client_id="live", resource=RES)
+        live_id = live.id
+        revoked = await store.create_grant(db, user=TARGET, client_id="revoked", resource=RES)
+        revoked.revoked_at = utcnow()
+        expired = await store.create_grant(db, user=TARGET, client_id="expired", resource=RES)
+        expired.expires_at = utcnow() - timedelta(seconds=1)
+        db.add_all([revoked, expired])
+        await store.create_grant(db, user=ADMIN, client_id="someone-else", resource=RES)
+        await db.commit()
+
+    resp = await client.get(f"/api/admin/users/{target.id}", headers=KEY)
+    assert resp.status_code == 200
+    grants = resp.json()["mcp_grants"]
+    assert [(g["id"], g["client_id"]) for g in grants] == [(str(live_id), "live")]
+    assert grants[0]["created_at"] and grants[0]["expires_at"]
+
+
+async def test_detail_shows_provenance_and_latest_audit(engine, client):
+    admin = await _admin(engine)
+    target = await _person(engine, "u1", name="U", email="u@example.org", provider=["b"])
+    for roles in (["a"], [], ["a"]):
+        resp = await client.put(f"/api/admin/users/{target.id}/roles", json={"roles": roles}, headers=KEY)
+        assert resp.status_code == 200
+    async with AsyncSession(engine) as db:
+        role = (await db.exec(select(UserRole).where(UserRole.user_id == target.id))).one()
+        role.granted_by = admin.id
+        db.add(role)
+        for i in range(25):
+            db.add(UserAudit(action="revoke_role", target_user_id=target.id, detail={"role": "x"},
+                             at=utcnow() - timedelta(days=1, minutes=i)))
+        await db.commit()
+
+    resp = await client.get(f"/api/admin/users/{target.id}", headers=KEY)
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["provider_sub"] == "u1"
+    assert body["roles"] == ["a", "b"]
+    assert body["app_roles"] == ["a"]
+    assert body["provider_roles"] == ["b"]
+    assert body["first_seen_at"] is not None
+    assert "provider_roles_seen_at" in body
+    assert body["app_grants"] == [
+        {"role": "a", "granted_by": str(admin.id), "granted_at": body["app_grants"][0]["granted_at"]},
+    ]
+    audit = body["audit"]
+    assert len(audit) == 20  # latest 20, newest first
+    assert [(e["action"], e["detail"]) for e in audit[:3]] == [
+        ("grant_role", {"role": "a"}), ("revoke_role", {"role": "a"}), ("grant_role", {"role": "a"}),
+    ]
+    assert audit[0]["actor_label"] == "ADMIN_API_KEY"
+    assert audit[0]["target_user_id"] == str(target.id)
+    assert set(audit[0]) == {"id", "at", "actor_user_id", "actor_label", "action", "target_user_id", "detail"}
+
+
+async def test_access_report_route(engine, client):
+    target = await _person(engine, "u1", app=["a"])
+    resp = await client.get(f"/api/admin/users/{target.id}/access", headers=KEY)
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["user"]["status"] == "active"
+    assert body["user"]["role_sources"] == {"a": ["app"]}
+    assert {d["slug"]: (d["allowed"], d["reason"]) for d in body["datasets"]} == {
+        "pub": (True, "public"),
+        "priv-a": (True, "role a (app)"),
+        "priv-b": (False, "denied: needs one of [b]"),
+    }
+    assert body["chat"] == {"allowed": False, "reason": "missing_role:chat"}
+
+
+async def test_audit_filters(engine, client, signed_in):
+    admin = await _admin(engine)
+    one = await _person(engine, "one")
+    two = await _person(engine, "two")
+    assert (await signed_in.put(f"/api/admin/users/{one.id}/roles", json={"roles": ["a"]})).status_code == 200
+    assert (await client.put(f"/api/admin/users/{two.id}/roles", json={"roles": ["b"]}, headers=KEY)).status_code == 200
+    assert (await signed_in.post(f"/api/admin/users/{one.id}/disable")).status_code == 200
+
+    async def entries(**params):
+        resp = await client.get("/api/admin/audit", params=params, headers=KEY)
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        return body["total"], [(e["action"], e["target_user_id"]) for e in body["entries"]]
+
+    assert await entries() == (3, [
+        ("disable", str(one.id)), ("grant_role", str(two.id)), ("grant_role", str(one.id)),
+    ])
+    assert await entries(target_user_id=str(one.id)) == (2, [("disable", str(one.id)), ("grant_role", str(one.id))])
+    assert await entries(actor_user_id=str(admin.id)) == (2, [("disable", str(one.id)), ("grant_role", str(one.id))])
+    assert await entries(action="grant_role") == (2, [("grant_role", str(two.id)), ("grant_role", str(one.id))])
+    assert await entries(action="grant_role", target_user_id=str(two.id)) == (1, [("grant_role", str(two.id))])
+    assert await entries(offset=1, limit=1) == (3, [("grant_role", str(two.id))])
+    assert (await client.get("/api/admin/audit", params={"limit": 201}, headers=KEY)).status_code == 422
+
+
+async def test_read_routes_need_admin(engine, signed_in):
+    target = await _account(engine, TARGET)
+    for path in ("/api/admin/users", f"/api/admin/users/{target.id}",
+                 f"/api/admin/users/{target.id}/access", "/api/admin/audit"):
+        assert (await signed_in.get(path)).status_code == 403, path
+
+
+async def test_read_unknown_user_is_404(client):
+    missing = "00000000-0000-0000-0000-000000000000"
+    for path in (f"/api/admin/users/{missing}", f"/api/admin/users/{missing}/access"):
+        assert (await client.get(path, headers=KEY)).status_code == 404, path
