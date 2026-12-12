@@ -25,10 +25,11 @@ from starlette.routing import Mount, Route, Router
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from cell_explorer_api.auth.oauth_provider import CellExplorerOAuthProvider
-from cell_explorer_api.auth.optional import optional_auth
+from cell_explorer_api.auth.optional import session_user
 from cell_explorer_api.config import Settings
 from cell_explorer_api.db.models import utcnow
 from cell_explorer_api.db.oauth_models import OAuthPendingAuthorization
+from cell_explorer_api.services import users
 from cell_explorer_api.services.oauth_store import (
     find_mcp_resource_by_key,
     find_mcp_resource_by_url,
@@ -97,6 +98,15 @@ def _host(url: str) -> str | None:
     return f"{scheme}://{host}"
 
 
+def _disabled_page() -> HTMLResponse:
+    # Not a sign-in redirect: the provider would sign them straight back in, and round it goes.
+    return _page(
+        "Account disabled",
+        "<h2>Account disabled</h2><p>Your account has been disabled.</p>",
+        status_code=403,
+    )
+
+
 def _login_redirect(request_id: str) -> RedirectResponse:
     next_path = f"{OAUTH_PREFIX}/consent?request={request_id}"
     return RedirectResponse(f"/api/auth/login?next={quote(next_path, safe='')}", status_code=302)
@@ -151,7 +161,10 @@ def _consent_router(provider: CellExplorerOAuthProvider, public_origin: str | No
     async def consent_page(request: Request, request_id: str = Query("", alias="request")) -> Response:
         if not request_id:
             return _error_page("Missing authorization request.")
-        user = await optional_auth(request)
+        try:
+            user = await session_user(request)
+        except users.AccountDisabled:
+            return _disabled_page()
         if user is None:
             return _login_redirect(request_id)
         pending = await live_pending(request, request_id)
@@ -192,7 +205,10 @@ def _consent_router(provider: CellExplorerOAuthProvider, public_origin: str | No
         request_id, csrf, decision = (str(form.get(k, "")) for k in ("request", "csrf", "decision"))
         if not request_id or decision not in ("approve", "deny"):
             return _error_page("Invalid consent request.")
-        user = await optional_auth(request)
+        try:
+            user = await session_user(request)
+        except users.AccountDisabled:
+            return _disabled_page()
         if user is None:
             return _login_redirect(request_id)
 

@@ -13,6 +13,14 @@ logger = logging.getLogger(__name__)
 
 async def optional_auth(request: Request) -> User | None:
     """Return the resolved User if signed in, None if anonymous or disabled."""
+    try:
+        return await session_user(request)
+    except users.AccountDisabled:
+        return None
+
+
+async def session_user(request: Request) -> User | None:
+    """Like optional_auth, but raises AccountDisabled rather than passing a disabled user off as anonymous."""
     settings = request.app.state.settings
 
     if not settings.auth_enabled:
@@ -31,7 +39,4 @@ async def optional_auth(request: Request) -> User | None:
         logger.debug("Optional auth: token decode failed, treating as anonymous")
         return None
 
-    try:
-        return await users.resolve_person(request.app.state.db_engine, settings, token_user)
-    except users.AccountDisabled:
-        return None
+    return await users.resolve_person(request.app.state.db_engine, settings, token_user)
