@@ -132,6 +132,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app.add_middleware(TokenRefreshMiddleware)
 
+    # Added last so it is outermost and sees every request, including CORS
+    # preflights and responses short-circuited by other middleware.
+    from cell_explorer_api.request_log import RequestLogMiddleware
+
+    app.add_middleware(RequestLogMiddleware)
+
     # Database engine
     from cell_explorer_api.db import create_engine
 
@@ -148,16 +154,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app):
         start_listener()
-        if settings.auth_enabled:
-            await app.state.oidc.discover()
-            await app.state.oidc.fetch_jwks()
-        yield
-        # Flush any queued Langfuse traces before tearing down. The flush
-        # is a best-effort call that swallows errors; never raises.
-        from cell_explorer_agent.telemetry import langfuse_client
-        langfuse_client.flush()
-        await app.state.db_engine.dispose()
-        stop_listener()
+        try:
+            if settings.auth_enabled:
+                await app.state.oidc.discover()
+                await app.state.oidc.fetch_jwks()
+            yield
+            # Flush any queued Langfuse traces before tearing down. The flush
+            # is a best-effort call that swallows errors; never raises.
+            from cell_explorer_agent.telemetry import langfuse_client
+            langfuse_client.flush()
+            await app.state.db_engine.dispose()
+        finally:
+            stop_listener()
 
     app.router.lifespan_context = lifespan
 

@@ -4,6 +4,7 @@ Records go root logger -> QueueHandler -> QueueListener thread, which owns the
 console and rotating-file handlers and formats each record as one JSON object.
 """
 
+import atexit
 import copy
 import json
 import logging
@@ -125,6 +126,13 @@ def configure_logging(settings: Settings) -> None:
         handler.addFilter(ContextFilter())
         root.addHandler(handler)
 
+    # uvicorn's own lines go through the root queue so they are JSON too.
+    # (uvicorn.access is silenced by --no-access-log; we write access records.)
+    for name in ("uvicorn", "uvicorn.error"):
+        lg = logging.getLogger(name)
+        lg.handlers.clear()
+        lg.propagate = True
+
     for noisy in ("httpx", "httpcore"):
         logging.getLogger(noisy).setLevel(logging.WARNING)
 
@@ -140,4 +148,10 @@ def stop_listener() -> None:
     if _listener is not None and getattr(_listener, "_thread", None) is not None:
         _listener.stop()
         for h in _listener.handlers:
-            h.flush()
+            try:
+                h.flush()
+            except ValueError:  # stream already closed (interpreter exit)
+                pass
+
+
+atexit.register(stop_listener)
