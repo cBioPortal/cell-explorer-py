@@ -16,10 +16,11 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 from cell_explorer_api.auth.models import User
 from cell_explorer_api.config import Settings
-from cell_explorer_api.db.models import Dataset, utcnow
+from cell_explorer_api.db.models import utcnow
 from cell_explorer_api.db.oauth_models import OAuthGrant
 from cell_explorer_api.db.user_models import UserAccount, UserAudit, UserRole
 from cell_explorer_api.services import oauth_store
+from cell_explorer_api.services.roles import list_roles, register_roles
 
 if TYPE_CHECKING:
     # auth.admin imports this module, so only for type checking.
@@ -59,12 +60,17 @@ async def resolve_person(engine: AsyncEngine, settings: Settings, token_user: Us
     else:
         async with AsyncSession(engine, expire_on_commit=False) as db:
             account = await _find_account(db, issuer, token_user.sub)
+            register = False
             if account is None:
                 account = await _insert_account(db, _new_account(issuer, token_user))
+                register = True
             elif account.disabled_at is None:
-                await _refresh_account(db, account, token_user)
+                register = await _refresh_account(db, account, token_user)
             user_id, disabled = account.id, account.disabled_at is not None
             app_roles = await _app_roles(db, user_id)
+            if register:
+                # Last: a rollback inside registration expires the loaded account.
+                await register_roles(db, token_user.roles, from_provider=True)
         if settings.user_cache_ttl_seconds > 0:
             expires = time.monotonic() + settings.user_cache_ttl_seconds
             _cache[key] = (expires, user_id, disabled, app_roles)
@@ -79,11 +85,15 @@ async def resolve_mcp_caller(engine: AsyncEngine, settings: Settings, grant: OAu
     issuer = _issuer(settings)
     async with AsyncSession(engine, expire_on_commit=False) as db:
         account = await _find_account(db, issuer, grant.user_sub)
+        created = False
         if account is None:
             account = await _insert_account(db, _account_from_grant(issuer, grant))
+            created = True
         if account.disabled_at is not None:
             return None
         user = await effective_user(db, account)
+        if created:
+            await register_roles(db, account.provider_roles, from_provider=True)
     return user.model_copy(update={"via_mcp": True})
 
 
@@ -91,7 +101,7 @@ async def effective_user(db: AsyncSession, app_user: UserAccount) -> User:
     """A stored user with provider roles from the row merged with app grants, disabled or not."""
     roles, role_sources = _merge(app_user.provider_roles, await _app_roles(db, app_user.id))
     return User(
-        sub=app_user.provider_sub,
+        sub=app_user.provider_sub or f"service:{app_user.id}",
         name=app_user.name,
         email=app_user.email,
         roles=roles,
@@ -101,13 +111,8 @@ async def effective_user(db: AsyncSession, app_user: UserAccount) -> User:
 
 
 async def grantable_roles(db: AsyncSession, settings: Settings) -> list[str]:
-    """Roles an admin may newly grant: admin, the chat role, and every role a dataset requires."""
-    roles = {"admin"}
-    if settings.chat_required_role:
-        roles.add(settings.chat_required_role)
-    for required in (await db.exec(select(Dataset.required_roles))).all():
-        roles.update(required or [])
-    return sorted(roles)
+    """Roles an admin may newly grant: every registered role."""
+    return [r.name for r in await list_roles(db, settings)]
 
 
 async def set_app_roles(
@@ -115,6 +120,7 @@ async def set_app_roles(
 ) -> list[str]:
     """Make the user's app grants exactly ``roles``; audit each role added or removed."""
     account = await _get_account(db, user_id)
+    key = (account.issuer, account.provider_sub)  # before role registration commits and expires it
     current = set(await _app_roles(db, user_id))
     wanted = set(roles)
     added, removed = sorted(wanted - current), sorted(current - wanted)
@@ -137,7 +143,6 @@ async def set_app_roles(
             await db.delete(row)
         for role in removed:
             db.add(_audit_row(actor, "revoke_role", user_id, {"role": role}, now))
-    key = (account.issuer, account.provider_sub)
     await db.commit()
     invalidate(*key)
     return sorted(wanted)
@@ -263,17 +268,21 @@ def _account_from_grant(issuer: str, grant: OAuthGrant) -> UserAccount:
     )
 
 
-async def _refresh_account(db: AsyncSession, account: UserAccount, token_user: User) -> None:
-    """Store the token's claims if they changed, or touch last_seen_at if it's gone stale."""
+async def _refresh_account(db: AsyncSession, account: UserAccount, token_user: User) -> bool:
+    """Store the token's claims if they changed, or touch last_seen_at if it's gone stale.
+
+    Returns whether the provider roles changed.
+    """
     now = utcnow()
     provider_roles = sorted(set(token_user.roles))
+    roles_changed = account.provider_roles != provider_roles
     changed = (account.name, account.email, account.provider_roles) != (
         token_user.name,
         token_user.email,
         provider_roles,
     )
     if not changed and now - account.last_seen_at < LAST_SEEN_REFRESH:
-        return
+        return False
     account.name = token_user.name
     account.email = token_user.email
     account.provider_roles = provider_roles  # a new list: the JSON column isn't mutation-tracked
@@ -281,3 +290,4 @@ async def _refresh_account(db: AsyncSession, account: UserAccount, token_user: U
     account.last_seen_at = now
     db.add(account)
     await db.commit()
+    return roles_changed
