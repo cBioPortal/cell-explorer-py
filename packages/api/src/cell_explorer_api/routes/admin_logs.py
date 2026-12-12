@@ -1,6 +1,7 @@
 """Admin endpoints for reading the API's own logs: recent records and a live stream."""
 
 import asyncio
+import contextlib
 import json
 import logging
 from collections.abc import AsyncIterator
@@ -10,6 +11,7 @@ from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
+from starlette.background import BackgroundTask
 from pydantic import BaseModel, ValidationError
 
 from cell_explorer_api.auth.admin import require_admin
@@ -101,8 +103,7 @@ def _data(rec: dict) -> str:
 async def _event_stream(request: Request, source: LogSource, f: LogFilters) -> AsyncIterator[str]:
     """SSE chunks: a ``data:`` event per record and a ``: ping`` comment when quiet.
 
-    Ends when the client disconnects. Releases the stream slot on the way out
-    (see :func:`stream_logs`).
+    Ends when the client disconnects.
     """
     follow = source.follow(f)
     pending: asyncio.Future | None = None
@@ -137,13 +138,30 @@ async def _event_stream(request: Request, source: LogSource, f: LogFilters) -> A
             await aclose()
 
 
-async def _held_stream(request: Request, source: LogSource, f: LogFilters) -> AsyncIterator[str]:
-    global _active_streams
+class _Slot:
+    """One stream slot; ``release`` is safe to call more than once."""
+
+    def __init__(self) -> None:
+        global _active_streams
+        _active_streams += 1
+        self._held = True
+
+    def release(self) -> None:
+        global _active_streams
+        if self._held:
+            self._held = False
+            _active_streams -= 1
+
+
+async def _held_stream(
+    request: Request, source: LogSource, f: LogFilters, slot: _Slot
+) -> AsyncIterator[str]:
     try:
-        async for chunk in _event_stream(request, source, f):
-            yield chunk
+        async with contextlib.aclosing(_event_stream(request, source, f)) as events:
+            async for chunk in events:
+                yield chunk
     finally:
-        _active_streams -= 1
+        slot.release()
 
 
 @router.get("/stream")
@@ -163,9 +181,11 @@ async def stream_logs(
     source, _ = await _source(request)
     if _active_streams >= MAX_STREAMS:
         raise HTTPException(status_code=429, detail="Too many open log streams")
-    _active_streams += 1
+    slot = _Slot()
     return StreamingResponse(
-        _held_stream(request, source, f),
+        _held_stream(request, source, f, slot),
+        # Also runs if the generator never started (client gone before the first chunk).
+        background=BackgroundTask(slot.release),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )

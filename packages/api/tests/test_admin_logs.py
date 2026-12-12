@@ -185,3 +185,65 @@ async def test_stream_cap_429(client, tmp_path, monkeypatch):
             break
         await asyncio.sleep(0.05)
     assert admin_logs._active_streams == 0
+
+
+async def test_slot_released_when_response_never_iterated(app):
+    req = SimpleNamespace(app=app, is_disconnected=None)
+    resp = await admin_logs.stream_logs(req)
+    assert admin_logs._active_streams == 1
+    await resp.background()
+    assert admin_logs._active_streams == 0
+    await resp.background()  # idempotent
+    assert admin_logs._active_streams == 0
+
+
+async def test_slot_released_once_when_stream_runs_and_ends(tmp_path, app):
+    req = SimpleNamespace(app=app)
+
+    async def gone():
+        return True
+
+    req.is_disconnected = gone
+    resp = await admin_logs.stream_logs(req)
+    chunks = [c async for c in resp.body_iterator]
+    assert chunks == []
+    await resp.background()
+    assert admin_logs._active_streams == 0
+
+
+async def test_stream_writes_exactly_one_access_record(app, tmp_path, monkeypatch):
+    monkeypatch.setattr(admin_logs, "HEARTBEAT_SECONDS", 0.1)
+    monkeypatch.setattr(admin_logs, "POLL_SECONDS", 0.05)
+    _write(tmp_path, [_rec(1)])
+    disconnect = asyncio.Event()
+    sent: list[dict] = []
+    first = True
+
+    async def receive():
+        nonlocal first
+        if first:
+            first = False
+            return {"type": "http.request", "body": b"", "more_body": False}
+        await disconnect.wait()
+        return {"type": "http.disconnect"}
+
+    async def send(msg):
+        sent.append(msg)
+
+    scope = {
+        "type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": "GET",
+        "scheme": "http", "path": "/api/admin/logs/stream", "raw_path": b"/api/admin/logs/stream",
+        "query_string": b"", "root_path": "", "server": ("t", 80), "client": ("1.1.1.1", 1),
+        "headers": [(b"host", b"t"), (b"authorization", b"Bearer admin-key")],
+        "app": app,
+    }
+    task = asyncio.create_task(app(scope, receive, send))
+    await asyncio.sleep(0.6)
+    pings = [m for m in sent if m["type"] == "http.response.body" and m.get("body") == b": ping\n\n"]
+    assert len(pings) >= 2
+    disconnect.set()
+    await asyncio.wait_for(task, 5)
+    log = (tmp_path / "logs" / FILENAME).read_text().splitlines()
+    access = [json.loads(line) for line in log if '"kind": "access"' in line]
+    assert [a["route"] for a in access].count("/api/admin/logs/stream") == 1
+    assert admin_logs._active_streams == 0
