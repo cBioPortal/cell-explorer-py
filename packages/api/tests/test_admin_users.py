@@ -413,6 +413,9 @@ async def test_list_search_and_filters(engine, client):
     cat = (await _list(client, q="cat"))["users"][0]
     assert cat["roles"] == ["a", "admin"]
     assert cat["app_roles"] == ["a", "admin"]
+    assert cat["provider_roles"] == []
+    bob = (await _list(client, q="bob"))["users"][0]
+    assert bob["provider_roles"] == ["admin"]
     assert cat["disabled_at"] is not None
 
 
@@ -425,6 +428,7 @@ async def test_list_shows_sub_when_no_name(engine, client):
         "email": None,
         "provider_sub": "anon-sub",
         "roles": ["a", "b"],
+        "provider_roles": ["a"],
         "app_roles": ["b"],
         "last_seen_at": item["last_seen_at"],
         "disabled_at": None,
@@ -485,6 +489,7 @@ async def test_detail_shows_provenance_and_latest_audit(engine, client):
     assert resp.status_code == 200
     body = resp.json()
     assert body["provider_sub"] == "u1"
+    assert body["issuer"] == ISSUER
     assert body["roles"] == ["a", "b"]
     assert body["app_roles"] == ["a"]
     assert body["provider_roles"] == ["b"]

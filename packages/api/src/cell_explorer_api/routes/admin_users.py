@@ -45,6 +45,7 @@ class UserListItem(BaseModel):
     email: str | None
     provider_sub: str
     roles: list[str]  # effective: provider and app roles together
+    provider_roles: list[str]
     app_roles: list[str]
     last_seen_at: datetime
     disabled_at: datetime | None
@@ -84,7 +85,7 @@ class AuditResponse(BaseModel):
 
 
 class UserDetail(UserListItem):
-    provider_roles: list[str]
+    issuer: str  # the identity provider this account signs in through
     provider_roles_seen_at: datetime | None
     first_seen_at: datetime
     app_grants: list[AppGrant]
@@ -138,6 +139,7 @@ def _list_item(account: UserAccount, app_roles: list[str]) -> UserListItem:
         email=account.email,
         provider_sub=account.provider_sub,
         roles=sorted(set(account.provider_roles) | set(app_roles)),
+        provider_roles=sorted(account.provider_roles),
         app_roles=sorted(app_roles),
         last_seen_at=account.last_seen_at,
         disabled_at=account.disabled_at,
@@ -173,7 +175,7 @@ async def _user_detail(db: AsyncSession, account: UserAccount) -> UserDetail:
     item = _list_item(account, [g.role for g in app_grants])
     return UserDetail(
         **item.model_dump(),
-        provider_roles=account.provider_roles,
+        issuer=account.issuer,
         provider_roles_seen_at=account.provider_roles_seen_at,
         first_seen_at=account.first_seen_at,
         app_grants=[AppGrant.model_validate(g, from_attributes=True) for g in app_grants],

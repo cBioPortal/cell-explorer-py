@@ -92,11 +92,15 @@ async def test_reason_names_role_source(engine):
     prov = _by_slug(await _report(engine, await _account(engine, "prov", provider=["r"])))
     both = _by_slug(await _report(engine, await _account(engine, "both", provider=["r"], app=["r"])))
     admin = _by_slug(await _report(engine, await _account(engine, "admin", provider=["admin"])))
+    app_admin = _by_slug(await _report(engine, await _account(engine, "app-admin", app=["admin"])))
     assert app["priv-r"]["reason"] == "role r (app)"
     assert prov["priv-r"]["reason"] == "role r (provider)"
     assert both["priv-r"]["reason"] == "role r (provider+app)"
-    assert admin["priv-r"]["reason"] == "admin"
-    assert admin["priv-s"] == {"slug": "priv-s", "name": "PRIV-S", "allowed": True, "reason": "admin; not over MCP"}
+    assert admin["priv-r"]["reason"] == "admin (provider)"
+    assert app_admin["priv-r"]["reason"] == "admin (app)"
+    assert admin["priv-s"] == {
+        "slug": "priv-s", "name": "PRIV-S", "allowed": True, "reason": "admin (provider); not over MCP",
+    }
 
 
 async def test_denied_lists_needed_roles(engine):

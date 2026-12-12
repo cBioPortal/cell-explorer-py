@@ -17,6 +17,11 @@ from cell_explorer_api.services.users import effective_user
 DISABLED = "denied: user disabled"
 
 
+def _sources(user: User, role: str) -> str:
+    sources = user.role_sources.get(role, [])
+    return "+".join(s for s in ("provider", "app") if s in sources)
+
+
 def dataset_reason(dataset: Dataset, user: User | None, *, allowed: bool) -> str:
     """Why ``allowed`` came out as it did; ``user`` is None for a disabled user."""
     if dataset.is_public:
@@ -26,11 +31,10 @@ def dataset_reason(dataset: Dataset, user: User | None, *, allowed: bool) -> str
     elif not allowed:
         reason = f"denied: needs one of [{', '.join(sorted(dataset.required_roles) or ['admin'])}]"
     elif "admin" in user.roles:
-        reason = "admin"
+        reason = f"admin ({_sources(user, 'admin')})"
     else:
         role = min(set(user.roles) & set(dataset.required_roles))
-        sources = user.role_sources.get(role, [])
-        reason = f"role {role} ({'+'.join(s for s in ('provider', 'app') if s in sources)})"
+        reason = f"role {role} ({_sources(user, role)})"
     if not dataset.mcp_enabled:
         reason += "; not over MCP"
     return reason
