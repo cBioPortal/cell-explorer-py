@@ -18,6 +18,7 @@ from cell_explorer_agent.config import AgentConfig
 from cell_explorer_agent.events import Error, ThreadOpen
 from cell_explorer_agent.messages import AssistantMessage, UserMessage
 from cell_explorer_agent.telemetry import langfuse_client
+from cell_explorer_api import request_context
 from cell_explorer_api.auth.anonymous import ANON_PREFIX, anonymous_chat_allowed, chat_user, is_anonymous
 from cell_explorer_api.auth.models import User
 from cell_explorer_api.auth.optional import optional_auth
@@ -207,6 +208,11 @@ async def _ndjson_event_stream(
             view_state=view_state,
             telemetry_context=telemetry_context,
         ):
+            if getattr(event, "trace_id", None):
+                # So the access record's `trace` matches the stored langfuse_trace_id.
+                ctx = request_context.current()
+                if ctx is not None:
+                    ctx.trace_id = event.trace_id
             if event.type == "text_delta":
                 assistant_buffer.append(event.text)
             elif event.type == "done" and assistant_buffer:
@@ -352,6 +358,7 @@ async def post_chat_turn(
         user, required_role=settings.chat_required_role,
     )
     if not permission.can_chat:
+        request_context.note_denial("missing chat role")
         raise HTTPException(
             status_code=403,
             detail=f"missing chat role: {settings.chat_required_role}",
@@ -414,6 +421,9 @@ async def post_chat_turn(
 
     await db.commit()
 
+    ctx = request_context.current()
+    request_id = ctx.request_id if ctx else None
+
     return StreamingResponse(
         _ndjson_event_stream(
             agent,
@@ -430,6 +440,7 @@ async def post_chat_turn(
                 "dataset_slug": slug,
                 "is_public": dataset_is_public,
                 "environment": settings.environment,
+                "request_id": request_id,
             },
         ),
         media_type="application/x-ndjson",

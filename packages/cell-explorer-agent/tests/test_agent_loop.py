@@ -571,3 +571,26 @@ def test_strip_chart_data_handles_non_dict_chart():
     result = {"data": {"x": 1}, "chart": "not a dict"}
     # Should not raise; original returned unchanged.
     assert _strip_chart_data_for_llm(result) == result
+
+
+async def test_tool_start_logs_argument_names_only(fake_zarr, caplog):
+    llm = FakeLLMClient(
+        scripts=[
+            Script(events=[
+                LLMToolCall(id="t1", name="get_dataset_schema", args={"gene": "CD8A", "query": "secret text"}),
+                LLMStop(reason="tool_use", usage=LLMUsage()),
+            ]),
+            Script(events=[LLMTextDelta(text="ok"), LLMStop(reason="end_turn", usage=LLMUsage())]),
+        ]
+    )
+    ctx = await build_dataset_context(fake_zarr, slug="d", name="D", description="")
+    cat = ToolCatalog()
+    cat.register(get_dataset_schema_tool(fake_zarr, limit_bytes=32_768))
+    agent = ChatAgent(llm=llm, catalog=cat, dataset_ctx=ctx, config=AgentConfig())
+
+    with caplog.at_level("INFO", logger="cell_explorer_agent.agent"):
+        _ = [e async for e in agent.run(messages=[UserMessage(content="x")])]
+
+    (start,) = [r.getMessage() for r in caplog.records if r.getMessage().startswith("chat.tool.call.start")]
+    assert "gene" in start and "query" in start
+    assert "CD8A" not in start and "secret text" not in start

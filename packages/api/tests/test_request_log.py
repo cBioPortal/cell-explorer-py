@@ -8,7 +8,7 @@ import re
 
 import httpx
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.responses import StreamingResponse
 from fastapi.testclient import TestClient
 
@@ -245,3 +245,125 @@ def test_real_app_unhandled_500_has_id_and_complete_record(settings):
     assert "aborted" not in acc
     err = next(x for x in lines if x["kind"] == "app" and x["lvl"] == "ERROR")
     assert "kaboom" in err["exc"]
+
+
+# --- context filling: user, dataset, refusal reason ---------------------------------
+
+ADMIN_KEY = "admin-key"
+ISSUER = "https://auth.example.com/realms/test-realm"
+
+
+@pytest.fixture()
+def authed(tmp_path, monkeypatch):
+    """A real app with auth on, private datasets and a stored (optionally disabled) account."""
+    from sqlalchemy import create_engine
+    from sqlmodel import Session, SQLModel
+
+    import cell_explorer_api.db.models as m
+    import cell_explorer_api.db.oauth_models  # noqa: F401
+    import cell_explorer_api.db.user_models as um
+    from cell_explorer_api.auth.models import User
+
+    url = f"{tmp_path}/a.db"
+    engine = create_engine(f"sqlite:///{url}")
+    SQLModel.metadata.create_all(engine)
+    with Session(engine) as db:
+        src = m.Datasource(name="CDN", type=m.DatasourceType.HTTP_TOKEN, base_url="https://cdn.example.com")
+        db.add(src)
+        db.flush()
+        for slug, roles in (("priv", ["r2", "r1"]), ("adminonly", [])):
+            db.add(m.Dataset(datasource_id=src.id, name=slug, slug=slug, path=f"{slug}.zarr",
+                             is_public=False, required_roles=roles))
+        db.add(um.UserAccount(issuer=ISSUER, provider_sub="gone", name="G", email="g@example.org",
+                              disabled_at=m.utcnow()))
+        db.commit()
+    engine.dispose()
+
+    current = {"user": User(sub="u1", email="u@example.org", name="U", roles=[])}
+    monkeypatch.setattr("cell_explorer_api.auth.oidc.OidcClient.decode_token", lambda self, t: current["user"])
+    settings = Settings(
+        app_data_dir=tmp_path, database_url=f"sqlite+aiosqlite:///{url}", admin_api_key=ADMIN_KEY,
+        keycloak_url="https://auth.example.com", keycloak_realm="test-realm",
+        keycloak_client_id="c", keycloak_client_secret="s", public_url="https://ce.test",
+        user_cache_ttl_seconds=0,
+    )
+    client = TestClient(create_app(settings), cookies={"cce_access": "tok"})
+    return client, settings, current
+
+
+def test_user_id_signed_in_admin_key_anonymous(authed):
+    client, settings, _ = authed
+    client.get("/api/datasets")
+    anon = TestClient(client.app)
+    anon.get("/api/datasets")
+    anon.get("/api/admin/users", headers={"Authorization": f"Bearer {ADMIN_KEY}"})
+    signed, anon_rec, admin = _access(settings)
+    assert re.fullmatch(r"[0-9a-f-]{36}", signed["user_id"])
+    assert not anon_rec.get("user_id")
+    assert admin["user_id"] == "ADMIN_API_KEY"
+
+
+def test_dataset_and_denial_reason(authed):
+    client, settings, current = authed
+    r = client.get("/api/datasets/priv")
+    assert r.status_code == 403
+    client.get("/api/datasets/adminonly")
+    TestClient(client.app).get("/api/datasets/priv")
+    from cell_explorer_api.auth.models import User
+
+    current["user"] = User(sub="gone", email="g@example.org", name="G", roles=[])
+    client.get("/api/datasets/priv")
+    client.get("/api/auth/me")
+    role, admin, anon, disabled_ds, disabled = _access(settings)
+    assert (role["status"], role["ds"], role["reason"]) == (403, "priv", "private: needs one of [r1, r2]")
+    assert admin["reason"] == "private: needs one of [admin]"
+    assert (anon["status"], anon["reason"]) == (401, "not signed in")
+    assert (disabled_ds["status"], disabled_ds["reason"]) == (401, "account disabled")
+    assert (disabled["status"], disabled["reason"]) == (403, "account disabled")
+
+
+def test_reason_not_in_response_body(authed):
+    client, _, _ = authed
+    r = client.get("/api/datasets/priv")
+    assert r.json() == {"detail": "Insufficient permissions", "slug": "priv", "name": "priv"}
+    assert "needs one of" not in r.text
+
+
+def test_langfuse_trace_metadata_has_request_id(settings):
+    """The turn's trace carries the request id, and the access record's trace is the stored trace id."""
+    from unittest.mock import MagicMock
+
+    from cell_explorer_agent import ChatAgent
+    from cell_explorer_agent.config import AgentConfig
+    from cell_explorer_agent.events import Done, TokenUsage
+    from cell_explorer_agent.telemetry.fake import FakeLangfuseClient
+    from cell_explorer_agent.telemetry.trace_context import TurnTrace
+
+    fake = FakeLangfuseClient()
+    app = create_app(settings)
+
+    class _Agent:
+        async def run(self, *, messages, view_state, telemetry_context):
+            async with TurnTrace(
+                client=fake, user_id="u", thread_id="t", dataset_slug="d", is_public=True,
+                model="m", environment="test", user_input="hi", view_state=None,
+                request_id=telemetry_context["request_id"],
+            ) as trace:
+                yield Done(usage=TokenUsage(), trace_id=trace.trace_id)
+
+    from cell_explorer_api.routes import chat as chat_routes
+
+    @app.get("/api/_turn")
+    async def turn(request: Request):
+        ctx = request_context.current()
+        stream = chat_routes._ndjson_event_stream(
+            _Agent(), [], None, engine=MagicMock(), thread_id=__import__("uuid").uuid4(), thread_title="t",
+            telemetry_context={"request_id": ctx.request_id},
+        )
+        return StreamingResponse(stream, media_type="application/x-ndjson")
+
+    r = TestClient(app).get("/api/_turn")
+    rid = r.headers["X-Request-ID"]
+    assert fake.root_observation.metadata["request_id"] == rid
+    (rec,) = _access(settings)
+    assert rec["trace"] == fake.fake_trace_id

@@ -1,6 +1,5 @@
 """ChatAgent — turn loop over an LLMClient with data + ui-action tools."""
 
-import json
 import logging
 import time
 import uuid
@@ -12,16 +11,8 @@ _MAX_ARG_LOG_LEN = 200
 
 
 def _short_args(args: dict[str, Any]) -> str:
-    """Compact, length-capped representation of tool args for log lines.
-
-    Serialize as JSON for readability; truncate so a single call with a large
-    payload (gene-id list, etc.) doesn't blow out a log line. Non-JSON-able
-    values fall back to repr.
-    """
-    try:
-        s = json.dumps(args, separators=(",", ":"), default=str)
-    except Exception:
-        s = repr(args)
+    """Argument names only, for log lines: values can carry user text or gene lists."""
+    s = ",".join(sorted(str(k) for k in args))
     return s if len(s) <= _MAX_ARG_LOG_LEN else s[:_MAX_ARG_LOG_LEN] + "...(truncated)"
 
 
@@ -125,6 +116,7 @@ class ChatAgent:
             environment=(telemetry_context or {}).get("environment", "unknown"),
             user_input=user_text,
             view_state=view_state,
+            request_id=(telemetry_context or {}).get("request_id"),
         ) as trace:
             final_assistant_text_buffer: list[str] = []
             while True:

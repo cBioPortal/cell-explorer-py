@@ -22,6 +22,11 @@ def _sources(user: User, role: str) -> str:
     return "+".join(s for s in ("provider", "app") if s in sources)
 
 
+def needs_roles(dataset: Dataset) -> str:
+    """The roles that open a private dataset, as 'needs one of [...]' (admin only when none are set)."""
+    return f"needs one of [{', '.join(sorted(dataset.required_roles) or ['admin'])}]"
+
+
 def dataset_reason(dataset: Dataset, user: User | None, *, allowed: bool) -> str:
     """Why ``allowed`` came out as it did; ``user`` is None for a disabled user."""
     if dataset.is_public:
@@ -29,7 +34,7 @@ def dataset_reason(dataset: Dataset, user: User | None, *, allowed: bool) -> str
     if user is None:
         reason = DISABLED
     elif not allowed:
-        reason = f"denied: needs one of [{', '.join(sorted(dataset.required_roles) or ['admin'])}]"
+        reason = f"denied: {needs_roles(dataset)}"
     elif "admin" in user.roles:
         reason = f"admin ({_sources(user, 'admin')})"
     else:

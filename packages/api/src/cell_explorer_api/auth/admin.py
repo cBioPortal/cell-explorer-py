@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from fastapi import Depends, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
+from cell_explorer_api import request_context
 # A module import: services.users imports auth.models, so names would be circular.
 from cell_explorer_api.services import users
 
@@ -38,6 +39,7 @@ async def require_admin(
 
     # Try bearer token from Authorization header (API key)
     if credentials and credentials.credentials == settings.admin_api_key:
+        request_context.note_user("ADMIN_API_KEY")
         return AdminActor(user_id=None, label="ADMIN_API_KEY")
 
     # Try a signed-in user whose effective roles include admin
@@ -57,7 +59,11 @@ async def require_admin(
                     user = await users.resolve_person(request.app.state.db_engine, settings, token_user)
                 except users.AccountDisabled:
                     user = None
+                    request_context.note_denial("account disabled")
+                if user is not None:
+                    request_context.note_user(str(user.id))
                 if user is not None and "admin" in user.roles:
                     return AdminActor(user_id=user.id, label=user.email or user.sub)
 
+    request_context.note_denial("admin required")
     raise HTTPException(status_code=403, detail="Admin access required")

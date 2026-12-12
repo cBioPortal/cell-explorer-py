@@ -32,3 +32,23 @@ def start(request_id: str) -> Token:
 
 def end(token: Token) -> None:
     _ctx.reset(token)
+
+
+def note_user(user_id: str | None) -> None:
+    """Record who is calling; a no-op outside a request or without an ID."""
+    ctx = _ctx.get()
+    if ctx is not None and user_id:
+        ctx.user_id = user_id
+
+
+def note_dataset(slug: str) -> None:
+    ctx = _ctx.get()
+    if ctx is not None:
+        ctx.dataset = slug
+
+
+def note_denial(reason: str) -> None:
+    """Record why the request was refused; the first, most specific reason wins."""
+    ctx = _ctx.get()
+    if ctx is not None and not ctx.denial_reason:
+        ctx.denial_reason = reason

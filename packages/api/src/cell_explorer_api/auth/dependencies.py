@@ -4,6 +4,7 @@ import logging
 
 from fastapi import HTTPException, Request
 
+from cell_explorer_api import request_context
 from cell_explorer_api.auth.oidc import OidcClient
 from cell_explorer_api.auth.models import User
 # A module import: services.users imports auth.models, so names would be circular.
@@ -17,11 +18,19 @@ async def require_auth(request: Request) -> User:
 
     Raises 401 if not authenticated, 403 ``account_disabled`` if an admin disabled the account.
     """
-    token_user = await _decode_or_refresh(request)
     try:
-        return await users.resolve_person(request.app.state.db_engine, request.app.state.settings, token_user)
+        token_user = await _decode_or_refresh(request)
+    except HTTPException as exc:
+        if exc.status_code == 401:
+            request_context.note_denial("not signed in")
+        raise
+    try:
+        user = await users.resolve_person(request.app.state.db_engine, request.app.state.settings, token_user)
     except users.AccountDisabled:
+        request_context.note_denial("account disabled")
         raise HTTPException(status_code=403, detail="account_disabled")
+    request_context.note_user(str(user.id) if user.id else None)
+    return user
 
 
 async def _decode_or_refresh(request: Request) -> User:
