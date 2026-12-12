@@ -43,7 +43,7 @@ def _backfill_roles() -> None:
             earliest = provider_seen.get(name)
             if name not in provider_seen or (seen_at is not None and (earliest is None or seen_at < earliest)):
                 provider_seen[name] = seen_at
-    names = set(provider_seen) | {'admin'}
+    names = set(provider_seen)
     names.update(r for (r,) in bind.execute(sa.select(_user_roles.c.role).distinct()))
     for (required,) in bind.execute(sa.select(_datasets.c.required_roles)):
         names.update(required or [])

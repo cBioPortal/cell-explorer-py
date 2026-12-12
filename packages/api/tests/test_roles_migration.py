@@ -70,6 +70,14 @@ def test_upgrade_backfills_roles_and_downgrade_reverses(tmp_path):
     con.close()
 
 
+def test_empty_database_gets_empty_roles(tmp_path):
+    url = f"sqlite+aiosqlite:///{tmp_path / 'cell_explorer.db'}"
+    _alembic(url, "upgrade", "head")
+    con = sqlite3.connect(tmp_path / "cell_explorer.db")
+    assert con.execute("SELECT COUNT(*) FROM roles").fetchone()[0] == 0
+    con.close()
+
+
 def test_admin_not_provider_seen_when_only_granted_locally(tmp_path):
     db = tmp_path / "cell_explorer.db"
     url = f"sqlite+aiosqlite:///{db}"
@@ -81,6 +89,10 @@ def test_admin_not_provider_seen_when_only_granted_locally(tmp_path):
         "INSERT INTO users (id, issuer, provider_sub, provider_roles, first_seen_at, last_seen_at)"
         " VALUES (?, 'https://idp', 'u1', '[]', ?, ?)",
         (user_id, now, now),
+    )
+    con.execute(
+        "INSERT INTO user_roles (id, user_id, role, granted_at) VALUES (?, ?, 'admin', ?)",
+        (uuid.uuid4().hex, user_id, now),
     )
     con.commit()
     con.close()
