@@ -36,6 +36,11 @@ def test_upgrade_backfills_roles_and_downgrade_reverses(tmp_path):
         (user_id, json.dumps(["kc-a", "admin"]), seen, now, now),
     )
     con.execute(
+        "INSERT INTO users (id, issuer, provider_sub, provider_roles, provider_roles_seen_at,"
+        " first_seen_at, last_seen_at) VALUES (?, 'https://idp', 'u2', ?, ?, ?, ?)",
+        (uuid.uuid4().hex, json.dumps(["kc-a", "admin"]), "2026-12-05 09:00:00", now, now),
+    )
+    con.execute(
         "INSERT INTO user_roles (id, user_id, role, granted_at) VALUES (?, ?, 'app-b', ?)",
         (uuid.uuid4().hex, user_id, now),
     )
@@ -59,6 +64,11 @@ def test_upgrade_backfills_roles_and_downgrade_reverses(tmp_path):
     assert set(rows) == {"admin", "kc-a", "app-b", "ds-c"}
     assert rows["kc-a"] is not None and rows["admin"] is not None
     assert rows["app-b"] is None and rows["ds-c"] is None
+    seen_rows = dict(con.execute("SELECT name, provider_last_seen_at FROM roles"))
+    assert seen_rows["kc-a"].startswith("2026-12-05 09:00:00")  # latest holder, not earliest
+    assert seen_rows["admin"].startswith("2026-12-05 09:00:00")
+    assert seen_rows["app-b"] is None and seen_rows["ds-c"] is None
+    assert con.execute("SELECT COUNT(*) FROM roles WHERE created_in_app").fetchone()[0] == 0
     assert con.execute("SELECT kind FROM users").fetchone()[0] == "person"
     con.close()
 

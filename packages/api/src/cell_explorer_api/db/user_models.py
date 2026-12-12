@@ -3,7 +3,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import CheckConstraint, UniqueConstraint
+from sqlalchemy import CheckConstraint, UniqueConstraint, false
 from sqlmodel import JSON, Column, Field, SQLModel
 
 from cell_explorer_api.db.models import utcnow
@@ -21,7 +21,9 @@ class Role(SQLModel, table=True):
     description: str | None = None
     created_at: datetime = Field(default_factory=utcnow)
     created_by: uuid.UUID | None = None
-    provider_seen_at: datetime | None = None
+    provider_seen_at: datetime | None = None  # first seen from the provider
+    provider_last_seen_at: datetime | None = None
+    created_in_app: bool = Field(default=False, sa_column_kwargs={"server_default": false()})
 
 
 class UserAccount(SQLModel, table=True):

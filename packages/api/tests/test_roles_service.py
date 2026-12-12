@@ -1,7 +1,7 @@
 """The role catalog service and automatic registration."""
 
 import uuid
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 import pytest
 import pytest_asyncio
@@ -144,8 +144,8 @@ async def test_list_roles_counts_users_and_datasets(db):
     assert [r.name for r in await list_roles(db, SETTINGS)] == sorted(by_name)
     assert by_name["r"].user_count == 3
     assert by_name["r"].datasets == ["d1", "d2"]
-    assert by_name["r"].source == "provider"
-    assert by_name["mine"].source == "app"
+    assert by_name["r"].sources == ["provider"]
+    assert by_name["mine"].sources == ["app"]
     assert by_name["mine"].user_count == 0
     assert by_name["mine"].delete_blocked_reason is None
     assert by_name["chat"].is_chat_role
@@ -232,3 +232,52 @@ async def test_create_and_update_return_readable_roles_on_expiring_session(engin
         assert (role.name, role.description) == ("fresh", "d")
         role = await roles.update_role(db, "fresh", "e")
         assert (role.name, role.description) == ("fresh", "e")
+
+
+async def test_register_roles_updates_provider_last_seen(db, monkeypatch):
+    t1 = utcnow()
+    t2 = t1 + timedelta(hours=1)
+    monkeypatch.setattr(roles, "utcnow", lambda: t1)
+    await register_roles(db, ["a"], from_provider=True)
+    monkeypatch.setattr(roles, "utcnow", lambda: t2)
+    await register_roles(db, ["a"], from_provider=True)
+    role = await db.get(Role, "a")
+    await db.refresh(role)
+    assert role.provider_seen_at == t1
+    assert role.provider_last_seen_at == t2
+    assert role.created_in_app is False
+
+
+async def test_sources_dual_and_defaults(db):
+    await create_role(db, ACTOR, "both", None)
+    await register_roles(db, ["both", "prov"], from_provider=True)
+    await create_role(db, ACTOR, "mine", None)
+    await _add_datasets(db, d=["ds-only"])
+    by_name = {r.name: r for r in await list_roles(db, SETTINGS)}
+    assert by_name["both"].sources == ["provider", "app"]
+    assert by_name["prov"].sources == ["provider"]
+    assert by_name["mine"].sources == ["app"]
+    assert by_name["ds-only"].sources == ["app"]
+    assert by_name["prov"].provider_last_seen_at is not None
+    assert by_name["mine"].provider_last_seen_at is None
+
+
+async def test_sign_in_touch_advances_provider_last_seen(engine, monkeypatch):
+    t0 = datetime(2026, 12, 11, 12, 0, 0)
+    clock = {"now": t0}
+    monkeypatch.setattr(users, "utcnow", lambda: clock["now"])
+    monkeypatch.setattr(roles, "utcnow", lambda: clock["now"])
+    person = User(sub="s1", name="P", email="p@x.org", roles=["kc"])
+
+    async def last_seen():
+        async with AsyncSession(engine) as s:
+            return (await s.get(Role, "kc")).provider_last_seen_at
+
+    await users.resolve_person(engine, SETTINGS, person)
+    assert await last_seen() == t0
+    clock["now"] = t0 + timedelta(minutes=5)
+    await users.resolve_person(engine, SETTINGS, person)
+    assert await last_seen() == t0
+    clock["now"] = t0 + timedelta(minutes=11)
+    await users.resolve_person(engine, SETTINGS, person)
+    assert await last_seen() == t0 + timedelta(minutes=11)

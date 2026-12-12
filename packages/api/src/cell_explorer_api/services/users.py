@@ -272,11 +272,10 @@ def _account_from_grant(issuer: str, grant: OAuthGrant) -> UserAccount:
 async def _refresh_account(db: AsyncSession, account: UserAccount, token_user: User) -> bool:
     """Store the token's claims if they changed, or touch last_seen_at if it's gone stale.
 
-    Returns whether the provider roles changed.
+    Returns whether it wrote the account.
     """
     now = utcnow()
     provider_roles = sorted(set(token_user.roles))
-    roles_changed = account.provider_roles != provider_roles
     changed = (account.name, account.email, account.provider_roles) != (
         token_user.name,
         token_user.email,
@@ -291,4 +290,4 @@ async def _refresh_account(db: AsyncSession, account: UserAccount, token_user: U
     account.last_seen_at = now
     db.add(account)
     await db.commit()
-    return roles_changed
+    return True

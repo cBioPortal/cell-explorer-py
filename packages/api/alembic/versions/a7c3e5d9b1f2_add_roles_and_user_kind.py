@@ -31,6 +31,8 @@ _roles = sa.table(
     sa.column('name', sa.String()),
     sa.column('created_at', sa.DateTime()),
     sa.column('provider_seen_at', sa.DateTime()),
+    sa.column('provider_last_seen_at', sa.DateTime()),
+    sa.column('created_in_app', sa.Boolean()),
 )
 
 
@@ -38,11 +40,15 @@ def _backfill_roles() -> None:
     """Seed `roles` with every role name already in use."""
     bind = op.get_bind()
     provider_seen: dict[str, datetime | None] = {}
+    provider_last: dict[str, datetime | None] = {}
     for provider_roles, seen_at in bind.execute(sa.select(_users.c.provider_roles, _users.c.provider_roles_seen_at)):
         for name in provider_roles or []:
             earliest = provider_seen.get(name)
             if name not in provider_seen or (seen_at is not None and (earliest is None or seen_at < earliest)):
                 provider_seen[name] = seen_at
+            latest = provider_last.get(name)
+            if name not in provider_last or (seen_at is not None and (latest is None or seen_at > latest)):
+                provider_last[name] = seen_at
     names = set(provider_seen)
     names.update(r for (r,) in bind.execute(sa.select(_user_roles.c.role).distinct()))
     for (required,) in bind.execute(sa.select(_datasets.c.required_roles)):
@@ -50,7 +56,8 @@ def _backfill_roles() -> None:
     now = datetime.now(timezone.utc).replace(tzinfo=None)
     if names:
         op.bulk_insert(_roles, [
-            {'name': n, 'created_at': now, 'provider_seen_at': provider_seen.get(n)}
+            {'name': n, 'created_at': now, 'provider_seen_at': provider_seen.get(n),
+             'provider_last_seen_at': provider_last.get(n), 'created_in_app': False}
             for n in sorted(names)
         ])
 
@@ -63,6 +70,8 @@ def upgrade() -> None:
     sa.Column('created_at', sa.DateTime(), nullable=False),
     sa.Column('created_by', sa.Uuid(), nullable=True),
     sa.Column('provider_seen_at', sa.DateTime(), nullable=True),
+    sa.Column('provider_last_seen_at', sa.DateTime(), nullable=True),
+    sa.Column('created_in_app', sa.Boolean(), server_default=sa.false(), nullable=False),
     sa.PrimaryKeyConstraint('name')
     )
     with op.batch_alter_table('users', schema=None) as batch_op:

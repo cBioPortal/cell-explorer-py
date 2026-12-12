@@ -48,8 +48,9 @@ class InvalidRole(Exception):
 class RoleSummary(BaseModel):
     name: str
     description: str | None
-    source: Literal["provider", "app"]
+    sources: list[Literal["provider", "app"]]
     provider_seen_at: datetime | None
+    provider_last_seen_at: datetime | None
     created_at: datetime
     user_count: int
     datasets: list[str]
@@ -90,10 +91,17 @@ async def _register(db: AsyncSession, names: list[str], from_provider: bool) -> 
     for name in names:
         role = existing.get(name)
         if role is None:
-            db.add(Role(name=name, created_at=now, provider_seen_at=now if from_provider else None))
+            db.add(Role(
+                name=name,
+                created_at=now,
+                provider_seen_at=now if from_provider else None,
+                provider_last_seen_at=now if from_provider else None,
+            ))
             dirty = True
-        elif from_provider and role.provider_seen_at is None:
-            role.provider_seen_at = now
+        elif from_provider:
+            if role.provider_seen_at is None:
+                role.provider_seen_at = now
+            role.provider_last_seen_at = now
             db.add(role)
             dirty = True
     if dirty:
@@ -140,14 +148,25 @@ async def _usage(db: AsyncSession) -> tuple[dict[str, set[uuid.UUID]], dict[str,
     return holders, datasets
 
 
+def _sources(role: Role) -> list[Literal["provider", "app"]]:
+    """Where the role comes from; roles never seen from the provider count as app."""
+    sources: list[Literal["provider", "app"]] = []
+    if role.provider_seen_at:
+        sources.append("provider")
+    if role.created_in_app or not role.provider_seen_at:
+        sources.append("app")
+    return sources
+
+
 def _summary(role: Role, settings: Settings, holders, datasets) -> RoleSummary:
     slugs = datasets.get(role.name, [])
     count = len(holders.get(role.name, ()))
     return RoleSummary(
         name=role.name,
         description=role.description,
-        source="provider" if role.provider_seen_at else "app",
+        sources=_sources(role),
         provider_seen_at=role.provider_seen_at,
+        provider_last_seen_at=role.provider_last_seen_at,
         created_at=role.created_at,
         user_count=count,
         datasets=slugs,
@@ -186,7 +205,7 @@ async def create_role(db: AsyncSession, actor: "AdminActor", name: str, descript
     description = _clean_description(description)
     if await db.get(Role, name) is not None:
         raise RoleExists(name)
-    role = Role(name=name, description=description, created_by=actor.user_id)
+    role = Role(name=name, description=description, created_by=actor.user_id, created_in_app=True)
     db.add(role)
     try:
         await db.commit()

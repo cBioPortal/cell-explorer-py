@@ -91,3 +91,5 @@ async def test_role_row_round_trips(session):
     assert role.created_at is not None
     assert role.created_by is None
     assert role.provider_seen_at is None
+    assert role.provider_last_seen_at is None
+    assert role.created_in_app is False

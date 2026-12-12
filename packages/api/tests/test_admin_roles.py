@@ -49,7 +49,8 @@ async def test_roles_crud_round_trip(client):
     resp = await client.post("/api/admin/roles", json={"name": "lab-crc", "description": "CRC lab"}, headers=KEY)
     assert resp.status_code == 201, resp.text
     assert resp.json()["name"] == "lab-crc"
-    assert resp.json()["source"] == "app"
+    assert resp.json()["sources"] == ["app"]
+    assert resp.json()["provider_last_seen_at"] is None
     assert "lab-crc" in await _names(client)
 
     resp = await client.put("/api/admin/roles/lab-crc", json={"description": "new"}, headers=KEY)
@@ -86,3 +87,10 @@ async def test_role_paths_accept_escaped_names(engine, client):
     url = "/api/admin/roles/realm%2Frole%20x"
     assert (await client.put(url, json={"description": "d"}, headers=KEY)).status_code == 200
     assert (await client.delete(url, headers=KEY)).status_code == 204
+
+
+async def test_list_items_carry_sources_and_last_seen(client):
+    resp = await client.get("/api/admin/roles", headers=KEY)
+    admin = next(r for r in resp.json()["roles"] if r["name"] == "admin")
+    assert admin["sources"] == ["app"]
+    assert "provider_last_seen_at" in admin
