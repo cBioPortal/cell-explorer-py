@@ -426,6 +426,7 @@ async def test_list_shows_sub_when_no_name(engine, client):
         "id": str(account.id),
         "name": None,
         "email": None,
+        "kind": "person",
         "provider_sub": "anon-sub",
         "roles": ["a", "b"],
         "provider_roles": ["a"],
@@ -434,6 +435,34 @@ async def test_list_shows_sub_when_no_name(engine, client):
         "disabled_at": None,
     }
     assert item["last_seen_at"] is not None
+
+
+async def _service(engine, name="ci-bot") -> UserAccount:
+    async with AsyncSession(engine, expire_on_commit=False) as db:
+        account = UserAccount(issuer=None, provider_sub=None, name=name, kind="service")
+        db.add(account)
+        await db.commit()
+        return account
+
+
+async def test_list_filters_by_kind_and_reports_kind(engine, client):
+    await _person(engine, "s-ann", name="Ann")
+    await _service(engine)
+    body = await _list(client, kind="service")
+    assert [u["name"] for u in body["users"]] == ["ci-bot"]
+    assert body["total"] == 1
+    everyone = await _list(client)
+    assert {u["name"]: u["kind"] for u in everyone["users"]} == {"Ann": "person", "ci-bot": "service"}
+
+
+async def test_service_row_renders_in_list_detail_and_access(engine, client):
+    bot = await _service(engine)
+    assert [u["name"] for u in (await _list(client, q="ci"))["users"]] == ["ci-bot"]
+    detail = await client.get(f"/api/admin/users/{bot.id}", headers=KEY)
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["issuer"] is None
+    assert detail.json()["provider_sub"] is None
+    assert (await client.get(f"/api/admin/users/{bot.id}/access", headers=KEY)).status_code == 200
 
 
 async def test_list_pages(engine, client):

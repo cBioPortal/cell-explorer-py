@@ -7,7 +7,7 @@ from collections.abc import Awaitable
 from datetime import datetime
 from typing import Literal, TypeVar
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel
 from sqlalchemy import String, cast, func, or_
 from sqlmodel import col, select
@@ -18,6 +18,7 @@ from cell_explorer_api.db import get_db
 from cell_explorer_api.db.models import utcnow
 from cell_explorer_api.db.oauth_models import OAuthGrant
 from cell_explorer_api.db.user_models import UserAccount, UserAudit, UserRole
+from cell_explorer_api.services import roles as role_service
 from cell_explorer_api.services import users
 from cell_explorer_api.services.access_report import build_access_report
 
@@ -35,6 +36,19 @@ class RolesResponse(BaseModel):
     roles: list[str]
 
 
+class RoleListResponse(BaseModel):
+    roles: list[role_service.RoleSummary]
+
+
+class RoleCreate(BaseModel):
+    name: str
+    description: str | None = None
+
+
+class RoleUpdate(BaseModel):
+    description: str | None
+
+
 class RevokedResponse(BaseModel):
     revoked: int
 
@@ -43,7 +57,8 @@ class UserListItem(BaseModel):
     id: uuid.UUID
     name: str | None
     email: str | None
-    provider_sub: str
+    kind: Literal["person", "service"]
+    provider_sub: str | None
     roles: list[str]  # effective: provider and app roles together
     provider_roles: list[str]
     app_roles: list[str]
@@ -85,7 +100,7 @@ class AuditResponse(BaseModel):
 
 
 class UserDetail(UserListItem):
-    issuer: str  # the identity provider this account signs in through
+    issuer: str | None  # the identity provider this account signs in through
     provider_roles_seen_at: datetime | None
     first_seen_at: datetime
     app_grants: list[AppGrant]
@@ -130,6 +145,14 @@ async def _run(change: Awaitable[T]) -> T:
         raise HTTPException(404, "User not found") from None
     except users.GuardViolation as exc:
         raise HTTPException(422, str(exc)) from None
+    except role_service.RoleNotFound:
+        raise HTTPException(404, "Role not found") from None
+    except role_service.RoleExists:
+        raise HTTPException(409, "Role already exists") from None
+    except role_service.RoleInUse as exc:
+        raise HTTPException(409, exc.reason) from None
+    except role_service.InvalidRole as exc:
+        raise HTTPException(422, str(exc)) from None
 
 
 def _list_item(account: UserAccount, app_roles: list[str]) -> UserListItem:
@@ -137,6 +160,7 @@ def _list_item(account: UserAccount, app_roles: list[str]) -> UserListItem:
         id=account.id,
         name=account.name,
         email=account.email,
+        kind=account.kind,
         provider_sub=account.provider_sub,
         roles=sorted(set(account.provider_roles) | set(app_roles)),
         provider_roles=sorted(account.provider_roles),
@@ -161,6 +185,7 @@ async def _user_detail(db: AsyncSession, account: UserAccount) -> UserDetail:
         select(OAuthGrant)
         .where(
             OAuthGrant.user_sub == account.provider_sub,
+            col(OAuthGrant.user_sub).is_not(None),
             col(OAuthGrant.revoked_at).is_(None),
             col(OAuthGrant.expires_at) > utcnow(),
         )
@@ -189,6 +214,7 @@ async def list_users(
     q: str | None = None,
     disabled: bool | None = None,
     role: str | None = None,
+    kind: Literal["person", "service"] | None = None,
     offset: int = Query(0, ge=0),
     limit: int = Query(50, ge=1, le=200),
     actor: AdminActor = Depends(require_admin),
@@ -206,6 +232,8 @@ async def list_users(
         filters.append(disabled_at.is_not(None) if disabled else disabled_at.is_(None))
     if role:
         filters.append(_has_role(role))
+    if kind:
+        filters.append(UserAccount.kind == kind)
 
     total = (await db.exec(select(func.count()).select_from(UserAccount).where(*filters))).one()
     page_stmt = (
@@ -288,6 +316,49 @@ async def grantable_roles(
     db: AsyncSession = Depends(get_db),
 ):
     return RolesResponse(roles=await users.grantable_roles(db, request.app.state.settings))
+
+
+@router.get("/roles", response_model=RoleListResponse)
+async def list_roles(
+    request: Request,
+    actor: AdminActor = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    return RoleListResponse(roles=await role_service.list_roles(db, request.app.state.settings))
+
+
+@router.post("/roles", response_model=role_service.RoleSummary, status_code=201)
+async def create_role(
+    body: RoleCreate,
+    request: Request,
+    actor: AdminActor = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    role = await _run(role_service.create_role(db, actor, body.name, body.description))
+    return await role_service.role_summary(db, request.app.state.settings, role.name)
+
+
+@router.put("/roles/{name:path}", response_model=role_service.RoleSummary)
+async def update_role(
+    name: str,
+    body: RoleUpdate,
+    request: Request,
+    actor: AdminActor = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    role = await _run(role_service.update_role(db, name, body.description))
+    return await role_service.role_summary(db, request.app.state.settings, role.name)
+
+
+@router.delete("/roles/{name:path}", status_code=204)
+async def delete_role(
+    name: str,
+    request: Request,
+    actor: AdminActor = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    await _run(role_service.delete_role(db, request.app.state.settings, name))
+    return Response(status_code=204)
 
 
 @router.put("/users/{user_id}/roles", response_model=RolesResponse)

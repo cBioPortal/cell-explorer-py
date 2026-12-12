@@ -165,6 +165,14 @@ async def list_roles(db: AsyncSession, settings: Settings) -> list[RoleSummary]:
     return [_summary(r, settings, holders, datasets) for r in roles]
 
 
+async def role_summary(db: AsyncSession, settings: Settings, name: str) -> RoleSummary:
+    role = await db.get(Role, name)
+    if role is None:
+        raise RoleNotFound(name)
+    holders, datasets = await _usage(db)
+    return _summary(role, settings, holders, datasets)
+
+
 def _clean_description(description: str | None) -> str | None:
     cleaned = (description or "").strip()
     if len(cleaned) > MAX_DESCRIPTION:
