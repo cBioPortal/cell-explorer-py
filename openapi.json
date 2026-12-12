@@ -353,6 +353,44 @@
             }
           }
         }
+      },
+      "delete": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Delete Datasource",
+        "operationId": "delete_datasource_api_admin_datasources__datasource_id__delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "datasource_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Datasource Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/admin/facets/unmapped": {
@@ -3519,6 +3557,10 @@
           "type": {
             "$ref": "#/components/schemas/DatasourceType"
           },
+          "type_description": {
+            "type": "string",
+            "title": "Type Description"
+          },
           "base_url": {
             "type": "string",
             "title": "Base Url"
@@ -3551,6 +3593,7 @@
           "id",
           "name",
           "type",
+          "type_description",
           "base_url",
           "internal_base_url",
           "credential_ref"

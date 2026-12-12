@@ -8,6 +8,7 @@ from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, field_validator
+from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import select
@@ -15,6 +16,7 @@ from sqlmodel import select
 from cell_explorer_api.auth.admin import require_admin
 from cell_explorer_api.db import get_db
 from cell_explorer_api.db.models import (
+    DATASOURCE_TYPE_DESCRIPTIONS,
     Collection,
     Dataset,
     DatasetMetadata,
@@ -62,6 +64,7 @@ class DatasourceResponse(BaseModel):
     id: str
     name: str
     type: DatasourceType
+    type_description: str
     base_url: str
     internal_base_url: str | None
     credential_ref: str | None
@@ -302,6 +305,29 @@ def _dataset_to_admin_response(
 # --- Datasource routes ---
 
 
+async def _get_datasource_or_404(datasource_id: str, db: AsyncSession) -> Datasource:
+    try:
+        ds_uuid = uuid.UUID(datasource_id)
+    except ValueError:
+        raise HTTPException(status_code=404, detail="Datasource not found")
+    ds = await db.get(Datasource, ds_uuid)
+    if ds is None:
+        raise HTTPException(status_code=404, detail="Datasource not found")
+    return ds
+
+
+def _datasource_response(ds: Datasource) -> DatasourceResponse:
+    return DatasourceResponse(
+        id=str(ds.id),
+        name=ds.name,
+        type=ds.type,
+        type_description=DATASOURCE_TYPE_DESCRIPTIONS[ds.type],
+        base_url=ds.base_url,
+        internal_base_url=ds.internal_base_url,
+        credential_ref=ds.credential_ref,
+    )
+
+
 @router.post("/datasources", status_code=201)
 async def create_datasource(
     payload: DatasourceCreate,
@@ -311,14 +337,7 @@ async def create_datasource(
     db.add(ds)
     await db.commit()
     await db.refresh(ds)
-    return DatasourceResponse(
-        id=str(ds.id),
-        name=ds.name,
-        type=ds.type,
-        base_url=ds.base_url,
-        internal_base_url=ds.internal_base_url,
-        credential_ref=ds.credential_ref,
-    )
+    return _datasource_response(ds)
 
 
 @router.get("/datasources")
@@ -326,18 +345,7 @@ async def list_datasources(
     db: AsyncSession = Depends(get_db),
 ) -> DatasourceListResponse:
     result = await db.exec(select(Datasource).order_by(Datasource.created_at, Datasource.id))
-    datasources = [
-        DatasourceResponse(
-            id=str(ds.id),
-            name=ds.name,
-            type=ds.type,
-            base_url=ds.base_url,
-            internal_base_url=ds.internal_base_url,
-        credential_ref=ds.credential_ref,
-        )
-        for ds in result.all()
-    ]
-    return DatasourceListResponse(datasources=datasources)
+    return DatasourceListResponse(datasources=[_datasource_response(ds) for ds in result.all()])
 
 
 @router.put("/datasources/{datasource_id}")
@@ -346,13 +354,7 @@ async def update_datasource(
     payload: DatasourceUpdate,
     db: AsyncSession = Depends(get_db),
 ) -> DatasourceResponse:
-    try:
-        ds_uuid = uuid.UUID(datasource_id)
-    except ValueError:
-        raise HTTPException(status_code=404, detail="Datasource not found")
-    ds = await db.get(Datasource, ds_uuid)
-    if ds is None:
-        raise HTTPException(status_code=404, detail="Datasource not found")
+    ds = await _get_datasource_or_404(datasource_id, db)
     updates = payload.model_dump(exclude_unset=True)
     for key, value in updates.items():
         setattr(ds, key, value)
@@ -360,14 +362,25 @@ async def update_datasource(
     db.add(ds)
     await db.commit()
     await db.refresh(ds)
-    return DatasourceResponse(
-        id=str(ds.id),
-        name=ds.name,
-        type=ds.type,
-        base_url=ds.base_url,
-        internal_base_url=ds.internal_base_url,
-        credential_ref=ds.credential_ref,
-    )
+    return _datasource_response(ds)
+
+
+@router.delete("/datasources/{datasource_id}", status_code=204)
+async def delete_datasource(
+    datasource_id: str,
+    db: AsyncSession = Depends(get_db),
+) -> Response:
+    ds = await _get_datasource_or_404(datasource_id, db)
+    # Datasets can't exist without a datasource, so refuse rather than orphan or cascade.
+    in_use = (
+        await db.exec(select(func.count()).select_from(Dataset).where(Dataset.datasource_id == ds.id))
+    ).one()
+    if in_use:
+        noun = "dataset" if in_use == 1 else "datasets"
+        raise HTTPException(status_code=409, detail=f"Datasource still has {in_use} {noun}")
+    await db.delete(ds)
+    await db.commit()
+    return Response(status_code=204)
 
 
 # --- Facet routes ---
