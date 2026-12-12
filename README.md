@@ -95,6 +95,8 @@ than "broken".
 | `LOG_ROTATION_INTERVAL` | `daily` | `daily`, `hourly` or `weekly` |
 | `LOG_BACKUP_COUNT` | `30` | Rotated files retained |
 | `LOG_FILENAME` | `cell-explorer.log` | Written under `$APP_DATA_DIR/logs/`; the same lines also go to stderr |
+| `LOG_SOURCE` | `auto` | Where the admin Logs page reads from: `file` (this process's log file and its rotated copies), `kubernetes` (every API pod's log via the Kubernetes API; needs a service account allowed to `get`/`list` pods and `get` `pods/log`), `off`, or `auto` — Kubernetes when running in a pod that may read pod logs, otherwise the file, with the reason shown on the page |
+| `LOG_K8S_SELECTOR` | unset | Label selector for the API pods whose logs are read (e.g. `app=cell-explorer`); unset uses this pod's own `app` label |
 
 ### Authentication
 

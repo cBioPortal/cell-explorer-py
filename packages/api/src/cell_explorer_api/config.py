@@ -3,6 +3,7 @@
 import logging
 import subprocess
 from pathlib import Path
+from typing import Literal
 
 from pydantic import model_validator
 from pydantic_settings import BaseSettings
@@ -58,6 +59,10 @@ class Settings(BaseSettings):
     log_rotation_interval: str = "daily"
     log_backup_count: int = 30
     log_filename: str = "cell-explorer.log"
+    # Where the admin Logs page reads from: auto picks Kubernetes pod logs when
+    # this pod may read them, else the file above. Selector overrides the pods.
+    log_source: Literal["auto", "file", "kubernetes", "off"] = "auto"
+    log_k8s_selector: str | None = None
 
     # Auth (all optional — auth disabled when keycloak_url is not set)
     keycloak_url: str | None = None

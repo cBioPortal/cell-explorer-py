@@ -143,6 +143,7 @@ SECRETS = {
 def test_startup_summary(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
 
+    monkeypatch.delenv("KUBERNETES_SERVICE_HOST", raising=False)
     monkeypatch.setenv("LANGFUSE_PUBLIC_KEY", SECRETS["lf_public"])
     monkeypatch.setenv("LANGFUSE_SECRET_KEY", SECRETS["lf_secret"])
     settings = Settings(
@@ -172,7 +173,36 @@ def test_startup_summary(tmp_path, monkeypatch):
     assert line["db_dialect"] == "sqlite"
     assert isinstance(line["chat_enabled"], bool)
     assert line["mcp_public_url_set"] is False
-    assert line["log_source"]
+    assert line["log_source"] == "file"
+    assert "log_source_note" not in line
+
+
+def test_startup_reports_log_source_off(tmp_path):
+    from fastapi.testclient import TestClient
+
+    settings = Settings(app_data_dir=tmp_path, database_url="sqlite+aiosqlite://", log_source="off")
+    with TestClient(create_app(settings)):
+        pass
+
+    startup = [line for line in _lines(settings) if line["msg"] == "startup"]
+    assert startup[0]["log_source"] == "off"
+
+
+def test_startup_line_survives_log_source_failure(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    async def _broken(settings):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr("cell_explorer_api.services.log_sources.resolve_source", _broken)
+    settings = _settings(tmp_path)
+    with TestClient(create_app(settings)):
+        pass
+
+    startup = [line for line in _lines(settings) if line["msg"] == "startup"]
+    assert len(startup) == 1
+    assert startup[0]["log_source"] == "unknown"
+    assert startup[0]["log_source_note"] == "log source not resolved: RuntimeError"
 
 
 def test_startup_line_survives_missing_package_metadata(tmp_path, monkeypatch):

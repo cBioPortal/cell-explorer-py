@@ -90,13 +90,18 @@ def _not_modified(request: Request, etag: str) -> bool:
     )
 
 
-def _log_startup(settings: Settings, engine) -> None:
+async def _log_startup(settings: Settings, engine) -> None:
     """One line saying how this process is configured. Flags and hosts only, no secrets.
 
     Best effort: a failure here is logged, never allowed to stop the app.
+    Resolving the log source may probe the Kubernetes API (a few seconds at
+    most); it is bounded here too.
     """
+    import asyncio
     from importlib.metadata import PackageNotFoundError, version
     from urllib.parse import urlparse
+
+    from cell_explorer_api.services.log_sources import resolve_source
 
     try:
         try:
@@ -104,6 +109,12 @@ def _log_startup(settings: Settings, engine) -> None:
         except PackageNotFoundError:
             app_version = "unknown"
         issuer = settings.resolved_issuer
+        try:
+            source, source_note = await asyncio.wait_for(resolve_source(settings), 5.0)
+            source_name = source.name if source is not None else "off"
+        except Exception as exc:  # noqa: BLE001 — the startup line must still be written
+            source_name, source_note = "unknown", f"log source not resolved: {type(exc).__name__}"
+        note_field = {"log_source_note": source_note} if source_note else {}
         logger.info(
             "startup",
             extra={
@@ -114,7 +125,8 @@ def _log_startup(settings: Settings, engine) -> None:
                 "db_dialect": engine.dialect.name,
                 "chat_enabled": settings.chat_enabled,
                 "mcp_public_url_set": settings.public_url is not None,
-                "log_source": str(settings.log_dir / settings.log_filename),
+                "log_source": source_name,
+                **note_field,
             },
         )
     except Exception as exc:  # noqa: BLE001 — a log line must not stop startup
@@ -188,7 +200,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def lifespan(app):
         start_listener()
         try:
-            _log_startup(settings, app.state.db_engine)
+            await _log_startup(settings, app.state.db_engine)
             if settings.auth_enabled:
                 await app.state.oidc.discover()
                 await app.state.oidc.fetch_jwks()
