@@ -53,7 +53,7 @@ class JsonFormatter(logging.Formatter):
             "pod": getattr(record, "pod", _POD),
         }
         for key in ("req", "user_id", "ds"):
-            if hasattr(record, key):
+            if getattr(record, key, None) is not None:
                 out[key] = getattr(record, key)
         for key, value in record.__dict__.items():
             if key in _STANDARD_ATTRS or key in out or key in _CONTEXT_ATTRS:

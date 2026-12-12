@@ -3,6 +3,7 @@
 from fastapi import Depends, Request
 from sqlmodel.ext.asyncio.session import AsyncSession
 
+from cell_explorer_api import request_context
 from cell_explorer_api.auth.models import User
 from cell_explorer_api.auth.optional import optional_auth
 from cell_explorer_api.db import get_db
@@ -33,4 +34,7 @@ async def user_or_mcp_caller(
         return None
     _, grant = found
     settings = request.app.state.settings
-    return await users.resolve_mcp_caller(request.app.state.db_engine, settings, grant)
+    caller = await users.resolve_mcp_caller(request.app.state.db_engine, settings, grant)
+    if caller is not None:
+        request_context.note_user(str(caller.id) if caller.id else None)
+    return caller

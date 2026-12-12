@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import RedirectResponse
 from sqlmodel.ext.asyncio.session import AsyncSession
 
+from cell_explorer_api import request_context
 from cell_explorer_api.auth.anonymous import ANON_COOKIE, anon_id_from_cookie
 from cell_explorer_api.auth.dependencies import require_auth
 from cell_explorer_api.db import get_db
@@ -317,11 +318,13 @@ async def refresh(request: Request):
     _require_auth_enabled(request)
     refresh_token = request.cookies.get("cce_refresh")
     if not refresh_token:
+        request_context.note_denial("not signed in")
         raise HTTPException(status_code=401, detail="No refresh cookie")
     oidc: OidcClient = request.app.state.oidc
     try:
         tokens = await oidc.refresh_token(refresh_token)
     except Exception:
+        request_context.note_denial("not signed in")
         raise HTTPException(status_code=401, detail="Refresh failed")
     response = Response(status_code=204)
     _set_token_cookies(
@@ -345,12 +348,15 @@ async def token_exchange(request: Request):
     try:
         token_user = oidc.decode_token(access_token)
     except Exception:
+        request_context.note_denial("not signed in")
         return Response(status_code=401, content="Invalid token")
     settings = request.app.state.settings
     try:
         user = await users.resolve_person(request.app.state.db_engine, settings, token_user)
     except users.AccountDisabled:
+        request_context.note_denial("account disabled")
         raise HTTPException(status_code=403, detail="account_disabled")
+    request_context.note_user(str(user.id) if user.id else None)
     response = Response(status_code=200)
     defaults = _cookie_defaults(request)
     response.set_cookie("cce_access", access_token, max_age=settings.access_cookie_max_age, **defaults)

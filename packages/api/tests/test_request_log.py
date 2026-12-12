@@ -299,7 +299,7 @@ def test_user_id_signed_in_admin_key_anonymous(authed):
     anon.get("/api/admin/users", headers={"Authorization": f"Bearer {ADMIN_KEY}"})
     signed, anon_rec, admin = _access(settings)
     assert re.fullmatch(r"[0-9a-f-]{36}", signed["user_id"])
-    assert not anon_rec.get("user_id")
+    assert "user_id" not in anon_rec and "ds" not in anon_rec
     assert admin["user_id"] == "ADMIN_API_KEY"
 
 
@@ -367,3 +367,26 @@ def test_langfuse_trace_metadata_has_request_id(settings):
     assert fake.root_observation.metadata["request_id"] == rid
     (rec,) = _access(settings)
     assert rec["trace"] == fake.fake_trace_id
+
+
+def test_auth_route_reasons_and_token_exchange_user(authed):
+    from unittest import mock
+
+    from cell_explorer_api.auth.models import User
+
+    client, settings, current = authed
+    anon = TestClient(client.app)
+    anon.post("/api/auth/refresh")
+    client.app.state.oidc.refresh_token = mock.AsyncMock(side_effect=RuntimeError("no"))
+    anon.cookies.set("cce_refresh", "r")
+    anon.post("/api/auth/refresh")
+    anon.post("/api/auth/token-exchange", json={})  # 400, no reason
+    ok = anon.post("/api/auth/token-exchange", json={"accessToken": "t"})
+    current["user"] = User(sub="gone", email="g@example.org", name="G", roles=[])
+    bad = anon.post("/api/auth/token-exchange", json={"accessToken": "t"})
+    no_cookie, failed, _, exchanged, disabled = _access(settings)
+    assert ok.status_code == 200
+    assert (no_cookie["status"], no_cookie["reason"]) == (401, "not signed in")
+    assert (failed["status"], failed["reason"]) == (401, "not signed in")
+    assert re.fullmatch(r"[0-9a-f-]{36}", exchanged["user_id"])
+    assert (bad.status_code, disabled["reason"]) == (403, "account disabled")
