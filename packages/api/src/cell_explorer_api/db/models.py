@@ -246,6 +246,7 @@ class ChatFeedback(SQLModel, table=True):
 
 # Register the OAuth tables on the same metadata, so create_all sees them.
 from cell_explorer_api.db import oauth_models  # noqa: E402,F401
+from cell_explorer_api.db import user_models  # noqa: E402,F401
 
 
 class Filter(SQLModel, table=True):
