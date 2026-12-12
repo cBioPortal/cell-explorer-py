@@ -132,6 +132,43 @@ def test_update_datasource(seeded_app):
     assert response.json()["type_description"]
 
 
+def test_delete_datasource(seeded_app):
+    ds_id = seeded_app.state.test_datasource_id
+    client = TestClient(seeded_app)
+    response = client.delete(f"/api/admin/datasources/{ds_id}", headers=AUTH_HEADER)
+    assert response.status_code == 204
+    listed = client.get("/api/admin/datasources", headers=AUTH_HEADER).json()
+    assert listed["datasources"] == []
+
+
+@pytest.mark.parametrize(
+    ("slugs", "detail"),
+    [(("one",), "Datasource still has 1 dataset"), (("one", "two"), "Datasource still has 2 datasets")],
+)
+def test_delete_datasource_in_use_is_refused(seeded_app, slugs, detail):
+    ds_id = seeded_app.state.test_datasource_id
+    client = TestClient(seeded_app)
+    for slug in slugs:
+        created = client.post(
+            "/api/admin/datasets",
+            json={"datasource_id": ds_id, "name": slug, "slug": slug, "path": f"{slug}.zarr", "is_public": True},
+            headers=AUTH_HEADER,
+        )
+        assert created.status_code == 201, created.text
+    response = client.delete(f"/api/admin/datasources/{ds_id}", headers=AUTH_HEADER)
+    assert response.status_code == 409
+    assert response.json()["detail"] == detail
+    assert len(client.get("/api/admin/datasources", headers=AUTH_HEADER).json()["datasources"]) == 1
+    assert client.get("/api/datasets/one").status_code == 200
+
+
+@pytest.mark.parametrize("ds_id", ["00000000-0000-0000-0000-000000000000", "not-a-uuid"])
+def test_delete_datasource_not_found(ready_app, ds_id):
+    client = TestClient(ready_app)
+    response = client.delete(f"/api/admin/datasources/{ds_id}", headers=AUTH_HEADER)
+    assert response.status_code == 404
+
+
 def test_every_datasource_type_has_a_description():
     for member in DatasourceType:
         assert DATASOURCE_TYPE_DESCRIPTIONS[member].strip()

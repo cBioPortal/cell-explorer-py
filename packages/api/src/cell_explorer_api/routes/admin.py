@@ -8,6 +8,7 @@ from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, field_validator
+from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import select
@@ -304,6 +305,17 @@ def _dataset_to_admin_response(
 # --- Datasource routes ---
 
 
+async def _get_datasource_or_404(datasource_id: str, db: AsyncSession) -> Datasource:
+    try:
+        ds_uuid = uuid.UUID(datasource_id)
+    except ValueError:
+        raise HTTPException(status_code=404, detail="Datasource not found")
+    ds = await db.get(Datasource, ds_uuid)
+    if ds is None:
+        raise HTTPException(status_code=404, detail="Datasource not found")
+    return ds
+
+
 def _datasource_response(ds: Datasource) -> DatasourceResponse:
     return DatasourceResponse(
         id=str(ds.id),
@@ -342,13 +354,7 @@ async def update_datasource(
     payload: DatasourceUpdate,
     db: AsyncSession = Depends(get_db),
 ) -> DatasourceResponse:
-    try:
-        ds_uuid = uuid.UUID(datasource_id)
-    except ValueError:
-        raise HTTPException(status_code=404, detail="Datasource not found")
-    ds = await db.get(Datasource, ds_uuid)
-    if ds is None:
-        raise HTTPException(status_code=404, detail="Datasource not found")
+    ds = await _get_datasource_or_404(datasource_id, db)
     updates = payload.model_dump(exclude_unset=True)
     for key, value in updates.items():
         setattr(ds, key, value)
@@ -357,6 +363,24 @@ async def update_datasource(
     await db.commit()
     await db.refresh(ds)
     return _datasource_response(ds)
+
+
+@router.delete("/datasources/{datasource_id}", status_code=204)
+async def delete_datasource(
+    datasource_id: str,
+    db: AsyncSession = Depends(get_db),
+) -> Response:
+    ds = await _get_datasource_or_404(datasource_id, db)
+    # Datasets can't exist without a datasource, so refuse rather than orphan or cascade.
+    in_use = (
+        await db.exec(select(func.count()).select_from(Dataset).where(Dataset.datasource_id == ds.id))
+    ).one()
+    if in_use:
+        noun = "dataset" if in_use == 1 else "datasets"
+        raise HTTPException(status_code=409, detail=f"Datasource still has {in_use} {noun}")
+    await db.delete(ds)
+    await db.commit()
+    return Response(status_code=204)
 
 
 # --- Facet routes ---
