@@ -166,12 +166,16 @@ curl -X POST "$API/api/admin/mcp-resources" -H "Authorization: Bearer $ADMIN_API
 
 curl "$API/api/admin/mcp-resources" -H "Authorization: Bearer $ADMIN_API_KEY"      # list (no keys)
 curl -X DELETE "$API/api/admin/mcp-resources/$ID" -H "Authorization: Bearer $ADMIN_API_KEY"  # revoke the key (204)
-curl -X DELETE "$API/api/admin/oauth/grants/$USER_SUB" -H "Authorization: Bearer $ADMIN_API_KEY"  # end a user's MCP connections -> {"revoked": N}
+curl -X POST "$API/api/admin/users/$USER_ID/revoke-mcp" -H "Authorization: Bearer $ADMIN_API_KEY"  # end a user's MCP connections -> {"revoked": N}
 ```
+
+`$USER_ID` is the user's id from `GET /api/admin/users`. The older
+`DELETE /api/admin/oauth/grants/{user_sub}` still works and is audited too when the subject
+has a users row.
 
 - **Revoking or rotating an MCP key does not end users' connections.** Users stay connected and
   keep working once the MCP server has the new key. To cut a user off, end their grants with
-  `DELETE /api/admin/oauth/grants/{user_sub}`.
+  `POST /api/admin/users/{id}/revoke-mcp`.
 - **Private datasets also need `mcp_enabled: true`** (`PUT /api/admin/datasets/{slug}`) to reach
   MCP clients; without it they stay hidden from MCP callers even for users who can see them on the
   website. Public datasets are unaffected.

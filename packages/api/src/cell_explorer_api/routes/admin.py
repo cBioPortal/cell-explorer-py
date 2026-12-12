@@ -6,14 +6,14 @@ from collections.abc import Sequence
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlparse
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, field_validator
 from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import select
 
-from cell_explorer_api.auth.admin import require_admin
+from cell_explorer_api.auth.admin import AdminActor, require_admin
 from cell_explorer_api.db import get_db
 from cell_explorer_api.db.models import (
     DATASOURCE_TYPE_DESCRIPTIONS,
@@ -27,7 +27,7 @@ from cell_explorer_api.db.models import (
 from cell_explorer_api.db.oauth_models import McpResource
 from cell_explorer_api.routes.datasets import _obs_columns_response
 from cell_explorer_api.schemas.obs import ObsColumnInfo
-from cell_explorer_api.services import oauth_store
+from cell_explorer_api.services import oauth_store, users
 from cell_explorer_api.services.default_view import DefaultViewError, validate_default_view
 from cell_explorer_api.services.facets import (
     FacetDefinition,
@@ -847,6 +847,19 @@ async def revoke_mcp_resource(resource_id: uuid.UUID, db: AsyncSession = Depends
 
 
 @router.delete("/oauth/grants/{user_sub}")
-async def revoke_user_grants(user_sub: str, db: AsyncSession = Depends(get_db)) -> GrantsRevokedResponse:
-    """End all of a user's MCP connections; their tokens stop working at once."""
+async def revoke_user_grants(
+    user_sub: str,
+    request: Request,
+    actor: AdminActor = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+) -> GrantsRevokedResponse:
+    """End all of a user's MCP connections; their tokens stop working at once.
+
+    Superseded by ``POST /admin/users/{id}/revoke-mcp``. A stored user's revocation
+    is audited; a subject with no users row has nothing to audit against.
+    """
+    issuer = request.app.state.settings.resolved_issuer
+    account = await users._find_account(db, issuer, user_sub) if issuer else None
+    if account is not None:
+        return GrantsRevokedResponse(revoked=await users.revoke_mcp(db, actor, account.id))
     return GrantsRevokedResponse(revoked=await oauth_store.revoke_user_grants(db, user_sub))

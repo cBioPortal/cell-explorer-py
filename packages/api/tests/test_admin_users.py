@@ -554,3 +554,28 @@ async def test_read_unknown_user_is_404(client):
     missing = "00000000-0000-0000-0000-000000000000"
     for path in (f"/api/admin/users/{missing}", f"/api/admin/users/{missing}/access"):
         assert (await client.get(path, headers=KEY)).status_code == 404, path
+
+
+async def test_legacy_grant_revoke_is_audited_for_known_user(engine, signed_in):
+    admin = await _admin(engine)
+    target = await _account(engine, TARGET)
+    await _api_token(engine, TARGET)
+    resp = await signed_in.delete(f"/api/admin/oauth/grants/{TARGET.sub}")
+    assert resp.status_code == 200
+    assert resp.json() == {"revoked": 1}
+    rows = await _audit(engine, target)
+    assert [(r.action, r.detail) for r in rows] == [("revoke_mcp_grants", {"revoked": 1})]
+    assert rows[0].actor_user_id == admin.id
+    assert rows[0].actor_label == ADMIN.email
+
+
+async def test_legacy_grant_revoke_for_unknown_sub_still_revokes(engine, client):
+    stranger = User(sub="no-row", email="s@example.org", name="S", roles=[])
+    await _api_token(engine, stranger)
+    resp = await client.delete(f"/api/admin/oauth/grants/{stranger.sub}", headers=KEY)
+    assert resp.status_code == 200
+    assert resp.json() == {"revoked": 1}
+    async with AsyncSession(engine) as db:
+        grants = (await db.exec(select(OAuthGrant).where(OAuthGrant.user_sub == stranger.sub))).all()
+        assert grants and all(g.revoked_at is not None for g in grants)
+        assert (await db.exec(select(UserAudit))).all() == []
