@@ -185,6 +185,7 @@ async def create_role(db: AsyncSession, actor: "AdminActor", name: str, descript
     except IntegrityError:
         await db.rollback()
         raise RoleExists(name) from None
+    await db.refresh(role)
     return role
 
 
@@ -195,6 +196,7 @@ async def update_role(db: AsyncSession, name: str, description: str | None) -> R
     role.description = _clean_description(description)
     db.add(role)
     await db.commit()
+    await db.refresh(role)
     return role
 
 

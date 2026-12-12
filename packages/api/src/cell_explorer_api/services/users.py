@@ -18,9 +18,9 @@ from cell_explorer_api.auth.models import User
 from cell_explorer_api.config import Settings
 from cell_explorer_api.db.models import utcnow
 from cell_explorer_api.db.oauth_models import OAuthGrant
-from cell_explorer_api.db.user_models import UserAccount, UserAudit, UserRole
+from cell_explorer_api.db.user_models import Role, UserAccount, UserAudit, UserRole
 from cell_explorer_api.services import oauth_store
-from cell_explorer_api.services.roles import list_roles, register_roles
+from cell_explorer_api.services.roles import register_roles, sync_roles
 
 if TYPE_CHECKING:
     # auth.admin imports this module, so only for type checking.
@@ -112,7 +112,8 @@ async def effective_user(db: AsyncSession, app_user: UserAccount) -> User:
 
 async def grantable_roles(db: AsyncSession, settings: Settings) -> list[str]:
     """Roles an admin may newly grant: every registered role."""
-    return [r.name for r in await list_roles(db, settings)]
+    await sync_roles(db, settings)
+    return list((await db.exec(select(Role.name).order_by(Role.name))).all())
 
 
 async def set_app_roles(
@@ -120,7 +121,7 @@ async def set_app_roles(
 ) -> list[str]:
     """Make the user's app grants exactly ``roles``; audit each role added or removed."""
     account = await _get_account(db, user_id)
-    key = (account.issuer, account.provider_sub)  # before role registration commits and expires it
+    key = (account.issuer, account.provider_sub)  # before role sync commits and expires it
     current = set(await _app_roles(db, user_id))
     wanted = set(roles)
     added, removed = sorted(wanted - current), sorted(current - wanted)

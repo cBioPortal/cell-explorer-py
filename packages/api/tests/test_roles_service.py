@@ -223,3 +223,12 @@ async def test_effective_user_sub_falls_back_for_services(db):
     await db.commit()
     user = await users.effective_user(db, account)
     assert user.sub == f"service:{account.id}"
+
+
+async def test_create_and_update_return_readable_roles_on_expiring_session(engine):
+    # The app's sessions expire attributes on commit; the returned role must still be readable.
+    async with AsyncSession(engine) as db:
+        role = await create_role(db, ACTOR, "fresh", "d")
+        assert (role.name, role.description) == ("fresh", "d")
+        role = await roles.update_role(db, "fresh", "e")
+        assert (role.name, role.description) == ("fresh", "e")
