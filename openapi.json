@@ -5344,13 +5344,16 @@
             ],
             "title": "Description"
           },
-          "source": {
-            "type": "string",
-            "enum": [
-              "provider",
-              "app"
-            ],
-            "title": "Source"
+          "sources": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "provider",
+                "app"
+              ]
+            },
+            "type": "array",
+            "title": "Sources"
           },
           "provider_seen_at": {
             "anyOf": [
@@ -5363,6 +5366,18 @@
               }
             ],
             "title": "Provider Seen At"
+          },
+          "provider_last_seen_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider Last Seen At"
           },
           "created_at": {
             "type": "string",
@@ -5400,8 +5415,9 @@
         "required": [
           "name",
           "description",
-          "source",
+          "sources",
           "provider_seen_at",
+          "provider_last_seen_at",
           "created_at",
           "user_count",
           "datasets",
