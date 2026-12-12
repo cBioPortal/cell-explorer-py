@@ -5533,6 +5533,13 @@
             "type": "array",
             "title": "Roles"
           },
+          "provider_roles": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Provider Roles"
+          },
           "app_roles": {
             "items": {
               "type": "string"
@@ -5557,12 +5564,9 @@
             ],
             "title": "Disabled At"
           },
-          "provider_roles": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Provider Roles"
+          "issuer": {
+            "type": "string",
+            "title": "Issuer"
           },
           "provider_roles_seen_at": {
             "anyOf": [
@@ -5610,10 +5614,11 @@
           "email",
           "provider_sub",
           "roles",
+          "provider_roles",
           "app_roles",
           "last_seen_at",
           "disabled_at",
-          "provider_roles",
+          "issuer",
           "provider_roles_seen_at",
           "first_seen_at",
           "app_grants",
@@ -5662,6 +5667,13 @@
             "type": "array",
             "title": "Roles"
           },
+          "provider_roles": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Provider Roles"
+          },
           "app_roles": {
             "items": {
               "type": "string"
@@ -5694,6 +5706,7 @@
           "email",
           "provider_sub",
           "roles",
+          "provider_roles",
           "app_roles",
           "last_seen_at",
           "disabled_at"
