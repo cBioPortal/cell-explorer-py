@@ -400,6 +400,26 @@ class _Pod:
 
 
 @dataclass
+class _Position:
+    """A pod stream's last line: its stamp in ns, and how many lines carried it."""
+
+    ns: int
+    count: int
+
+
+_STAMP = re.compile(r"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,9}))?(Z|[+-]\d{2}:\d{2})$")
+
+
+def _stamp_ns(stamp: str) -> int | None:
+    """An RFC3339Nano timestamp as integer nanoseconds (datetime keeps only microseconds)."""
+    m = _STAMP.match(stamp)
+    if m is None:
+        return None
+    base = datetime.fromisoformat(m[1] + ("+00:00" if m[3] == "Z" else m[3]))
+    return int(base.timestamp()) * 1_000_000_000 + int((m[2] or "").ljust(9, "0"))
+
+
+@dataclass
 class _Follow:
     task: asyncio.Task
     started: datetime
@@ -435,6 +455,7 @@ class KubernetesLogSource:
         max_lines_per_pod: int = 20000,
         relist_interval: float = 30.0,
         timeout: float = 10.0,
+        queue_size: int = 1000,
     ) -> None:
         self._api_base = api_base
         self._token_path = Path(token_path)
@@ -446,6 +467,7 @@ class KubernetesLogSource:
         self._max_lines = max_lines_per_pod
         self._relist_interval = relist_interval
         self._timeout = timeout
+        self._queue_size = queue_size
         self._oldest: datetime | None = None
 
     def __repr__(self) -> str:
@@ -626,13 +648,12 @@ class KubernetesLogSource:
         seconds: new pods (a redeploy) are picked up, and a pod that is gone
         produces one ``kind: "source"`` record saying so. Those markers are
         delivered whatever the filters."""
-        queue: asyncio.Queue = asyncio.Queue(maxsize=1000)
+        queue: asyncio.Queue = asyncio.Queue(maxsize=self._queue_size)
         follows: dict[str, _Follow] = {}
-        seen: dict[str, datetime] = {}  # last timestamp prefix delivered, per pod
+        seen: dict[str, _Position] = {}  # where each pod's stream has got to
         loop = asyncio.get_running_loop()
-        client = self._client(timeout=httpx.Timeout(self._timeout, read=None))
-        try:
-            async with client:
+        async with self._client(timeout=httpx.Timeout(self._timeout, read=None)) as client:
+            try:
                 pods = await self._list_pods(client)  # a failure here is the caller's to report
                 listed_at = datetime.now(timezone.utc)
                 for pod in pods:
@@ -640,7 +661,13 @@ class KubernetesLogSource:
                 next_list = loop.time() + self._relist_interval
                 while True:
                     if loop.time() >= next_list:
-                        await self._relist(client, follows, queue, f, seen, listed_at)
+                        for marker in await self._relist(client, follows, queue, f, seen, listed_at):
+                            # Behind the pod's queued lines when there is room;
+                            # never wait on the queue only this loop drains.
+                            try:
+                                queue.put_nowait(marker)
+                            except asyncio.QueueFull:
+                                yield marker
                         listed_at = datetime.now(timezone.utc)
                         next_list = loop.time() + self._relist_interval
                     try:
@@ -650,22 +677,24 @@ class KubernetesLogSource:
                     except TimeoutError:
                         continue
                     yield rec
-        finally:
-            tasks = [fl.task for fl in follows.values()]
-            for task in tasks:
-                task.cancel()
-            await asyncio.gather(*tasks, return_exceptions=True)
+            finally:
+                tasks = [fl.task for fl in follows.values()]
+                for task in tasks:
+                    task.cancel()
+                await asyncio.gather(*tasks, return_exceptions=True)
 
-    async def _relist(self, client, follows, queue, f, seen, listed_at) -> None:
+    async def _relist(self, client, follows, queue, f, seen, listed_at) -> list[dict]:
+        """Start and resume pumps to match the pod list; return "pod gone" markers."""
         try:
             pods = await self._list_pods(client)
         except KubernetesUnavailable:
-            return  # keep following the pods we have; try again next time
+            return []  # keep following the pods we have; try again next time
         names = {pod.name for pod in pods}
+        markers = []
         for name in [n for n in follows if n not in names]:
             follows.pop(name).task.cancel()
             seen.pop(name, None)
-            await queue.put({
+            markers.append({
                 "t": datetime.now(timezone.utc).isoformat(),
                 "lvl": "INFO",
                 "kind": "source",
@@ -680,8 +709,8 @@ class KubernetesLogSource:
                 follows[pod.name] = self._start_pump(client, pod, queue, f, seen, listed_at)
             elif current.task.done():
                 # Stream ended (container restart, dropped connection): resume.
-                since = seen.get(pod.name) or current.started
-                follows[pod.name] = self._start_pump(client, pod, queue, f, seen, since)
+                follows[pod.name] = self._start_pump(client, pod, queue, f, seen, current.started)
+        return markers
 
     def _start_pump(self, client, pod, queue, f, seen, since) -> _Follow:
         started = datetime.now(timezone.utc)
@@ -689,11 +718,24 @@ class KubernetesLogSource:
         return _Follow(task, started)
 
     async def _pump(self, client, pod: _Pod, queue, f, seen, since: datetime | None) -> None:
+        """Stream one pod's log into ``queue``.
+
+        ``since`` None means a first stream (``sinceSeconds=1``). Otherwise the
+        stream is new or resumed: when ``seen`` has this pod's position it
+        resumes from that line's second (``sinceTime`` is whole seconds and
+        inclusive) and skips what was already read — by exact nanosecond stamp,
+        counting lines that share the last stamp, so a burst sharing one
+        stamp is neither repeated nor lost.
+        """
+        resume = seen.get(pod.name) if since is not None else None
         if since is None:
             extra = {"follow": "true", "sinceSeconds": "1"}
         else:
-            # sinceTime is whole seconds and inclusive; repeats are skipped below.
-            extra = {"follow": "true", "sinceTime": since.strftime("%Y-%m-%dT%H:%M:%SZ")}
+            start = since if resume is None else datetime.fromtimestamp(
+                resume.ns // 1_000_000_000, tz=timezone.utc
+            )
+            extra = {"follow": "true", "sinceTime": start.strftime("%Y-%m-%dT%H:%M:%SZ")}
+        skipped_at_stamp = 0
         try:
             async with client.stream(
                 "GET", f"{self._pods_path}/{pod.name}/log", params=self._log_params(pod, **extra)
@@ -703,12 +745,21 @@ class KubernetesLogSource:
                 async for line in resp.aiter_lines():
                     if not line.strip():
                         continue
-                    rec, _, prefix = self._parse(line, pod.name)
-                    if prefix is not None:
-                        last = seen.get(pod.name)
-                        if last is not None and prefix <= last:
+                    ns = _stamp_ns(line.partition(" ")[0])
+                    if resume is not None and ns is not None:
+                        if ns < resume.ns:
                             continue
-                        seen[pod.name] = prefix
+                        if ns == resume.ns and skipped_at_stamp < resume.count:
+                            skipped_at_stamp += 1
+                            continue
+                        resume = None  # past what was read before
+                    if ns is not None:
+                        pos = seen.get(pod.name)
+                        if pos is not None and pos.ns == ns:
+                            pos.count += 1
+                        else:
+                            seen[pod.name] = _Position(ns, 1)
+                    rec, _, _ = self._parse(line, pod.name)
                     if f.matches(rec):
                         await queue.put(rec)
         except httpx.HTTPError:

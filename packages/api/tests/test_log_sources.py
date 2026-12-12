@@ -54,6 +54,19 @@ async def _next(agen, timeout=3.0):
     return await asyncio.wait_for(agen.__anext__(), timeout)
 
 
+async def _collect(agen, quiet=0.3, cap=20):
+    """Records until none arrives for ``quiet`` seconds (at most ``cap``)."""
+    got = []
+    try:
+        while len(got) < cap:
+            got.append(await _next(agen, timeout=quiet))
+    except TimeoutError:
+        pass
+    finally:
+        await agen.aclose()
+    return got
+
+
 def test_parse_line_json_and_raw():
     assert parse_line(_line(1), None)["msg"] == "m1"
     assert parse_line("plain text\n", "pod-a") == {
@@ -257,6 +270,8 @@ class FakeK8s:
                 lines = self.previous[name]
             else:
                 lines = self.logs.get(name, [])
+                if callable(lines):
+                    lines = lines(params)
             tail = params.get("tailLines")
             if tail:
                 lines = lines[-int(tail[0]):]
@@ -421,6 +436,63 @@ class TestKubernetesSource:
         assert msgs.index("from a") < msgs.index(gone[0]["msg"]) < msgs.index("from b")
         follows = [parse_qs(r.url.query.decode()) for r in fake.log_requests()]
         assert all(q["follow"] == ["true"] and q["timestamps"] == ["true"] for q in follows)
+
+    async def test_follow_delivers_lines_sharing_a_microsecond(self, tmp_path):
+        # A burst (a traceback, several lines flushed together) can share the
+        # microsecond or even the nanosecond stamp; none may be dropped.
+        ts = "2026-12-12T10:00:01.123456100Z"
+        fake = FakeK8s(pods=[_pod("api-a")], logs={"api-a": [
+            f"{ts} Traceback line 1",
+            f"{ts} line 2",
+            "2026-12-12T10:00:01.123456900Z line 3",
+        ]})
+        src = _k8s_source(tmp_path, fake, relist_interval=5)
+        got = await _collect(src.follow(NO_FILTER))
+        assert _msgs(got) == ["Traceback line 1", "line 2", "line 3"]
+
+    async def test_follow_resume_neither_repeats_nor_loses(self, tmp_path):
+        ts1 = "2026-12-12T10:00:01.500000000Z"
+        calls = {"n": 0}
+
+        def log(params):
+            calls["n"] += 1
+            first = [f"{ts1} L1", f"{ts1} L2"]
+            if calls["n"] == 1:
+                assert "sinceSeconds" in params
+                return first  # the stream drops here
+            if calls["n"] == 2:
+                assert params["sinceTime"] == ["2026-12-12T10:00:01Z"]
+            # Resumed from the start of that second: L1/L2 again, then a line
+            # with the very same stamp that was not delivered yet, then more.
+            return [*first, f"{ts1} L3", "2026-12-12T10:00:02.000000001Z L4"]
+
+        fake = FakeK8s(pods=[_pod("api-a")], logs={"api-a": log})
+        src = _k8s_source(tmp_path, fake, relist_interval=0.05)
+        got = await _collect(src.follow(NO_FILTER))
+        assert calls["n"] >= 3  # resumed more than once; later resumes add nothing
+        assert _msgs(got) == ["L1", "L2", "L3", "L4"]
+
+    async def test_follow_does_not_hang_when_queue_full_at_relist(self, tmp_path):
+        lists = {"n": 0}
+
+        def pods():
+            lists["n"] += 1
+            # Own-pod lookup, first list; the first re-list finds a redeploy.
+            return [_pod("api-a")] if lists["n"] <= 2 else [_pod("api-b")]
+
+        fake = FakeK8s(pods=pods, logs={"api-a": [_k8s_line(i) for i in range(5)]})
+        src = _k8s_source(tmp_path, fake, relist_interval=0.05, queue_size=1)
+        agen = src.follow(NO_FILTER)
+        got = []
+        try:
+            got.append(await _next(agen, timeout=1.0))
+            await asyncio.sleep(0.2)  # slow reader: pump a fills the queue; re-list is due
+            while not any(r["kind"] == "source" for r in got) and len(got) < 10:
+                got.append(await _next(agen, timeout=1.0))
+        finally:
+            await agen.aclose()
+        gone = [r for r in got if r["kind"] == "source"]
+        assert gone and gone[0]["pod"] == "api-a"
 
     async def test_token_not_in_errors(self, tmp_path):
         def deny(request):
