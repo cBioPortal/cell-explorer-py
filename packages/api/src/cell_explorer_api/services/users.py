@@ -39,7 +39,7 @@ async def resolve_person(engine: AsyncEngine, settings: Settings, token_user: Us
     """Return the token's user with effective roles; create or refresh their row."""
     issuer = _issuer(settings)
     key = (issuer, token_user.sub)
-    cached = _cache.get(key)
+    cached = _cache.get(key) if settings.user_cache_ttl_seconds > 0 else None
     if cached is not None and cached[0] > time.monotonic():
         _, user_id, disabled, app_roles = cached
     else:

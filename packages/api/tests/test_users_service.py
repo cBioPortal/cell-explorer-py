@@ -187,6 +187,14 @@ async def test_cache_hides_change_until_ttl(engine):
     assert "admin" in (await resolve_person(engine, cached, PERSON)).roles
 
 
+async def test_zero_ttl_ignores_cached_entry(engine):
+    cached = Settings(keycloak_url="https://auth.example.com", keycloak_realm="r", user_cache_ttl_seconds=60)
+    first = await resolve_person(engine, cached, PERSON)
+    await _grant_app_role(engine, first.id, "admin")
+
+    assert "admin" in (await resolve_person(engine, SETTINGS, PERSON)).roles
+
+
 async def test_mcp_caller_uses_live_roles_not_snapshot(engine):
     first = await resolve_person(engine, SETTINGS, PERSON)
     await _grant_app_role(engine, first.id, "admin")
