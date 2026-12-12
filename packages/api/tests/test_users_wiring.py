@@ -155,6 +155,26 @@ async def test_me_is_403_account_disabled(engine, signed_in):
     assert resp.json()["detail"] == "account_disabled"
 
 
+async def test_token_exchange_returns_effective_roles(engine, client, token_user):
+    token_user["user"] = PERSON.model_copy(update={"roles": ["p"]})
+    account = await _account(engine, roles=["r"])
+    resp = await client.post("/api/auth/token-exchange", json={"accessToken": "tok"})
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["roles"] == ["p", "r"]
+    assert body["role_sources"] == {"p": ["provider"], "r": ["app"]}
+    assert body["id"] == str(account.id)
+    assert "cce_access" in resp.cookies
+
+
+async def test_token_exchange_refuses_disabled_user(engine, client):
+    await _account(engine, disabled=True)
+    resp = await client.post("/api/auth/token-exchange", json={"accessToken": "tok"})
+    assert resp.status_code == 403
+    assert resp.json()["detail"] == "account_disabled"
+    assert "set-cookie" not in resp.headers
+
+
 async def test_disabled_user_is_anonymous_on_optional_routes(engine, signed_in, token_user):
     token_user["user"] = PERSON.model_copy(update={"roles": ["r"]})
     assert await _slugs(signed_in) == ["priv", "pub"]
