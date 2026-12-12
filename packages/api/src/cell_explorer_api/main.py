@@ -132,11 +132,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app.add_middleware(TokenRefreshMiddleware)
 
-    # Added last so it is outermost and sees every request, including CORS
-    # preflights and responses short-circuited by other middleware.
+    # add_middleware() would place this inside Starlette's ServerErrorMiddleware,
+    # so an unhandled 500 would bypass it. Wrap the built stack to be truly
+    # outermost: every response, including that 500, gets the ID header.
     from cell_explorer_api.request_log import RequestLogMiddleware
 
-    app.add_middleware(RequestLogMiddleware)
+    _build_stack = app.build_middleware_stack
+    app.build_middleware_stack = lambda: RequestLogMiddleware(_build_stack())
 
     # Database engine
     from cell_explorer_api.db import create_engine

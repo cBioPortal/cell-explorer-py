@@ -226,3 +226,22 @@ def test_uvicorn_loggers_routed_through_root(settings):
         assert lg.handlers == [] and lg.propagate is True
     logging.getLogger("uvicorn.error").info("server up")
     assert any(x["log"] == "uvicorn.error" and x["msg"] == "server up" for x in _lines(settings))
+
+
+def test_real_app_unhandled_500_has_id_and_complete_record(settings):
+    app = create_app(settings)
+
+    @app.get("/api/boom")
+    async def boom():
+        raise RuntimeError("kaboom")
+
+    client = TestClient(app, raise_server_exceptions=False)
+    r = client.get("/api/boom")
+    assert r.status_code == 500
+    rid = r.headers["X-Request-ID"]
+    lines = [x for x in _lines(settings) if x.get("req") == rid]
+    acc = next(x for x in lines if x["kind"] == "access")
+    assert acc["status"] == 500 and acc["lvl"] == "ERROR"
+    assert "aborted" not in acc
+    err = next(x for x in lines if x["kind"] == "app" and x["lvl"] == "ERROR")
+    assert "kaboom" in err["exc"]
