@@ -62,6 +62,8 @@ async def register_roles(db: AsyncSession, names: Iterable[str], *, from_provide
     """Add any missing role names; with ``from_provider`` mark them as seen from the provider.
 
     Never raises: registration is bookkeeping and must not fail the caller.
+    Commits, or rolls back on failure, the session it is given: callers must have
+    no pending changes of their own when they call it (or ``sync_roles``).
     """
     wanted = sorted({n for n in names if n})
     if not wanted:

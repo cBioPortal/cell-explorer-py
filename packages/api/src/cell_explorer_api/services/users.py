@@ -126,6 +126,7 @@ async def set_app_roles(
     wanted = set(roles)
     added, removed = sorted(wanted - current), sorted(current - wanted)
     # Only new grants must be grantable: a kept role may since have fallen out of use.
+    # grantable_roles syncs roles and commits, so call it before adding anything to db.
     unknown = set(added) - set(await grantable_roles(db, settings))
     if unknown:
         raise GuardViolation(f"not grantable: {', '.join(sorted(unknown))}")
