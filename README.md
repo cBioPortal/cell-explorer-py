@@ -126,6 +126,13 @@ and remain supported aliases for the generic names above.
 | `KEYCLOAK_CLIENT_SECRET` | unset | |
 | `KEYCLOAK_IDP_HINT` | unset | Skips the provider chooser. Ignored unless `AUTH_PROVIDER=keycloak` |
 
+**Personal data.** Cell Explorer stores the name and email of everyone who signs in (a `users` row
+is created on their first signed-in request), plus an audit log of admin actions on users.
+
+**Users are keyed by the configured issuer** (`KEYCLOAK_URL` + `KEYCLOAK_REALM`, or `OIDC_ISSUER`).
+Changing it, including a hostname move or a trailing slash, starts everyone with fresh user rows,
+and their app grants stop applying.
+
 ### Sessions and CORS
 
 | Variable | Default | Notes |
