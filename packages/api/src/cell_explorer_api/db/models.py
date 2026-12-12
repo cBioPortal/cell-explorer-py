@@ -24,6 +24,13 @@ class DatasourceType(str, enum.Enum):
     HTTP_TOKEN = "http_token"
 
 
+# One line per type, shown to admins next to the stored value.
+DATASOURCE_TYPE_DESCRIPTIONS: dict[DatasourceType, str] = {
+    DatasourceType.S3_CLOUDFRONT: "S3 behind CloudFront. Private datasets get signed cookies.",
+    DatasourceType.HTTP_TOKEN: "HTTP server behind a token proxy. Private datasets get a signed JWT.",
+}
+
+
 class Datasource(SQLModel, table=True):
     """A storage backend where zarr datasets are hosted."""
 

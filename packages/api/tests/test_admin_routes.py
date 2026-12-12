@@ -8,7 +8,7 @@ from sqlmodel import SQLModel
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from cell_explorer_api.config import Settings
-from cell_explorer_api.db.models import Datasource, DatasourceType
+from cell_explorer_api.db.models import DATASOURCE_TYPE_DESCRIPTIONS, Datasource, DatasourceType
 from cell_explorer_api.main import create_app
 
 API_KEY = "test-admin-key"
@@ -73,6 +73,7 @@ def test_create_datasource(ready_app):
     data = response.json()
     assert data["name"] == "New CDN"
     assert data["type"] == "s3_cloudfront"
+    assert data["type_description"] == "S3 behind CloudFront. Private datasets get signed cookies."
     assert "id" in data
 
 
@@ -92,6 +93,7 @@ def test_create_datasource_with_internal_base_url(ready_app):
     data = response.json()
     assert data["base_url"] == "http://localhost:8002"
     assert data["internal_base_url"] == "http://zarr-server:8000"
+    assert data["type_description"] == "HTTP server behind a token proxy. Private datasets get a signed JWT."
 
 
 def test_update_datasource_internal_base_url(seeded_app):
@@ -113,6 +115,8 @@ def test_list_datasources(seeded_app):
     data = response.json()
     assert len(data["datasources"]) == 1
     assert data["datasources"][0]["name"] == "Test CDN"
+    source = data["datasources"][0]
+    assert source["type_description"] == DATASOURCE_TYPE_DESCRIPTIONS[DatasourceType(source["type"])]
 
 
 def test_update_datasource(seeded_app):
@@ -125,6 +129,12 @@ def test_update_datasource(seeded_app):
     )
     assert response.status_code == 200
     assert response.json()["name"] == "Updated CDN"
+    assert response.json()["type_description"]
+
+
+def test_every_datasource_type_has_a_description():
+    for member in DatasourceType:
+        assert DATASOURCE_TYPE_DESCRIPTIONS[member].strip()
 
 
 def test_admin_requires_auth(ready_app):

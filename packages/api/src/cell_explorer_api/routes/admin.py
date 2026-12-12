@@ -15,6 +15,7 @@ from sqlmodel import select
 from cell_explorer_api.auth.admin import require_admin
 from cell_explorer_api.db import get_db
 from cell_explorer_api.db.models import (
+    DATASOURCE_TYPE_DESCRIPTIONS,
     Collection,
     Dataset,
     DatasetMetadata,
@@ -62,6 +63,7 @@ class DatasourceResponse(BaseModel):
     id: str
     name: str
     type: DatasourceType
+    type_description: str
     base_url: str
     internal_base_url: str | None
     credential_ref: str | None
@@ -302,6 +304,18 @@ def _dataset_to_admin_response(
 # --- Datasource routes ---
 
 
+def _datasource_response(ds: Datasource) -> DatasourceResponse:
+    return DatasourceResponse(
+        id=str(ds.id),
+        name=ds.name,
+        type=ds.type,
+        type_description=DATASOURCE_TYPE_DESCRIPTIONS[ds.type],
+        base_url=ds.base_url,
+        internal_base_url=ds.internal_base_url,
+        credential_ref=ds.credential_ref,
+    )
+
+
 @router.post("/datasources", status_code=201)
 async def create_datasource(
     payload: DatasourceCreate,
@@ -311,14 +325,7 @@ async def create_datasource(
     db.add(ds)
     await db.commit()
     await db.refresh(ds)
-    return DatasourceResponse(
-        id=str(ds.id),
-        name=ds.name,
-        type=ds.type,
-        base_url=ds.base_url,
-        internal_base_url=ds.internal_base_url,
-        credential_ref=ds.credential_ref,
-    )
+    return _datasource_response(ds)
 
 
 @router.get("/datasources")
@@ -326,18 +333,7 @@ async def list_datasources(
     db: AsyncSession = Depends(get_db),
 ) -> DatasourceListResponse:
     result = await db.exec(select(Datasource).order_by(Datasource.created_at, Datasource.id))
-    datasources = [
-        DatasourceResponse(
-            id=str(ds.id),
-            name=ds.name,
-            type=ds.type,
-            base_url=ds.base_url,
-            internal_base_url=ds.internal_base_url,
-        credential_ref=ds.credential_ref,
-        )
-        for ds in result.all()
-    ]
-    return DatasourceListResponse(datasources=datasources)
+    return DatasourceListResponse(datasources=[_datasource_response(ds) for ds in result.all()])
 
 
 @router.put("/datasources/{datasource_id}")
@@ -360,14 +356,7 @@ async def update_datasource(
     db.add(ds)
     await db.commit()
     await db.refresh(ds)
-    return DatasourceResponse(
-        id=str(ds.id),
-        name=ds.name,
-        type=ds.type,
-        base_url=ds.base_url,
-        internal_base_url=ds.internal_base_url,
-        credential_ref=ds.credential_ref,
-    )
+    return _datasource_response(ds)
 
 
 # --- Facet routes ---
