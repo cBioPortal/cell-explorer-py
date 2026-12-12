@@ -2,6 +2,7 @@
 
 import logging
 
+import jwt
 from fastapi import HTTPException, Request
 
 from cell_explorer_api import request_context
@@ -67,5 +68,29 @@ async def _decode_or_refresh(request: Request) -> User:
         request.state.new_refresh_token = tokens.get("refresh_token", refresh_token)
         return user
     except Exception as refresh_err:
-        logger.warning("Token refresh failed: %s", refresh_err)
+        user_id = await _expired_token_user_id(request, access_token)
+        logger.warning(
+            "Token refresh failed: %s", refresh_err,
+            extra={"user_id": user_id} if user_id else None,
+        )
         raise HTTPException(status_code=401, detail="Session expired")
+
+
+async def _expired_token_user_id(request: Request, access_token: str | None) -> str | None:
+    """The stored user the (expired) access token was issued to, for the log line.
+
+    Reads the subject without verifying the token: it only picks a row to name
+    in a log line and grants nothing. Never raises.
+    """
+    if not access_token:
+        return None
+    try:
+        sub = jwt.decode(access_token, options={"verify_signature": False, "verify_exp": False}).get("sub")
+        if not sub:
+            return None
+        user_id = await users.find_user_id(
+            request.app.state.db_engine, request.app.state.settings, sub
+        )
+        return str(user_id) if user_id else None
+    except Exception:  # noqa: BLE001 — logging aid only
+        return None

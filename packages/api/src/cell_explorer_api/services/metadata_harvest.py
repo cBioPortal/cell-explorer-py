@@ -6,6 +6,7 @@ triggered the harvest still succeeds.
 """
 
 import logging
+import time
 import uuid
 from dataclasses import dataclass
 
@@ -148,7 +149,13 @@ async def harvest_and_store(
     clear_stale_values: bool = False,
 ) -> DatasetMetadata:
     """Harvest and persist in one call. Does not commit."""
+    started = time.monotonic()
     outcome = await harvest_dataset_metadata(dataset, datasource)
+    ms = round((time.monotonic() - started) * 1000)
+    if outcome.status == "ok":
+        logger.info("harvest.ok", extra={"ds": dataset.slug, "ms": ms})
+    else:
+        logger.warning("harvest.failed", extra={"ds": dataset.slug, "error": outcome.error})
     return await store_harvest_result(
         db, dataset.id, outcome, clear_stale_values=clear_stale_values
     )

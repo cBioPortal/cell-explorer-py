@@ -80,6 +80,13 @@ async def resolve_person(engine: AsyncEngine, settings: Settings, token_user: Us
     return token_user.model_copy(update={"id": user_id, "roles": roles, "role_sources": role_sources})
 
 
+async def find_user_id(engine: AsyncEngine, settings: Settings, sub: str) -> uuid.UUID | None:
+    """The stored user's id for a provider subject, or None; never creates a row."""
+    async with AsyncSession(engine) as db:
+        account = await _find_account(db, _issuer(settings), sub)
+        return account.id if account else None
+
+
 async def resolve_mcp_caller(engine: AsyncEngine, settings: Settings, grant: OAuthGrant) -> User | None:
     """The grant's user with live effective roles (not the grant's snapshot); None if disabled."""
     issuer = _issuer(settings)

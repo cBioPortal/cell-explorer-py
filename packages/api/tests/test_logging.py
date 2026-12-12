@@ -116,3 +116,60 @@ def test_httpx_quiet(tmp_path):
     configure_logging(_settings(tmp_path))
     assert logging.getLogger("httpx").getEffectiveLevel() == logging.WARNING
     assert logging.getLogger("httpcore").getEffectiveLevel() == logging.WARNING
+
+
+def test_explicit_ds_kept_inside_a_request(tmp_path):
+    settings = _settings(tmp_path)
+    configure_logging(settings)
+    token = request_context.start("rid")
+    try:
+        logging.getLogger("cell_explorer_api.test").info("evt", extra={"ds": "other"})
+    finally:
+        request_context.end(token)
+
+    last = _lines(settings)[-1]
+    assert last["ds"] == "other"
+    assert last["req"] == "rid"
+
+
+SECRETS = {
+    "admin": "sentinel-admin-key-123",
+    "client": "sentinel-client-secret-456",
+    "lf_public": "sentinel-lf-public-789",
+    "lf_secret": "sentinel-lf-secret-012",
+}
+
+
+def test_startup_summary(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    monkeypatch.setenv("LANGFUSE_PUBLIC_KEY", SECRETS["lf_public"])
+    monkeypatch.setenv("LANGFUSE_SECRET_KEY", SECRETS["lf_secret"])
+    settings = Settings(
+        app_data_dir=tmp_path,
+        database_url="sqlite+aiosqlite://",
+        admin_api_key=SECRETS["admin"],
+        oidc_client_secret=SECRETS["client"],
+        oidc_issuer="https://idp.example.org/realms/x",
+        auth_provider="oidc",
+    )
+    with TestClient(create_app(settings)):
+        pass
+
+    stop_listener()
+    text = (settings.log_dir / settings.log_filename).read_text()
+    for secret in SECRETS.values():
+        assert secret not in text
+    lines = [json.loads(line) for line in text.splitlines() if line]
+    startup = [line for line in lines if line["msg"] == "startup"]
+    assert len(startup) == 1
+    line = startup[0]
+    assert line["lvl"] == "INFO"
+    assert line["version"]
+    assert line["auth_enabled"] is False
+    assert line["auth_provider"] == "oidc"
+    assert line["issuer_host"] == "idp.example.org"
+    assert line["db_dialect"] == "sqlite"
+    assert isinstance(line["chat_enabled"], bool)
+    assert line["mcp_public_url_set"] is False
+    assert line["log_source"]

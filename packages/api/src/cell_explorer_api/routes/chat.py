@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import time
 import uuid as _uuid
 from collections.abc import AsyncIterator
 from datetime import datetime, timezone
@@ -202,6 +203,14 @@ async def _ndjson_event_stream(
 
     assistant_buffer: list[str] = []
     persisted = False  # Did we write the assistant message yet?
+    # One summary line per turn, written in `finally`. Counts and names only:
+    # never message text or tool arguments.
+    started = time.monotonic()
+    tools: list[str] = []
+    usage = None
+    tool_limit_hit = False
+    trace: str | None = None
+    outcome = "aborted"  # stays so if the client disconnects before Done
     try:
         async for event in agent.run(
             messages=messages,
@@ -213,6 +222,16 @@ async def _ndjson_event_stream(
                 ctx = request_context.current()
                 if ctx is not None:
                     ctx.trace_id = event.trace_id
+            if event.type == "tool_progress" and event.status == "started":
+                tools.append(event.tool)
+            elif event.type == "error":
+                outcome = "error"
+            elif event.type == "done":
+                usage = event.usage
+                tool_limit_hit = event.tool_limit_hit
+                trace = event.trace_id
+                if outcome != "error":
+                    outcome = "ok"
             if event.type == "text_delta":
                 assistant_buffer.append(event.text)
             elif event.type == "done" and assistant_buffer:
@@ -236,9 +255,23 @@ async def _ndjson_event_stream(
     except asyncio.CancelledError:
         raise
     except Exception as exc:  # noqa: BLE001 — leak becomes an event
+        outcome = "error"
         err = Error(message=f"chat failed: {exc}", retryable=False)
         yield (err.model_dump_json() + "\n").encode()
     finally:
+        logger.info(
+            "chat.turn",
+            extra={
+                "tools": tools,
+                "tool_calls": len(tools),
+                "tool_limit_hit": tool_limit_hit,
+                "input_tokens": usage.input_tokens if usage else 0,
+                "output_tokens": usage.output_tokens if usage else 0,
+                "ms": round((time.monotonic() - started) * 1000),
+                "trace": trace or (request_context.current() or request_context.RequestCtx("")).trace_id,
+                "outcome": outcome,
+            },
+        )
         # If we never persisted (mid-stream error, or agent finished without
         # `done`), write an assistant placeholder so the thread keeps its
         # user/assistant alternation invariant. Without this, the user message

@@ -173,7 +173,11 @@ class ChatAgent:
 
                 if stop_reason == "end_turn" or not pending_calls:
                     trace.set_output("".join(final_assistant_text_buffer))
-                    yield Done(usage=total_usage, trace_id=trace.trace_id)
+                    yield Done(
+                        usage=total_usage,
+                        trace_id=trace.trace_id,
+                        tool_limit_hit=limit_reached,
+                    )
                     return
 
                 if limit_reached:
@@ -186,7 +190,11 @@ class ChatAgent:
                         retryable=False,
                     )
                     trace.set_output("".join(final_assistant_text_buffer))
-                    yield Done(usage=total_usage, trace_id=trace.trace_id)
+                    yield Done(
+                        usage=total_usage,
+                        trace_id=trace.trace_id,
+                        tool_limit_hit=limit_reached,
+                    )
                     return
 
                 results: list[ToolResult] = []

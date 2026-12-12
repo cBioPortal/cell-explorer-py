@@ -90,6 +90,27 @@ def _not_modified(request: Request, etag: str) -> bool:
     )
 
 
+def _log_startup(settings: Settings, engine) -> None:
+    """One line saying how this process is configured. Flags and hosts only, no secrets."""
+    from importlib.metadata import version
+    from urllib.parse import urlparse
+
+    issuer = settings.resolved_issuer
+    logger.info(
+        "startup",
+        extra={
+            "version": version("cell-explorer-api"),
+            "auth_enabled": settings.auth_enabled,
+            "auth_provider": settings.auth_provider,
+            "issuer_host": urlparse(issuer).hostname if issuer else None,
+            "db_dialect": engine.dialect.name,
+            "chat_enabled": settings.chat_enabled,
+            "mcp_public_url_set": settings.public_url is not None,
+            "log_source": str(settings.log_dir / settings.log_filename),
+        },
+    )
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     """Create and configure the FastAPI application.
 
@@ -157,6 +178,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def lifespan(app):
         start_listener()
         try:
+            _log_startup(settings, app.state.db_engine)
             if settings.auth_enabled:
                 await app.state.oidc.discover()
                 await app.state.oidc.fetch_jwks()

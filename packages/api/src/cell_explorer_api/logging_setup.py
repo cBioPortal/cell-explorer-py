@@ -37,8 +37,12 @@ class ContextFilter(logging.Filter):
         ctx = request_context.current()
         if ctx is not None:
             record.req = ctx.request_id
-            record.user_id = ctx.user_id
-            record.ds = ctx.dataset
+            # An explicit user_id/ds on the record (an event naming a dataset
+            # other than the request's) is kept over the request's value.
+            if getattr(record, "user_id", None) is None:
+                record.user_id = ctx.user_id
+            if getattr(record, "ds", None) is None:
+                record.ds = ctx.dataset
         return True
 
 

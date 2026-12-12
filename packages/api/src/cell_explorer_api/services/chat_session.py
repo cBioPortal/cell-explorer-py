@@ -4,6 +4,7 @@ Used by the CLI today; will be reused by the future /api/chat HTTP route
 (Plan 2).
 """
 
+import logging
 from datetime import datetime
 
 from cell_explorer_agent.prompt import DatasetContext
@@ -31,6 +32,8 @@ from cell_explorer_api.services.zarr_adapter import (
     AnnDataZarrAccess,
     StrataZarrAccess,
 )
+
+logger = logging.getLogger(__name__)
 
 # Heavy imports deferred to call time (via module-level import that can be patched in tests)
 from zarr_access import AnnDataStore, StrataStore, ZarrStore
@@ -180,6 +183,10 @@ async def make_chat_agent(
         anndata = await AnnDataStore.open(zarr_store)
         strata_store = await StrataStore.open(zarr_store)
     except Exception as exc:
+        logger.warning(
+            "dataset.open_failed",
+            extra={"ds": dataset.slug, "path": dataset.path, "error": f"{type(exc).__name__}: {exc}"},
+        )
         raise ZarrUnreachableError(str(exc)) from exc
 
     adapter = AnnDataZarrAccess(anndata, zarr_store=zarr_store)

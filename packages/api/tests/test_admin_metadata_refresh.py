@@ -167,3 +167,22 @@ async def test_refresh_requires_admin_auth(seeded_app):
     async with AsyncClient(transport=ASGITransport(app=seeded_app), base_url="http://test") as client:
         res = await client.post("/api/admin/datasets/good/metadata/refresh")
     assert res.status_code == 403
+
+
+async def test_harvest_result_logged(seeded_app, caplog):
+    import logging
+
+    with caplog.at_level(logging.INFO):
+        async with AsyncClient(transport=ASGITransport(app=seeded_app), base_url="http://test") as client:
+            for slug in ("good", "broken"):
+                r = await client.post(f"/api/admin/datasets/{slug}/metadata/refresh", headers=AUTH_HEADER)
+                assert r.status_code == 200, r.text
+
+    ok = [r for r in caplog.records if r.getMessage() == "harvest.ok"]
+    failed = [r for r in caplog.records if r.getMessage() == "harvest.failed"]
+    assert [r.ds for r in ok] == ["good"]
+    assert isinstance(ok[0].ms, int)
+    assert ok[0].levelname == "INFO"
+    assert [r.ds for r in failed] == ["broken"]
+    assert failed[0].levelname == "WARNING"
+    assert failed[0].error
