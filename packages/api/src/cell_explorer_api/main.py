@@ -3,7 +3,6 @@
 import hashlib
 import logging
 from contextlib import asynccontextmanager
-from logging.handlers import TimedRotatingFileHandler
 from pathlib import Path
 
 from fastapi import FastAPI, Request
@@ -13,6 +12,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from cell_explorer_api.branding import load_bundle
 from cell_explorer_api.config import Settings, validate_static_dir
+from cell_explorer_api.logging_setup import CONSOLE_HANDLER_NAME, configure_logging, start_listener, stop_listener  # noqa: F401
 from cell_explorer_api.routes import router
 from cell_explorer_api.shell import render_index_html, render_webmanifest
 
@@ -90,38 +90,6 @@ def _not_modified(request: Request, etag: str) -> bool:
     )
 
 
-CONSOLE_HANDLER_NAME = "cell-explorer-console"
-
-
-def _configure_logging(settings: Settings) -> None:
-    """Log to a rotating file under the data directory and to stderr.
-
-    The file suits a single host with a persistent data directory; stderr is
-    what `kubectl logs` and `docker logs` show, and the only copy that survives
-    a container without a persistent volume.
-    """
-    settings.log_dir.mkdir(parents=True, exist_ok=True)
-    formatter = logging.Formatter("%(asctime)s %(levelname)s %(name)s %(message)s")
-
-    handler = TimedRotatingFileHandler(
-        filename=settings.log_dir / settings.log_filename,
-        when=settings.log_rotation_when,
-        backupCount=settings.log_backup_count,
-    )
-    handler.setFormatter(formatter)
-
-    root_logger = logging.getLogger()
-    root_logger.setLevel(settings.log_level.upper())
-    root_logger.addHandler(handler)
-
-    # One console handler per process, however many apps are created (tests create many).
-    if not any(h.name == CONSOLE_HANDLER_NAME for h in root_logger.handlers):
-        console = logging.StreamHandler()
-        console.set_name(CONSOLE_HANDLER_NAME)
-        console.setFormatter(formatter)
-        root_logger.addHandler(console)
-
-
 def create_app(settings: Settings | None = None) -> FastAPI:
     """Create and configure the FastAPI application.
 
@@ -132,7 +100,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         settings = Settings()
 
     settings.app_data_dir.mkdir(parents=True, exist_ok=True)
-    _configure_logging(settings)
+    configure_logging(settings)
 
     app = FastAPI(
         title="Cell Explorer API",
@@ -179,6 +147,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # Unified lifespan: always dispose db engine; fetch JWKS only when auth enabled
     @asynccontextmanager
     async def lifespan(app):
+        start_listener()
         if settings.auth_enabled:
             await app.state.oidc.discover()
             await app.state.oidc.fetch_jwks()
@@ -188,6 +157,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         from cell_explorer_agent.telemetry import langfuse_client
         langfuse_client.flush()
         await app.state.db_engine.dispose()
+        stop_listener()
 
     app.router.lifespan_context = lifespan
 
