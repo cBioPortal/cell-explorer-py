@@ -113,6 +113,10 @@ class Settings(BaseSettings):
     # CLI integration
     cli_state_secret: str | None = None
 
+    # Seconds each replica caches a user's app roles and disabled flag.
+    # 0 or less disables the cache.
+    user_cache_ttl_seconds: float = 10.0
+
     @property
     def log_dir(self) -> Path:
         """Directory for log files."""
