@@ -3,21 +3,40 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import UniqueConstraint
+from sqlalchemy import CheckConstraint, UniqueConstraint
 from sqlmodel import JSON, Column, Field, SQLModel
 
 from cell_explorer_api.db.models import utcnow
 
 
+USER_KINDS = ("person", "service")
+
+
+class Role(SQLModel, table=True):
+    """A role name known to Cell Explorer, whether granted locally or seen from the provider."""
+
+    __tablename__ = "roles"
+
+    name: str = Field(primary_key=True)
+    description: str | None = None
+    created_at: datetime = Field(default_factory=utcnow)
+    created_by: uuid.UUID | None = None
+    provider_seen_at: datetime | None = None
+
+
 class UserAccount(SQLModel, table=True):
-    """A person known to Cell Explorer, keyed by identity-provider issuer + subject."""
+    """A user known to Cell Explorer: a person keyed by identity-provider issuer + subject, or a service."""
 
     __tablename__ = "users"
-    __table_args__ = (UniqueConstraint("issuer", "provider_sub", name="uq_users_issuer_sub"),)
+    __table_args__ = (
+        UniqueConstraint("issuer", "provider_sub", name="uq_users_issuer_sub"),
+        CheckConstraint("kind IN ('person', 'service')", name="ck_users_kind"),
+    )
 
     id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
-    issuer: str
-    provider_sub: str
+    kind: str = Field(default="person", sa_column_kwargs={"server_default": "person"})
+    issuer: str | None = None
+    provider_sub: str | None = None
     name: str | None = None
     email: str | None = None
     provider_roles: list[str] = Field(default_factory=list, sa_column=Column(JSON))

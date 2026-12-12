@@ -7,7 +7,7 @@ from sqlmodel import SQLModel, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from cell_explorer_api.db import create_engine
-from cell_explorer_api.db.user_models import UserAccount, UserAudit, UserRole
+from cell_explorer_api.db.user_models import Role, UserAccount, UserAudit, UserRole
 
 
 @pytest_asyncio.fixture()
@@ -67,3 +67,27 @@ async def test_audit_defaults(session):
     await session.refresh(a)
     assert a.detail == {}
     assert a.at is not None
+
+
+async def test_user_kind_defaults_to_person_and_allows_service(session):
+    person = _user()
+    session.add(person)
+    await session.commit()
+    assert person.kind == "person"
+
+    session.add(UserAccount(kind="service", issuer=None, provider_sub=None, name="ci-bot"))
+    await session.commit()
+
+    session.add(UserAccount(kind="robot", name="bad"))
+    with pytest.raises(IntegrityError):
+        await session.commit()
+
+
+async def test_role_row_round_trips(session):
+    session.add(Role(name="lab-crc", description="CRC lab"))
+    await session.commit()
+    role = (await session.exec(select(Role).where(Role.name == "lab-crc"))).one()
+    assert role.description == "CRC lab"
+    assert role.created_at is not None
+    assert role.created_by is None
+    assert role.provider_seen_at is None

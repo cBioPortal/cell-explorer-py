@@ -242,7 +242,7 @@ async def test_copy_from_sqlite(sqlite_url, migrated_url):
         "chat_threads": 1, "chat_messages": 1, "chat_feedback": 1, "chat_usage": 0,
         "oauth_clients": 0, "mcp_resources": 0, "oauth_pending_authorizations": 0,
         "oauth_grants": 0, "oauth_codes": 0, "oauth_tokens": 0, "filters": 5,
-        "users": 1, "user_roles": 1, "user_audit": 1,
+        "users": 1, "user_roles": 1, "user_audit": 1, "roles": 0,
     }
 
     target = create_engine(migrated_url)
