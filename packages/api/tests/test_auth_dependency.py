@@ -198,6 +198,7 @@ def test_token_refresh_failure_has_user_id(keycloak, rsa_keys, tables_db_engine,
 
     (rec,) = [r for r in caplog.records if r.getMessage().startswith("Token refresh failed")]
     assert rec.user_id == str(user.id)
+    assert rec.unverified is True
 
 
 def test_token_refresh_failure_without_known_user_omits_user_id(keycloak, tables_db_engine, caplog):

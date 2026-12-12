@@ -173,3 +173,21 @@ def test_startup_summary(tmp_path, monkeypatch):
     assert isinstance(line["chat_enabled"], bool)
     assert line["mcp_public_url_set"] is False
     assert line["log_source"]
+
+
+def test_startup_line_survives_missing_package_metadata(tmp_path, monkeypatch):
+    from importlib.metadata import PackageNotFoundError
+
+    from fastapi.testclient import TestClient
+
+    def _missing(name):
+        raise PackageNotFoundError(name)
+
+    monkeypatch.setattr("importlib.metadata.version", _missing)
+    settings = _settings(tmp_path)
+    with TestClient(create_app(settings)):
+        pass
+
+    startup = [line for line in _lines(settings) if line["msg"] == "startup"]
+    assert len(startup) == 1
+    assert startup[0]["version"] == "unknown"

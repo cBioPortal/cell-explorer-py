@@ -71,7 +71,7 @@ async def _decode_or_refresh(request: Request) -> User:
         user_id = await _expired_token_user_id(request, access_token)
         logger.warning(
             "Token refresh failed: %s", refresh_err,
-            extra={"user_id": user_id} if user_id else None,
+            extra={"user_id": user_id, "unverified": True} if user_id else None,
         )
         raise HTTPException(status_code=401, detail="Session expired")
 

@@ -321,6 +321,7 @@ async def test_tool_call_limit_refuses_extra_calls_then_answers(fake_zarr):
     assert len(started) == 3
     assert "".join(e.text for e in events if isinstance(e, TextDelta)) == "Here is what I found."
     assert isinstance(events[-1], Done)
+    assert events[-1].tool_limit_hit is True
 
     last_results = answer.called_with_messages[-1]
     assert isinstance(last_results, ToolResultMessage)
@@ -339,6 +340,7 @@ async def test_tool_call_limit_errors_if_model_keeps_calling(fake_zarr):
     assert len(errors) == 1
     assert "limit" in errors[0].message.lower()
     assert isinstance(events[-1], Done)
+    assert events[-1].tool_limit_hit is True
     # One call ran, one was refused, and the third round's call ended the turn.
     assert len(scripts) == 2
 
@@ -594,3 +596,13 @@ async def test_tool_start_logs_argument_names_only(fake_zarr, caplog):
     (start,) = [r.getMessage() for r in caplog.records if r.getMessage().startswith("chat.tool.call.start")]
     assert "gene" in start and "query" in start
     assert "CD8A" not in start and "secret text" not in start
+
+
+async def test_done_reports_no_limit_hit_on_a_normal_turn(fake_zarr):
+    answer = Script(events=[LLMTextDelta(text="Done."), LLMStop(reason="end_turn", usage=LLMUsage())])
+    # Exactly at the limit, then an answer: nothing was refused.
+    agent = await _capped_agent(fake_zarr, [_schema_calls("a", 2), answer], max_calls=2)
+    events = [e async for e in agent.run(messages=[UserMessage(content="q")])]
+
+    assert isinstance(events[-1], Done)
+    assert events[-1].tool_limit_hit is False
