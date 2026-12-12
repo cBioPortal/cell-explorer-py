@@ -118,14 +118,18 @@ async def revoke_grant(db: AsyncSession, grant_id: uuid.UUID) -> None:
     await db.commit()
 
 
-async def revoke_user_grants(db: AsyncSession, user_sub: str) -> int:
-    """Revoke all of a user's live grants; returns how many were revoked."""
+async def revoke_user_grants(db: AsyncSession, user_sub: str, *, commit: bool = True) -> int:
+    """Revoke all of a user's live grants; returns how many were revoked.
+
+    With ``commit=False`` the caller commits, e.g. together with an audit row.
+    """
     result = await db.exec(
         update(OAuthGrant)
         .where(col(OAuthGrant.user_sub) == user_sub, col(OAuthGrant.revoked_at).is_(None))
         .values(revoked_at=utcnow())
     )
-    await db.commit()
+    if commit:
+        await db.commit()
     return result.rowcount
 
 

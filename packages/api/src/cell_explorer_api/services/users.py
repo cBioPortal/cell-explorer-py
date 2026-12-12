@@ -6,18 +6,24 @@ ones last stored) together with the roles granted inside Cell Explorer.
 
 import time
 import uuid
-from datetime import timedelta
+from datetime import datetime, timedelta
+from typing import TYPE_CHECKING
 
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine
-from sqlmodel import select
+from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from cell_explorer_api.auth.models import User
 from cell_explorer_api.config import Settings
-from cell_explorer_api.db.models import utcnow
+from cell_explorer_api.db.models import Dataset, utcnow
 from cell_explorer_api.db.oauth_models import OAuthGrant
-from cell_explorer_api.db.user_models import UserAccount, UserRole
+from cell_explorer_api.db.user_models import UserAccount, UserAudit, UserRole
+from cell_explorer_api.services import oauth_store
+
+if TYPE_CHECKING:
+    # auth.admin imports this module, so only for type checking.
+    from cell_explorer_api.auth.admin import AdminActor
 
 # Unchanged claims refresh last_seen_at at most this often.
 LAST_SEEN_REFRESH = timedelta(minutes=10)
@@ -28,6 +34,14 @@ _cache: dict[tuple[str, str], tuple[float, uuid.UUID, bool, list[str]]] = {}
 
 class AccountDisabled(Exception):
     """The person's account has been disabled by an admin."""
+
+
+class UserNotFound(Exception):
+    """No stored user has this id."""
+
+
+class GuardViolation(Exception):
+    """An admin change that isn't allowed, e.g. disabling yourself."""
 
 
 def invalidate(issuer: str, sub: str) -> None:
@@ -83,6 +97,100 @@ async def effective_user(db: AsyncSession, app_user: UserAccount) -> User:
         roles=roles,
         role_sources=role_sources,
         id=app_user.id,
+    )
+
+
+async def grantable_roles(db: AsyncSession, settings: Settings) -> list[str]:
+    """Roles an admin may newly grant: admin, the chat role, and every role a dataset requires."""
+    roles = {"admin"}
+    if settings.chat_required_role:
+        roles.add(settings.chat_required_role)
+    for required in (await db.exec(select(Dataset.required_roles))).all():
+        roles.update(required or [])
+    return sorted(roles)
+
+
+async def set_app_roles(
+    db: AsyncSession, actor: "AdminActor", user_id: uuid.UUID, roles: list[str], settings: Settings
+) -> list[str]:
+    """Make the user's app grants exactly ``roles``; audit each role added or removed."""
+    account = await _get_account(db, user_id)
+    current = set(await _app_roles(db, user_id))
+    wanted = set(roles)
+    added, removed = sorted(wanted - current), sorted(current - wanted)
+    # Only new grants must be grantable: a kept role may since have fallen out of use.
+    unknown = set(added) - set(await grantable_roles(db, settings))
+    if unknown:
+        raise GuardViolation(f"not grantable: {', '.join(sorted(unknown))}")
+    if "admin" in removed and actor.user_id == user_id:
+        raise GuardViolation("you can't remove your own admin role")
+    if not added and not removed:
+        return sorted(current)
+
+    now = utcnow()
+    for role in added:
+        db.add(UserRole(user_id=user_id, role=role, granted_by=actor.user_id, granted_at=now))
+        db.add(_audit_row(actor, "grant_role", user_id, {"role": role}, now))
+    if removed:
+        stmt = select(UserRole).where(UserRole.user_id == user_id, col(UserRole.role).in_(removed))
+        for row in (await db.exec(stmt)).all():
+            await db.delete(row)
+        for role in removed:
+            db.add(_audit_row(actor, "revoke_role", user_id, {"role": role}, now))
+    key = (account.issuer, account.provider_sub)
+    await db.commit()
+    invalidate(*key)
+    return sorted(wanted)
+
+
+async def set_disabled(db: AsyncSession, actor: "AdminActor", user_id: uuid.UUID, disabled: bool) -> UserAccount:
+    """Disable (ending their MCP grants) or re-enable a user; audited with the change."""
+    account = await _get_account(db, user_id)
+    if disabled and actor.user_id == user_id:
+        raise GuardViolation("you can't disable yourself")
+    if (account.disabled_at is not None) == disabled:
+        return account
+
+    now = utcnow()
+    key = (account.issuer, account.provider_sub)
+    if disabled:
+        account.disabled_at, account.disabled_by = now, actor.user_id
+        db.add(account)
+        # Same transaction as the audit row: revocation is what cuts off MCP at once.
+        revoked = await oauth_store.revoke_user_grants(db, account.provider_sub, commit=False)
+        db.add(_audit_row(actor, "disable", user_id, {"revoked": revoked}, now))
+    else:
+        # Re-enabling doesn't restore MCP grants; the user connects again.
+        account.disabled_at, account.disabled_by = None, None
+        db.add(account)
+        db.add(_audit_row(actor, "enable", user_id, {}, now))
+    await db.commit()
+    invalidate(*key)
+    await db.refresh(account)
+    return account
+
+
+async def revoke_mcp(db: AsyncSession, actor: "AdminActor", user_id: uuid.UUID) -> int:
+    """End all of a user's MCP grants without disabling them; returns how many."""
+    account = await _get_account(db, user_id)
+    now = utcnow()
+    revoked = await oauth_store.revoke_user_grants(db, account.provider_sub, commit=False)
+    db.add(_audit_row(actor, "revoke_mcp_grants", user_id, {"revoked": revoked}, now))
+    await db.commit()
+    return revoked
+
+
+async def _get_account(db: AsyncSession, user_id: uuid.UUID) -> UserAccount:
+    account = await db.get(UserAccount, user_id)
+    if account is None:
+        raise UserNotFound(str(user_id))
+    return account
+
+
+def _audit_row(actor: "AdminActor", action: str, target: uuid.UUID, detail: dict, at: datetime) -> UserAudit:
+    return UserAudit(
+        at=at, actor_user_id=actor.user_id, actor_label=actor.label,
+        action=action, target_user_id=target, detail=detail,
     )
 
 
