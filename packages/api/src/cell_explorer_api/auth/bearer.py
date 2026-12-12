@@ -6,7 +6,7 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 from cell_explorer_api.auth.models import User
 from cell_explorer_api.auth.optional import optional_auth
 from cell_explorer_api.db import get_db
-from cell_explorer_api.services import oauth_store
+from cell_explorer_api.services import oauth_store, users
 
 
 async def user_or_mcp_caller(
@@ -16,7 +16,8 @@ async def user_or_mcp_caller(
 ) -> User | None:
     """Website cookie user if any, else the user behind a valid API token.
 
-    Only ``kind="api"`` tokens are accepted; anything else is anonymous.
+    Only ``kind="api"`` tokens are accepted; anything else is anonymous, as is
+    a disabled user. Roles are the user's live ones, not the grant's snapshot.
     Never sets cookies and never refreshes anything.
     """
     if cookie_user is not None:
@@ -31,10 +32,5 @@ async def user_or_mcp_caller(
     if found is None:
         return None
     _, grant = found
-    return User(
-        sub=grant.user_sub,
-        email=grant.user_email,
-        name=grant.user_name,
-        roles=list(grant.roles),
-        via_mcp=True,
-    )
+    settings = request.app.state.settings
+    return await users.resolve_mcp_caller(request.app.state.db_engine, settings, grant)

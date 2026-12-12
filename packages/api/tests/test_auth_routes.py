@@ -47,10 +47,11 @@ def rsa_keys():
 
 
 @pytest.fixture()
-def auth_client(rsa_keys):
+def auth_client(rsa_keys, tables_db_engine):
     _, public_key = rsa_keys
     settings = _make_settings()
     app = create_app(settings)
+    app.state.db_engine = tables_db_engine
     oidc: OidcClient = app.state.oidc
     oidc._apply_discovery({
         "issuer": "https://auth.example.com/realms/test-realm",

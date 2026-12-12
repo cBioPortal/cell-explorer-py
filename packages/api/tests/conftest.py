@@ -66,6 +66,39 @@ def shell_dir(tmp_path: Path) -> Path:
     return dist
 
 
+@pytest.fixture(autouse=True)
+def _empty_user_cache():
+    """Resolved users are cached per process; don't let one test's entries reach another."""
+    from cell_explorer_api.services import users
+
+    users._cache.clear()
+    yield
+    users._cache.clear()
+
+
+@pytest.fixture()
+def tables_db_engine(tmp_path: Path):
+    """An engine on a fresh file database with every table created.
+
+    NullPool: TestClient runs each request on its own event loop, and pooled
+    aiosqlite connections outliving it warn when garbage-collected.
+    """
+    from sqlalchemy import create_engine
+    from sqlalchemy.ext.asyncio import create_async_engine
+    from sqlalchemy.pool import NullPool
+    from sqlmodel import SQLModel
+
+    import cell_explorer_api.db.models  # noqa: F401  (registers the tables)
+    import cell_explorer_api.db.oauth_models  # noqa: F401
+    import cell_explorer_api.db.user_models  # noqa: F401
+
+    path = tmp_path / "tables.db"
+    sync_engine = create_engine(f"sqlite:///{path}")
+    SQLModel.metadata.create_all(sync_engine)
+    sync_engine.dispose()
+    return create_async_engine(f"sqlite+aiosqlite:///{path}", poolclass=NullPool)
+
+
 @pytest.fixture()
 def client() -> TestClient:
     """Test client with no static serving (API-only mode)."""

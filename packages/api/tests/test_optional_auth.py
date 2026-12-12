@@ -45,7 +45,7 @@ def test_optional_auth_returns_none_when_anonymous():
     assert response.json() == {"authenticated": False}
 
 
-def test_optional_auth_returns_user_when_authenticated():
+def test_optional_auth_returns_user_when_authenticated(tables_db_engine):
     private_key, public_key = _generate_rsa_keypair()
     settings = Settings(
         keycloak_url="https://auth.example.com",
@@ -54,6 +54,7 @@ def test_optional_auth_returns_user_when_authenticated():
         keycloak_client_secret="test-secret",
     )
     app = _make_test_app(settings)
+    app.state.db_engine = tables_db_engine
     oidc: OidcClient = app.state.oidc
     oidc._apply_discovery({
         "issuer": "https://auth.example.com/realms/test-realm",
