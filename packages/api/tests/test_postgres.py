@@ -35,6 +35,7 @@ from cell_explorer_api.db.models import (
     DatasourceType,
     Filter,
 )
+from cell_explorer_api.db.user_models import UserAccount, UserAudit, UserRole
 from cell_explorer_api.main import create_app
 
 POSTGRES_URL = os.environ.get("TEST_POSTGRES_URL")
@@ -226,6 +227,11 @@ async def test_copy_from_sqlite(sqlite_url, migrated_url):
             tissue.label = "Organ site"
             session.add(tissue)
             session.add(Filter(key="sex", label="Sex", order=50, canonical="sex"))
+            user = UserAccount(issuer="https://idp", provider_sub="user-1", provider_roles=["lab-a"])
+            session.add(user)
+            await session.flush()
+            session.add(UserRole(user_id=user.id, role="admin"))
+            session.add(UserAudit(action="grant_role", target_user_id=user.id, detail={"role": "admin"}))
             await session.commit()
     finally:
         await source.dispose()
@@ -236,6 +242,7 @@ async def test_copy_from_sqlite(sqlite_url, migrated_url):
         "chat_threads": 1, "chat_messages": 1, "chat_feedback": 1, "chat_usage": 0,
         "oauth_clients": 0, "mcp_resources": 0, "oauth_pending_authorizations": 0,
         "oauth_grants": 0, "oauth_codes": 0, "oauth_tokens": 0, "filters": 5,
+        "users": 1, "user_roles": 1, "user_audit": 1,
     }
 
     target = create_engine(migrated_url)
@@ -249,6 +256,9 @@ async def test_copy_from_sqlite(sqlite_url, migrated_url):
             assert (await session.get(ChatMessageRow, message.id)).content == "hi ✓"
             assert (await session.get(Filter, "tissue")).label == "Organ site"
             assert (await session.get(Filter, "sex")).canonical == "sex"
+            assert (await session.get(UserAccount, user.id)).provider_roles == ["lab-a"]
+            roles = (await session.exec(select(UserRole.role).where(UserRole.user_id == user.id))).all()
+            assert roles == ["admin"]
     finally:
         await target.dispose()
 
