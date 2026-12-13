@@ -41,10 +41,14 @@ def note_user(user_id: str | None) -> None:
         ctx.user_id = user_id
 
 
+_MAX_DATASET_LEN = 200
+
+
 def note_dataset(slug: str) -> None:
+    """Record the dataset the request is about; capped, as it can come straight from the URL."""
     ctx = _ctx.get()
     if ctx is not None:
-        ctx.dataset = slug
+        ctx.dataset = slug[:_MAX_DATASET_LEN]
 
 
 def note_denial(reason: str) -> None:

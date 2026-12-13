@@ -322,6 +322,18 @@ def test_dataset_and_denial_reason(authed):
     assert (disabled["status"], disabled["reason"]) == (403, "account disabled")
 
 
+def test_unknown_dataset_records_requested_name(authed):
+    """A 404 still says which dataset was asked for, so typos and probing show up."""
+    client, settings, _ = authed
+    assert client.get("/api/datasets/no-such").status_code == 404
+    assert client.post("/api/datasets/no-such-either/access").status_code == 404
+    assert client.get("/api/datasets/" + "x" * 300).status_code == 404
+    get, post, long = _access(settings)
+    assert (get["status"], get["ds"]) == (404, "no-such")
+    assert (post["status"], post["ds"]) == (404, "no-such-either")
+    assert long["ds"] == "x" * 200
+
+
 def test_reason_not_in_response_body(authed):
     client, _, _ = authed
     r = client.get("/api/datasets/priv")

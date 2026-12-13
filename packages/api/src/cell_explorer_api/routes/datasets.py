@@ -263,12 +263,12 @@ async def get_dataset(
         .outerjoin(DatasetMetadata, DatasetMetadata.dataset_id == Dataset.id)
         .where(Dataset.slug == slug)
     )
+    request_context.note_dataset(slug)  # before the lookup, so a 404 says what was asked for
     result = await db.exec(statement)
     row = result.first()
     if row is None:
         raise HTTPException(status_code=404, detail="Dataset not found")
     dataset, datasource, collection, metadata = row
-    request_context.note_dataset(dataset.slug)
     dataset.datasource = datasource
     dataset.collection = collection
     if not user_can_access(dataset, user=user):
@@ -331,6 +331,7 @@ async def access_dataset(
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Get access credentials for a dataset."""
+    request_context.note_dataset(slug)  # before the lookup, so a 404 says what was asked for
     statement = select(Dataset, Datasource).join(Datasource).where(Dataset.slug == slug)
     result = await db.exec(statement)
     row = result.first()
@@ -338,7 +339,6 @@ async def access_dataset(
         raise HTTPException(status_code=404, detail="Dataset not found")
 
     dataset, datasource = row
-    request_context.note_dataset(dataset.slug)
     dataset.datasource = datasource
 
     if dataset.is_public:
