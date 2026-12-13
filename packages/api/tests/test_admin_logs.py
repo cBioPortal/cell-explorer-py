@@ -91,6 +91,13 @@ async def test_source_and_note_reported(client, tmp_path, monkeypatch):
     assert body["source_note"] == "fell back"
 
 
+async def test_response_includes_searched_to(client, tmp_path):
+    _write(tmp_path, [_rec(1), _rec(2)])
+    body = (await client.get("/api/admin/logs", headers=KEY)).json()
+    assert "searched_to" in body
+    assert body["searched_to"].startswith("2026-12-12T10:00:01")
+
+
 async def test_kubernetes_unavailable_is_503(client, monkeypatch):
     class Boom:
         name = "kubernetes"

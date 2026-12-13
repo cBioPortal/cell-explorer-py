@@ -37,6 +37,7 @@ class LogsResponse(BaseModel):
     source_note: str | None
     next_cursor: str | None
     oldest: datetime | None
+    searched_to: datetime | None
 
 
 def _filters(
@@ -81,15 +82,15 @@ async def recent_logs(
     f = _filters(level, kind, user_id, ds, route, status_class, q)
     source, note = await _source(request)
     try:
-        records, next_cursor = await source.recent(limit, before, f)
+        page = await source.recent(limit, before, f)
     except KubernetesUnavailable as exc:
         raise HTTPException(status_code=503, detail=exc.reason) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail="Invalid cursor") from exc
     oldest = await asyncio.to_thread(lambda: source.oldest)
     return LogsResponse(
-        records=records, source=source.name, source_note=note,
-        next_cursor=next_cursor, oldest=oldest,
+        records=page.records, source=source.name, source_note=note,
+        next_cursor=page.next_cursor, oldest=oldest, searched_to=page.searched_to,
     )
 
 

@@ -88,12 +88,15 @@ class TestFileSource:
         src = FileLogSource(tmp_path, FILENAME, block_size=37)
         assert src.name == "file"
 
-        page1, cur1 = await src.recent(4, None, NO_FILTER)
+        _p = await src.recent(4, None, NO_FILTER)
+        page1, cur1 = _p.records, _p.next_cursor
         assert _msgs(page1) == ["m9", "m8", "m7", "m6"]
         assert isinstance(cur1, str)
-        page2, cur2 = await src.recent(4, cur1, NO_FILTER)
+        _p = await src.recent(4, cur1, NO_FILTER)
+        page2, cur2 = _p.records, _p.next_cursor
         assert _msgs(page2) == ["m5", "m4", "m3", "m2"]
-        page3, cur3 = await src.recent(4, cur2, NO_FILTER)
+        _p = await src.recent(4, cur2, NO_FILTER)
+        page3, cur3 = _p.records, _p.next_cursor
         assert _msgs(page3) == ["m1", "m0"]
         assert cur3 is None
 
@@ -105,7 +108,7 @@ class TestFileSource:
 
     async def test_missing_file_is_empty(self, tmp_path):
         src = FileLogSource(tmp_path, FILENAME)
-        assert await src.recent(10, None, NO_FILTER) == ([], None)
+        assert tuple(await src.recent(10, None, NO_FILTER)) == ([], None, None)
         assert src.oldest is None
 
     async def test_filters_level_user_route_status_q(self, tmp_path):
@@ -120,7 +123,7 @@ class TestFileSource:
         src = FileLogSource(tmp_path, FILENAME)
 
         async def msgs(**kw):
-            records, _ = await src.recent(100, None, LogFilters(**kw))
+            records = (await src.recent(100, None, LogFilters(**kw))).records
             return _msgs(records)
 
         assert await msgs(level="WARNING") == ["m2", "m1"]
@@ -134,19 +137,78 @@ class TestFileSource:
         assert await msgs(q="R-ABC") == ["m3"]
         assert await msgs(q="Harvest") == ["harvest failed for crc"]
 
-    async def test_raw_lines_kept(self, tmp_path):
+    async def test_plain_line_ends_history(self, tmp_path):
         _write(tmp_path / FILENAME, [
             _line(0),
             "INFO  [alembic.runtime.migration] Running upgrade",
             _line(1),
         ])
         src = FileLogSource(tmp_path, FILENAME)
-        records, _ = await src.recent(10, None, NO_FILTER)
-        assert records[1] == {
-            "lvl": "INFO", "kind": "raw", "msg": "INFO  [alembic.runtime.migration] Running upgrade",
-        }
-        raw_only, _ = await src.recent(10, None, LogFilters(kind="raw"))
-        assert len(raw_only) == 1
+        page = await src.recent(10, None, NO_FILTER)
+        assert _msgs(page.records) == ["m1"]
+        assert page.next_cursor is None
+        assert (await src.recent(10, None, LogFilters(kind="raw"))).records == []
+
+    async def test_mixed_file_stops_at_switch_over(self, tmp_path):
+        plain = [f"2026-12-12 10:00:00,000 INFO x hello{i}" for i in range(3)]
+        _write(tmp_path / FILENAME, plain + [_line(i) for i in range(3)])
+        src = FileLogSource(tmp_path, FILENAME, block_size=37)
+        page = await src.recent(500, None, NO_FILTER)
+        assert _msgs(page.records) == ["m2", "m1", "m0"]
+        assert page.next_cursor is None
+        got, cur = [], None
+        while True:
+            page = await src.recent(2, cur, NO_FILTER)
+            got += page.records
+            cur = page.next_cursor
+            if cur is None:
+                break
+        assert _msgs(got) == ["m2", "m1", "m0"]
+        assert all(r["kind"] != "raw" for r in got)
+
+    async def test_legacy_rotated_file_is_not_read(self, tmp_path):
+        _write(tmp_path / f"{FILENAME}.2026-12-11", [f"2026-12-11 10:00:00,000 INFO x old{i}" for i in range(3)])
+        _write(tmp_path / FILENAME, [_line(i) for i in range(3)])
+        src = FileLogSource(tmp_path, FILENAME)
+        page = await src.recent(500, None, NO_FILTER)
+        assert _msgs(page.records) == ["m2", "m1", "m0"]
+        assert page.next_cursor is None
+
+    async def test_partial_trailing_line_is_not_a_boundary(self, tmp_path):
+        _write(tmp_path / FILENAME, [_line(i) for i in range(3)])
+        with open(tmp_path / FILENAME, "a") as fh:
+            fh.write('{"t": "2026-12-12T10:00:09+00:00", "msg": "half')
+        src = FileLogSource(tmp_path, FILENAME, block_size=37)
+        records = (await src.recent(500, None, NO_FILTER)).records
+        assert {"m2", "m1", "m0"} <= set(_msgs(records))
+
+    async def test_overlong_line_is_not_a_boundary(self, tmp_path):
+        big = _line(5, msg="x" * (log_sources._MAX_LINE + 10))
+        _write(tmp_path / FILENAME, [_line(0), _line(1), big, _line(6), _line(7)])
+        src = FileLogSource(tmp_path, FILENAME, block_size=64 * 1024)
+        records = (await src.recent(5000, None, NO_FILTER)).records
+        msgs = set(_msgs(records))
+        assert {"m7", "m6", "m1", "m0"} <= msgs
+
+    async def test_cursor_at_boundary_ends_history(self, tmp_path):
+        _write(tmp_path / FILENAME, ["plain old line"] + [_line(i) for i in range(3)])
+        src = FileLogSource(tmp_path, FILENAME)
+        page = await src.recent(3, None, NO_FILTER)
+        assert len(page.records) == 3
+        if page.next_cursor is not None:
+            page = await src.recent(3, page.next_cursor, NO_FILTER)
+            assert page.records == []
+            assert page.next_cursor is None
+
+    async def test_file_page_reports_searched_to(self, tmp_path):
+        _write(tmp_path / FILENAME, [_line(i) for i in (1, 2, 3)])
+        src = FileLogSource(tmp_path, FILENAME)
+        t = lambda i: datetime.fromisoformat(_t(i))
+        assert (await src.recent(2, None, NO_FILTER)).searched_to == t(2)
+        assert (await src.recent(10, None, NO_FILTER)).searched_to == t(1)
+        empty = tmp_path / "empty"
+        empty.mkdir()
+        assert (await FileLogSource(empty, FILENAME).recent(10, None, NO_FILTER)).searched_to is None
 
     async def test_older_pages_into_rotated_files(self, tmp_path):
         _write(tmp_path / f"{FILENAME}.2026-12-10", [_line(i) for i in range(3)])
@@ -155,11 +217,14 @@ class TestFileSource:
         _write(tmp_path / "unrelated.log", [_line(99)])
         src = FileLogSource(tmp_path, FILENAME)
 
-        page1, cur = await src.recent(4, None, NO_FILTER)
+        _p = await src.recent(4, None, NO_FILTER)
+        page1, cur = _p.records, _p.next_cursor
         assert _msgs(page1) == ["m8", "m7", "m6", "m5"]
-        page2, cur = await src.recent(4, cur, NO_FILTER)
+        _p = await src.recent(4, cur, NO_FILTER)
+        page2, cur = _p.records, _p.next_cursor
         assert _msgs(page2) == ["m4", "m3", "m2", "m1"]
-        page3, cur = await src.recent(4, cur, NO_FILTER)
+        _p = await src.recent(4, cur, NO_FILTER)
+        page3, cur = _p.records, _p.next_cursor
         assert _msgs(page3) == ["m0"]
         assert cur is None
         assert src.oldest == datetime(2026, 12, 12, 10, 0, 0, tzinfo=timezone.utc)
@@ -169,18 +234,21 @@ class TestFileSource:
         # bytes after the live file is renamed by a rotation.
         _write(tmp_path / FILENAME, [_line(i) for i in range(6)])
         src = FileLogSource(tmp_path, FILENAME)
-        page1, cur = await src.recent(3, None, NO_FILTER)
+        _p = await src.recent(3, None, NO_FILTER)
+        page1, cur = _p.records, _p.next_cursor
         assert _msgs(page1) == ["m5", "m4", "m3"]
         os.rename(tmp_path / FILENAME, tmp_path / f"{FILENAME}.2026-12-11")
         _write(tmp_path / FILENAME, [_line(10)])
-        page2, cur = await src.recent(3, cur, NO_FILTER)
+        _p = await src.recent(3, cur, NO_FILTER)
+        page2, cur = _p.records, _p.next_cursor
         assert _msgs(page2) == ["m2", "m1", "m0"]
 
     async def test_scan_cap_returns_cursor_to_continue(self, tmp_path):
         _write(tmp_path / FILENAME, [_line(i, lvl="DEBUG") for i in range(50)] + [_line(50, lvl="ERROR")])
         _write(tmp_path / FILENAME, [_line(51, lvl="ERROR")], mode="a")
         src = FileLogSource(tmp_path, FILENAME, max_scan_bytes=500)
-        records, cur = await src.recent(10, None, LogFilters(level="ERROR"))
+        _p = await src.recent(10, None, LogFilters(level="ERROR"))
+        records, cur = _p.records, _p.next_cursor
         assert _msgs(records) == ["m51", "m50"]
         assert cur is not None  # budget ran out before the file did
 
@@ -313,7 +381,7 @@ class TestKubernetesSource:
         )
         src = _k8s_source(tmp_path, fake)
         assert src.name == "kubernetes"
-        records, _ = await src.recent(10, None, NO_FILTER)
+        records = (await src.recent(10, None, NO_FILTER)).records
         assert _msgs(records) == ["m1"]
         lists = [r for r in fake.requests if r.url.path == f"/api/v1/namespaces/{NS}/pods"]
         assert parse_qs(lists[0].url.query.decode())["labelSelector"] == ["app=cell-explorer"]
@@ -331,7 +399,7 @@ class TestKubernetesSource:
         monkeypatch.setattr(asyncio, "to_thread", spy)
         fake = FakeK8s(pods=[_pod("api-a")], logs={"api-a": [_k8s_line(i) for i in range(3)]})
         src = _k8s_source(tmp_path, fake)
-        records, _ = await src.recent(10, None, NO_FILTER)
+        records = (await src.recent(10, None, NO_FILTER)).records
         assert calls
         assert _msgs(records) == ["m2", "m1", "m0"]
 
@@ -341,7 +409,7 @@ class TestKubernetesSource:
             logs={"api-a": [_k8s_line(1)], "mcp-1": [_k8s_line(2)]},
         )
         src = _k8s_source(tmp_path, fake, selector="app=cell-explorer-mcp")
-        records, _ = await src.recent(10, None, NO_FILTER)
+        records = (await src.recent(10, None, NO_FILTER)).records
         assert _msgs(records) == ["m2"]
         assert not any(r.url.path.endswith("/pods/api-a") for r in fake.requests)
 
@@ -354,10 +422,12 @@ class TestKubernetesSource:
             },
         )
         src = _k8s_source(tmp_path, fake)
-        page1, cur = await src.recent(4, None, NO_FILTER)
+        _p = await src.recent(4, None, NO_FILTER)
+        page1, cur = _p.records, _p.next_cursor
         assert _msgs(page1) == ["m5", "m4", "m3", "m2"]
         assert [r["pod"] for r in page1] == ["api-b", "api-a", "api-b", "api-a"]
-        page2, cur = await src.recent(4, cur, NO_FILTER)
+        _p = await src.recent(4, cur, NO_FILTER)
+        page2, cur = _p.records, _p.next_cursor
         assert _msgs(page2) == ["m1", "m0"]
         assert cur is None
         assert src.oldest == datetime(2026, 12, 12, 10, 0, 0, tzinfo=timezone.utc)
@@ -366,6 +436,15 @@ class TestKubernetesSource:
             assert q["timestamps"] == ["true"]
             assert "tailLines" in q
 
+    async def test_k8s_page_reports_searched_to(self, tmp_path):
+        fake = FakeK8s(
+            pods=[_pod("api-a"), _pod("api-b")],
+            logs={"api-a": [_k8s_line(i) for i in (2, 4)], "api-b": [_k8s_line(i) for i in (1, 3)]},
+        )
+        src = _k8s_source(tmp_path, fake)
+        page = await src.recent(2, None, NO_FILTER)
+        assert page.searched_to == datetime(2026, 12, 12, 10, 0, 1, tzinfo=timezone.utc)
+
     async def test_cursor_handles_identical_timestamps(self, tmp_path):
         same = [_k8s_line(1, _line(1, msg=f"same{i}")) for i in range(3)]
         fake = FakeK8s(pods=[_pod("api-a")], logs={"api-a": [_k8s_line(0), *same, _k8s_line(2)]})
@@ -373,7 +452,8 @@ class TestKubernetesSource:
         seen = []
         cur = None
         while True:
-            page, cur = await src.recent(2, cur, NO_FILTER)
+            _p = await src.recent(2, cur, NO_FILTER)
+            page, cur = _p.records, _p.next_cursor
             seen += _msgs(page)
             if cur is None:
                 break
@@ -386,7 +466,7 @@ class TestKubernetesSource:
             logs={"api-a": [_k8s_line(0, _line(0, lvl="ERROR")), _k8s_line(1)]},
         )
         src = _k8s_source(tmp_path, fake)
-        records, _ = await src.recent(10, None, LogFilters(level="ERROR"))
+        records = (await src.recent(10, None, LogFilters(level="ERROR"))).records
         assert _msgs(records) == ["m0"]
 
     async def test_previous_container_log_included_when_restarted(self, tmp_path):
@@ -396,7 +476,7 @@ class TestKubernetesSource:
             previous={"api-a": [_k8s_line(1, _line(1, msg="before restart"))]},
         )
         src = _k8s_source(tmp_path, fake)
-        records, _ = await src.recent(10, None, NO_FILTER)
+        records = (await src.recent(10, None, NO_FILTER)).records
         assert _msgs(records) == ["m3", "after restart", "before restart"]
         prev = [r for r in fake.log_requests() if "previous=true" in r.url.query.decode()]
         assert [r.url.path for r in prev] == [f"/api/v1/namespaces/{NS}/pods/api-a/log"]
@@ -407,7 +487,7 @@ class TestKubernetesSource:
             logs={"api-a": [_k8s_line(3, "INFO  [alembic] Running upgrade", frac="5"), _k8s_line(4)]},
         )
         src = _k8s_source(tmp_path, fake)
-        records, _ = await src.recent(10, None, NO_FILTER)
+        records = (await src.recent(10, None, NO_FILTER)).records
         raw = records[1]
         assert raw["kind"] == "raw"
         assert raw["msg"] == "INFO  [alembic] Running upgrade"
@@ -601,7 +681,7 @@ class TestResolve:
         )
         assert isinstance(source, KubernetesLogSource)
         assert note is None
-        records, _ = await source.recent(10, None, NO_FILTER)
+        records = (await source.recent(10, None, NO_FILTER)).records
         assert _msgs(records) == ["m1"]
 
     async def test_off_returns_none(self, tmp_path):

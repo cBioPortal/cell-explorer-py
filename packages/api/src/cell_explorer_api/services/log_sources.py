@@ -40,7 +40,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from time import monotonic
-from typing import Literal, Protocol, runtime_checkable
+from typing import Literal, NamedTuple, Protocol, runtime_checkable
 
 import httpx
 from pydantic import BaseModel, field_validator
@@ -95,6 +95,18 @@ class LogFilters(BaseModel):
         return True
 
 
+class RecentPage(NamedTuple):
+    """One page of :meth:`LogSource.recent`.
+
+    ``searched_to`` is the earliest line time the call read (matching or not),
+    so a caller can show how far back a filtered page looked.
+    """
+
+    records: list[dict]
+    next_cursor: str | None
+    searched_to: datetime | None
+
+
 @runtime_checkable
 class LogSource(Protocol):
     name: str
@@ -106,8 +118,9 @@ class LogSource(Protocol):
 
     async def recent(
         self, limit: int, before: str | None, f: LogFilters
-    ) -> tuple[list[dict], str | None]:
-        """Up to ``limit`` matching records, newest first, and a cursor for older ones (None at the end)."""
+    ) -> RecentPage:
+        """Up to ``limit`` matching records, newest first, a cursor for older ones (None at the end),
+        and the earliest line time read."""
         ...
 
     def follow(self, f: LogFilters) -> AsyncIterator[dict]:
@@ -132,6 +145,19 @@ def parse_line(line: str, pod: str | None) -> dict:
     if pod is not None:
         rec["pod"] = pod
     return rec
+
+
+def _json_record(line: str) -> dict | None:
+    """The line as a JSON object, or None when it is anything else."""
+    line = line.rstrip("\r\n")
+    if line.startswith("{"):
+        try:
+            rec = json.loads(line)
+        except ValueError:
+            return None
+        if isinstance(rec, dict):
+            return rec
+    return None
 
 
 def _parse_time(value) -> datetime | None:
@@ -168,13 +194,21 @@ _MAX_LINE = 1024 * 1024
 
 
 def _lines_backwards(fh, end: int, block_size: int):
-    """Yield ``(start_offset, line_bytes)`` for lines ending at or before ``end``, last line first.
+    """Yield ``(start_offset, line_bytes, complete)`` for lines ending at or before ``end``, last line first.
+
+    ``complete`` is True for a newline-terminated line of at most ``_MAX_LINE``
+    bytes: not the unterminated last line of a file that doesn't end with a
+    newline, and not a piece of a longer line that was split.
 
     Reads ``block_size`` bytes at a time from the end, so memory stays bounded
     by the block plus one line (lines over 1 MiB are split).
     """
     pos = end
     head = b""  # bytes from pos up to the first newline seen: a line's tail
+    next_incomplete = False  # the next line yielded is not newline-terminated
+    if end > 0:
+        fh.seek(end - 1)
+        next_incomplete = fh.read(1) != b"\n"
     while pos > 0:
         step = min(block_size, pos)
         pos -= step
@@ -186,12 +220,15 @@ def _lines_backwards(fh, end: int, block_size: int):
         for part in parts[1:]:
             complete.append((offset, part))
             offset += len(part) + 1
-        yield from reversed(complete)
+        for off, part in reversed(complete):
+            yield off, part, not next_incomplete and len(part) <= _MAX_LINE
+            next_incomplete = False
         if len(head) > _MAX_LINE:
-            yield pos, head
+            yield pos, head, False
             head = b""
+            next_incomplete = True  # the rest of this line is not newline-terminated
     if head:
-        yield 0, head
+        yield 0, head, not next_incomplete and len(head) <= _MAX_LINE
 
 
 class FileLogSource:
@@ -260,14 +297,17 @@ class FileLogSource:
 
     async def recent(
         self, limit: int, before: str | None, f: LogFilters
-    ) -> tuple[list[dict], str | None]:
+    ) -> RecentPage:
         """Newest-first page. Scans at most ``max_scan_bytes`` per call; when that
-        runs out first, returns what matched so far with a cursor to continue."""
+        runs out first, returns what matched so far with a cursor to continue.
+
+        History ends at the first complete non-JSON line (files written before
+        JSON logging): nothing older is read."""
         return await asyncio.to_thread(self._recent_sync, limit, before, f)
 
     def _recent_sync(
         self, limit: int, before: str | None, f: LogFilters
-    ) -> tuple[list[dict], str | None]:
+    ) -> RecentPage:
         files = self._stat_files()
         start, end = 0, None
         if before is not None:
@@ -277,8 +317,9 @@ class FileLogSource:
                     start, end = idx, min(int(cur.get("o", 0)), size)
                     break
             else:
-                return [], None  # that file has been deleted by rotation
+                return RecentPage([], None, None)  # that file has been deleted by rotation
         out: list[dict] = []
+        searched_to: datetime | None = None
         budget = self._max_scan_bytes
         for idx in range(start, len(files)):
             path, ino, size = files[idx]
@@ -288,18 +329,27 @@ class FileLogSource:
             except FileNotFoundError:
                 continue
             with fh:
-                for off, raw in _lines_backwards(fh, size if end is None else end, self._block_size):
+                for off, raw, complete in _lines_backwards(fh, size if end is None else end, self._block_size):
                     budget -= len(raw) + 1
                     if raw.strip():
-                        rec = parse_line(raw.decode("utf-8", "replace"), None)
+                        text = raw.decode("utf-8", "replace")
+                        rec = _json_record(text)
+                        if rec is None:
+                            if complete:
+                                return RecentPage(out, None, searched_to)  # pre-JSON history
+                            rec = parse_line(text, None)
+                        else:
+                            t = _parse_time(rec.get("t"))
+                            if t is not None and (searched_to is None or t < searched_to):
+                                searched_to = t
                         if f.matches(rec):
                             out.append(rec)
                     if len(out) >= limit or budget <= 0:
                         if off == 0 and last_file:
-                            return out, None
-                        return out, _encode_cursor({"s": "file", "i": ino, "o": off})
+                            return RecentPage(out, None, searched_to)
+                        return RecentPage(out, _encode_cursor({"s": "file", "i": ino, "o": off}), searched_to)
             end = None
-        return out, None
+        return RecentPage(out, None, searched_to)
 
     async def follow(self, f: LogFilters) -> AsyncIterator[dict]:
         """Lines appended from now on, polled every ``poll_interval`` seconds.
@@ -567,7 +617,7 @@ class KubernetesLogSource:
 
     async def recent(
         self, limit: int, before: str | None, f: LogFilters
-    ) -> tuple[list[dict], str | None]:
+    ) -> RecentPage:
         cur_t, cur_k = None, 0
         if before is not None:
             cur = _decode_cursor(before, "k8s")
@@ -595,6 +645,7 @@ class KubernetesLogSource:
             if first is not None:
                 firsts.append(first)
         self._oldest = min(firsts) if firsts else None
+        searched_to = self._oldest
         merged.sort(key=lambda item: item[:4], reverse=True)
 
         if cur_t is not None and cur_k:
@@ -608,10 +659,11 @@ class KubernetesLogSource:
 
         page = merged[:limit]
         if len(merged) <= limit or not page:
-            return [item[4] for item in page], None
+            return RecentPage([item[4] for item in page], None, searched_to)
         last = page[-1][0]
         k = sum(1 for item in page if item[0] == last) + (cur_k if last == cur_t else 0)
-        return [item[4] for item in page], _encode_cursor({"s": "k8s", "t": last.isoformat(), "k": k})
+        cursor = _encode_cursor({"s": "k8s", "t": last.isoformat(), "k": k})
+        return RecentPage([item[4] for item in page], cursor, searched_to)
 
     def _collect(self, pod: _Pod, previous: bool, lines: list[str], keep: int, cur_t, f):
         """The last ``keep`` matching records at or before ``cur_t`` from one container log,

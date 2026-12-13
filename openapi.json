@@ -5440,6 +5440,18 @@
               }
             ],
             "title": "Oldest"
+          },
+          "searched_to": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Searched To"
           }
         },
         "type": "object",
@@ -5448,7 +5460,8 @@
           "source",
           "source_note",
           "next_cursor",
-          "oldest"
+          "oldest",
+          "searched_to"
         ],
         "title": "LogsResponse"
       },
