@@ -258,7 +258,8 @@ def test_overlong_asset_filename_degrades_the_field_not_the_load(
     assert bundle.brand.logo.on_light == "ok.svg"
     assert bundle.asset_filenames == frozenset({"ok.svg"})
     assert any(
-        e["event"] == "branding.field_invalid" and "onDark" in e["detail"]
+        e["event"] == "branding.field_invalid" and e["field"] == "logo.onDark"
+        and e["reason"] == "filename_too_long"
         for e in log_events(caplog)
     )
 

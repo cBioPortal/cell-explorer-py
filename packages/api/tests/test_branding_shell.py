@@ -12,7 +12,7 @@ from cell_explorer_api.shell import render_index_html, render_webmanifest
 
 
 def _brand(raw: dict):
-    return parse_brand(raw, warn=lambda _msg: None)
+    return parse_brand(raw, warn=lambda _field, _reason: None)
 
 
 def _branded(**raw):
@@ -300,6 +300,7 @@ def test_anchor_miss_is_logged_as_an_error(shell_dir: Path, caplog):
     misses = [
         e for e in log_events(caplog)
         if e["event"] == "shell.anchor_unmatched" and "theme-color" in e["anchor"]
+        and e["level"] == "error"
     ]
     assert len(misses) == 1, log_events(caplog)
 

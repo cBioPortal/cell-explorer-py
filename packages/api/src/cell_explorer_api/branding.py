@@ -96,52 +96,52 @@ DEFAULT_BRAND = Brand(
 )
 
 
-def _section(raw: dict, key: str, warn: Callable[[str], None]) -> dict:
+def _section(raw: dict, key: str, warn: Callable[[str, str], None]) -> dict:
     """Return raw[key] when it is a mapping, else warn and return empty."""
     value = raw.get(key)
     if value is None:
         return {}
     if not isinstance(value, dict):
-        warn(f"brand.json: '{key}' must be an object, got {type(value).__name__}; ignoring")
+        warn(key, "wrong_type")
         return {}
     return value
 
 
-def _text(raw: dict, key: str, warn: Callable[[str], None]) -> str | None:
+def _text(raw: dict, key: str, warn: Callable[[str, str], None]) -> str | None:
     value = raw.get(key)
     if value is None:
         return None
     if not isinstance(value, str):
-        warn(f"brand.json: '{key}' must be a string; ignoring")
+        warn(key, "wrong_type")
         return None
     limit = _MAX_LEN[key]
     if len(value) > limit:
-        warn(f"brand.json: '{key}' exceeds {limit} characters; ignoring")
+        warn(key, "too_long")
         return None
     return value
 
 
-def _color(raw: dict, key: str, warn: Callable[[str], None]) -> str | None:
+def _color(raw: dict, key: str, warn: Callable[[str, str], None]) -> str | None:
     value = raw.get(key)
     if value is None:
         return None
     if not isinstance(value, str) or not HEX_RE.match(value):
-        warn(f"brand.json: colors.{key} must be #RRGGBB; ignoring")
+        warn(f"colors.{key}", "not_a_colour")
         return None
     return value
 
 
-def _asset(raw: dict, section: str, key: str, warn: Callable[[str], None]) -> str | None:
+def _asset(raw: dict, section: str, key: str, warn: Callable[[str, str], None]) -> str | None:
     value = raw.get(key)
     if value is None:
         return None
     if not isinstance(value, str):
-        warn(f"brand.json: {section}.{key} must be a string; ignoring")
+        warn(f"{section}.{key}", "wrong_type")
         return None
     # A bare basename only. Anything with a separator or a parent reference is a
     # traversal attempt or a mistake; both are rejected the same way.
     if "/" in value or ".." in value or value in {"", "."}:
-        warn(f"brand.json: {section}.{key} must be a bare filename; ignoring")
+        warn(f"{section}.{key}", "not_a_bare_filename")
         return None
     # Bytes, not characters: the kernel's limit is on the encoded name, and a
     # filename well under 256 characters can exceed it once non-ASCII
@@ -149,34 +149,29 @@ def _asset(raw: dict, section: str, key: str, warn: Callable[[str], None]) -> st
     # whether the file exists (ENAMETOOLONG) rather than reporting absence, so
     # this has to be caught here rather than left to the existence check.
     if len(value.encode("utf-8")) > MAX_ASSET_FILENAME_BYTES:
-        warn(
-            f"brand.json: {section}.{key} exceeds {MAX_ASSET_FILENAME_BYTES} bytes; ignoring"
-        )
+        warn(f"{section}.{key}", "filename_too_long")
         return None
     if PurePosixPath(value).suffix.lower() not in ALLOWED_ASSET_SUFFIXES:
-        warn(
-            f"brand.json: {section}.{key} has a disallowed extension; "
-            f"allowed: {', '.join(sorted(ALLOWED_ASSET_SUFFIXES))}; ignoring"
-        )
+        warn(f"{section}.{key}", "disallowed_extension")
         return None
     return value
 
 
-def _href(raw: dict, key: str, warn: Callable[[str], None]) -> str | None:
+def _href(raw: dict, key: str, warn: Callable[[str, str], None]) -> str | None:
     value = raw.get(key)
     if value is None:
         return None
     if not isinstance(value, str):
-        warn(f"brand.json: '{key}' must be a string; ignoring")
+        warn(key, "wrong_type")
         return None
     parsed = urlparse(value)
     if parsed.scheme not in {"http", "https"} or not parsed.netloc:
-        warn(f"brand.json: '{key}' must be an absolute http(s) URL; ignoring")
+        warn(key, "not_an_absolute_http_url")
         return None
     return value
 
 
-def parse_brand(raw: dict, *, warn: Callable[[str], None]) -> Brand:
+def parse_brand(raw: dict, *, warn: Callable[[str, str], None]) -> Brand:
     """Validate a raw brand.json mapping into a Brand, field by field.
 
     Invalid fields are dropped with a warning and take the cBioPortal default.
@@ -199,10 +194,7 @@ def parse_brand(raw: dict, *, warn: Callable[[str], None]) -> Brand:
     colors_raw = _section(raw, "colors", warn)
     ink = _color(colors_raw, "ink", warn)
     if ink is not None and relative_luminance(ink) > MAX_INK_LUMINANCE:
-        warn(
-            f"brand.json: colors.ink {ink} has relative luminance above "
-            f"{MAX_INK_LUMINANCE}; it is a dark band behind light text; ignoring"
-        )
+        warn("colors.ink", "too_light_for_dark_background")
         ink = None
     theme_color = _color(colors_raw, "themeColor", warn)
     colors = BrandColors(
@@ -324,7 +316,10 @@ def load_bundle(brand_dir: Path | None) -> BrandBundle:
         return _NO_BUNDLE
 
     brand = parse_brand(
-        raw, warn=lambda detail: log.warning("branding.field_invalid", detail=detail)
+        raw,
+        warn=lambda field, reason: log.warning(
+            "branding.field_invalid", field=field, reason=reason
+        ),
     )
 
     # Filenames passed validation; now confirm they exist on disk.
