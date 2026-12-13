@@ -116,6 +116,9 @@ def test_httpx_quiet(tmp_path):
     configure_logging(_settings(tmp_path))
     assert logging.getLogger("httpx").getEffectiveLevel() == logging.WARNING
     assert logging.getLogger("httpcore").getEffectiveLevel() == logging.WARNING
+    # The second-generation clients (used by MCP and TestClient) log under their own names.
+    assert logging.getLogger("httpx2").getEffectiveLevel() == logging.WARNING
+    assert logging.getLogger("httpcore2.http11").getEffectiveLevel() == logging.WARNING
 
 
 def test_explicit_ds_kept_inside_a_request(tmp_path):

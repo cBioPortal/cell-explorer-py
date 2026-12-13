@@ -252,7 +252,7 @@ def configure_logging(settings: Settings) -> None:
         lg.handlers.clear()
         lg.propagate = True
 
-    for noisy in ("httpx", "httpcore"):
+    for noisy in ("httpx", "httpcore", "httpx2", "httpcore2"):
         logging.getLogger(noisy).setLevel(logging.WARNING)
 
 
