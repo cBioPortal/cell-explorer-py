@@ -8,6 +8,7 @@ from typing import Any
 
 import typer
 
+import cell_explorer_api.logging_setup  # noqa: F401  (side effect: configures structlog -> stdlib, so CLI warnings go to stderr)
 from cell_explorer_api.cli.callback_server import CallbackTimeout, start_callback_server
 from cell_explorer_api.cli.config import (
     AuthConfig,
