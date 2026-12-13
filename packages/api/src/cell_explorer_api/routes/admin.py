@@ -652,8 +652,8 @@ async def update_dataset(
     dataset.updated_at = utcnow()
     db.add(dataset)
 
-    added = False
-    if new_path is not None and new_path != store.path:
+    switched = new_path is not None and new_path != store.path
+    if switched:
         existing = (
             await db.exec(
                 select(DatasetStore).where(
@@ -667,7 +667,6 @@ async def update_dataset(
             existing = await add_store(
                 db, dataset, datasource_id=store.datasource_id, path=new_path
             )
-            added = True
         # The previous store stays, inactive, with its own metadata.
         store = existing
         await activate_store(db, dataset, store)
@@ -675,7 +674,9 @@ async def update_dataset(
     await db.refresh(dataset)
     await db.refresh(store)
 
-    if added:
+    if switched:
+        # Always re-harvest the store switched to: a reused store's row may be
+        # old, or only a record of a failed attempt.
         datasource = (
             await db.exec(select(Datasource).where(Datasource.id == store.datasource_id))
         ).one()

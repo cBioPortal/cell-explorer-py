@@ -206,6 +206,8 @@ async def test_update_path_switches_store_and_reuses_the_old_one(app_with_dataso
             json=_create_payload(datasource_id, "tiny_v3.zarr"),
             headers=AUTH_HEADER,
         )
+        created = (await client.get("/api/admin/datasets", headers=AUTH_HEADER)).json()
+        first_attempt = created["datasets"][0]["metadata"]["last_attempt_at"]
         moved = await client.put(
             "/api/admin/datasets/tiny", json={"path": "chat_obs_v3.zarr"}, headers=AUTH_HEADER
         )
@@ -217,6 +219,10 @@ async def test_update_path_switches_store_and_reuses_the_old_one(app_with_dataso
         public = await client.get("/api/datasets/tiny")
     assert back.json()["path"] == "tiny_v3.zarr"
     assert back.json()["metadata"]["n_obs"] == 12
+    assert back.json()["metadata"]["status"] == "ok"
+    assert (
+        back.json()["metadata"]["last_attempt_at"] > first_attempt
+    ), "switching back to an existing store must re-harvest it"
     assert public.json()["metadata"]["n_obs"] == 12
 
     async with AsyncSession(app.state.db_engine) as session:
