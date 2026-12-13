@@ -12,6 +12,7 @@ import json
 import logging
 import queue
 import socket
+import sys
 from datetime import datetime, timezone
 from logging.handlers import QueueHandler, QueueListener, TimedRotatingFileHandler
 from typing import Literal
@@ -123,8 +124,34 @@ def _render_json(logger, method_name: str, event_dict: dict) -> str:
     return json.dumps(event_dict, default=str)
 
 
+def _text_fields(logger, method_name: str, event_dict: dict) -> dict:
+    """Console fields: local HH:MM:SS, level, logger; kind and req lead the message."""
+    record = event_dict["_record"]
+    event_dict["timestamp"] = datetime.fromtimestamp(record.created).strftime("%H:%M:%S")
+    event_dict["level"] = record.levelname.lower()
+    event_dict["logger"] = record.name
+    kind = event_dict.pop("kind", None) or getattr(record, "kind", "app")
+    req = event_dict.pop("req", None) or getattr(record, "req", None)
+    lead = " ".join(str(x) for x in (kind, req) if x)
+    event_dict["event"] = f"{lead} {event_dict.get('event')}"
+    event_dict.pop("pod", None)
+    for key in ("user_id", "ds"):
+        if event_dict.get(key) is None:
+            event_dict.pop(key, None)
+    return event_dict
+
+
 def build_formatter(kind: Literal["json", "text"]) -> logging.Formatter:
     """A formatter for the listener's handlers; stdlib and structlog records alike."""
+    if kind == "text":
+        return structlog.stdlib.ProcessorFormatter(
+            foreign_pre_chain=[_foreign_fields],
+            processors=[
+                _text_fields,
+                structlog.stdlib.ProcessorFormatter.remove_processors_meta,
+                structlog.dev.ConsoleRenderer(colors=sys.stderr.isatty()),
+            ],
+        )
     if kind != "json":
         raise ValueError(f"unknown log format: {kind}")
     return structlog.stdlib.ProcessorFormatter(
@@ -174,13 +201,14 @@ structlog.configure(
 _queue: queue.Queue = queue.Queue()
 _listener: QueueListener | None = None
 _file_path: str | None = None
+_console_format: str | None = None
 
 
 def _build_listener(settings: Settings) -> QueueListener:
     formatter = build_formatter("json")
     console = logging.StreamHandler()
     console.set_name(CONSOLE_HANDLER_NAME)
-    console.setFormatter(formatter)
+    console.setFormatter(build_formatter(settings.log_console_format))
     file_handler = TimedRotatingFileHandler(
         filename=settings.log_dir / settings.log_filename,
         when=settings.log_rotation_when,
@@ -196,16 +224,17 @@ def configure_logging(settings: Settings) -> None:
     Safe to call repeatedly (tests create many apps): one queue handler on the
     root logger, one console handler; the file handler follows the latest path.
     """
-    global _listener, _file_path
+    global _listener, _file_path, _console_format
     settings.log_dir.mkdir(parents=True, exist_ok=True)
     path = str(settings.log_dir / settings.log_filename)
 
-    if _listener is None or path != _file_path:
+    if _listener is None or path != _file_path or settings.log_console_format != _console_format:
         stop_listener()
         for h in (_listener.handlers if _listener else ()):
             h.close()
         _listener = _build_listener(settings)
         _file_path = path
+        _console_format = settings.log_console_format
     start_listener()
 
     root = logging.getLogger()

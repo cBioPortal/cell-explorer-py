@@ -12,6 +12,8 @@ services:
       # any GIT_SHA baked into the image by Dockerfile is preserved). The
       # `make dev-docker` target exports this from `git rev-parse`.
       - GIT_SHA
+      # Readable console logs in development (the log file stays JSON).
+      - LOG_CONSOLE_FORMAT=text
     volumes:
       # Mount local source for hot-reload
       - ./packages/api/src:/app/packages/api/src

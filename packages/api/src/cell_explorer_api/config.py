@@ -56,6 +56,8 @@ class Settings(BaseSettings):
 
     # Logging
     log_level: str = "INFO"
+    # Console format: json (default) or text (readable, for development); the file is always JSON.
+    log_console_format: Literal["json", "text"] = "json"
     log_rotation_interval: str = "daily"
     log_backup_count: int = 30
     log_filename: str = "cell-explorer.log"

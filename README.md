@@ -92,6 +92,7 @@ than "broken".
 | `APP_DATA_DIR` | `./data` | Holds the SQLite database and `logs/` |
 | `DATABASE_URL` | unset | Defaults to SQLite at `$APP_DATA_DIR/cell_explorer.db`; Postgres: `postgresql+asyncpg://user:pass@host:5432/db` |
 | `LOG_LEVEL` | `INFO` | |
+| `LOG_CONSOLE_FORMAT` | `json` | `json` or `text` (readable, for development); the log file is always JSON |
 | `LOG_ROTATION_INTERVAL` | `daily` | `daily`, `hourly` or `weekly` |
 | `LOG_BACKUP_COUNT` | `30` | Rotated files retained |
 | `LOG_FILENAME` | `cell-explorer.log` | Written under `$APP_DATA_DIR/logs/`; the same lines also go to stderr |

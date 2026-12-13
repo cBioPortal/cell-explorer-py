@@ -181,3 +181,58 @@ def test_structlog_logger_before_configure_does_not_raise():
     proc = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60)
     assert proc.returncode == 0, proc.stderr
     assert "early.event" in proc.stdout + proc.stderr
+
+
+def _console_run(tmp_path, fmt, emit):
+    import io
+
+    from cell_explorer_api import logging_setup
+
+    kwargs = {} if fmt is None else {"log_console_format": fmt}
+    settings = Settings(app_data_dir=tmp_path, database_url="sqlite+aiosqlite://", **kwargs)
+    configure_logging(settings)
+    stream = io.StringIO()
+    for h in logging_setup._listener.handlers:
+        if h.name == logging_setup.CONSOLE_HANDLER_NAME:
+            h.setStream(stream)
+    emit()
+    stop_listener()
+    return settings, stream.getvalue()
+
+
+def test_text_console_is_readable(tmp_path):
+    settings, out = _console_run(
+        tmp_path, "text",
+        lambda: _in_request(lambda: structlog.get_logger("t").info("hello", ms=5)),
+    )
+    assert "r-abc" in out and "hello" in out and "ms=5" in out
+    assert not out.startswith("{")
+    assert "\x1b[" not in out
+    last = _lines(settings)[-1]
+    assert last["msg"] == "hello" and last["ms"] == 5 and last["req"] == "r-abc"
+
+
+def test_text_console_prints_traceback(tmp_path):
+    def emit():
+        try:
+            raise ValueError("bad")
+        except ValueError:
+            structlog.get_logger("t").exception("boom")
+
+    _, out = _console_run(tmp_path, "text", emit)
+    assert "Traceback" in out and "ValueError: bad" in out
+    assert len(out.splitlines()) > 1
+
+
+def test_json_console_is_default(tmp_path):
+    _, out = _console_run(tmp_path, None, lambda: structlog.get_logger("t").info("hello"))
+    assert json.loads(out.splitlines()[0])["msg"] == "hello"
+
+
+def test_text_console_renders_stdlib_lines(tmp_path):
+    _, out = _console_run(
+        tmp_path, "text",
+        lambda: logging.getLogger("uvicorn.error").info("Started server process [%d]", 7),
+    )
+    assert "Started server process [7]" in out
+    assert not out.startswith("{")
