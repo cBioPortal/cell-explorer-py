@@ -185,20 +185,41 @@ class TestFileSource:
     async def test_overlong_line_is_not_a_boundary(self, tmp_path):
         big = _line(5, msg="x" * (log_sources._MAX_LINE + 10))
         _write(tmp_path / FILENAME, [_line(0), _line(1), big, _line(6), _line(7)])
-        src = FileLogSource(tmp_path, FILENAME, block_size=64 * 1024)
+        src = FileLogSource(tmp_path, FILENAME, block_size=37)
+        with open(tmp_path / FILENAME, "rb") as fh:
+            size = os.fstat(fh.fileno()).st_size
+            assert len(list(log_sources._lines_backwards(fh, size, 37))) > 5  # the big line is split
         records = (await src.recent(5000, None, NO_FILTER)).records
         msgs = set(_msgs(records))
         assert {"m7", "m6", "m1", "m0"} <= msgs
+
+    async def test_garbled_json_line_is_not_a_boundary(self, tmp_path):
+        garbled = _line(2)[:-12] + _line(3)  # cut-short write, next record appended
+        _write(tmp_path / FILENAME, [_line(0), _line(1), garbled, _line(4)])
+        src = FileLogSource(tmp_path, FILENAME)
+        page = await src.recent(500, None, NO_FILTER)
+        assert page.next_cursor is None
+        assert [r["kind"] for r in page.records] == ["app", "raw", "app", "app"]
+        assert _msgs([r for r in page.records if r["kind"] == "app"]) == ["m4", "m1", "m0"]
+        got, cur = [], None
+        while True:
+            page = await src.recent(1, cur, NO_FILTER)
+            got += page.records
+            cur = page.next_cursor
+            if cur is None:
+                break
+        assert [r["kind"] for r in got] == ["app", "raw", "app", "app"]
+        assert _msgs([r for r in got if r["kind"] == "app"]) == ["m4", "m1", "m0"]
 
     async def test_cursor_at_boundary_ends_history(self, tmp_path):
         _write(tmp_path / FILENAME, ["plain old line"] + [_line(i) for i in range(3)])
         src = FileLogSource(tmp_path, FILENAME)
         page = await src.recent(3, None, NO_FILTER)
         assert len(page.records) == 3
-        if page.next_cursor is not None:
-            page = await src.recent(3, page.next_cursor, NO_FILTER)
-            assert page.records == []
-            assert page.next_cursor is None
+        assert page.next_cursor is not None
+        page = await src.recent(3, page.next_cursor, NO_FILTER)
+        assert page.records == []
+        assert page.next_cursor is None
 
     async def test_file_page_reports_searched_to(self, tmp_path):
         _write(tmp_path / FILENAME, [_line(i) for i in (1, 2, 3)])

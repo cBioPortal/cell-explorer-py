@@ -301,8 +301,9 @@ class FileLogSource:
         """Newest-first page. Scans at most ``max_scan_bytes`` per call; when that
         runs out first, returns what matched so far with a cursor to continue.
 
-        History ends at the first complete non-JSON line (files written before
-        JSON logging): nothing older is read."""
+        History ends at the first complete line that does not start with ``{``
+        (files written before JSON logging): nothing older is read. A garbled
+        line that does start with ``{`` is shown as a raw record instead."""
         return await asyncio.to_thread(self._recent_sync, limit, before, f)
 
     def _recent_sync(
@@ -335,7 +336,7 @@ class FileLogSource:
                         text = raw.decode("utf-8", "replace")
                         rec = _json_record(text)
                         if rec is None:
-                            if complete:
+                            if complete and not text.lstrip().startswith("{"):
                                 return RecentPage(out, None, searched_to)  # pre-JSON history
                             rec = parse_line(text, None)
                         else:
