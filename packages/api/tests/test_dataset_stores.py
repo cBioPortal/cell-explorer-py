@@ -1,0 +1,147 @@
+"""Dataset stores: the one-active invariant, the store service, and creation."""
+
+import asyncio
+import uuid
+
+import pytest
+import pytest_asyncio
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy.exc import IntegrityError
+from sqlmodel import SQLModel, select
+from sqlmodel.ext.asyncio.session import AsyncSession
+
+from cell_explorer_api.config import Settings
+from cell_explorer_api.db import create_engine
+from cell_explorer_api.db.models import (
+    Dataset,
+    DatasetStore,
+    Datasource,
+    DatasourceType,
+)
+from cell_explorer_api.main import create_app
+from cell_explorer_api.services.dataset_stores import (
+    StoreConflict,
+    activate_store,
+    add_store,
+    get_active_store,
+)
+
+pytestmark = pytest.mark.asyncio(loop_scope="session")
+
+API_KEY = "test-admin-key"
+AUTH_HEADER = {"Authorization": f"Bearer {API_KEY}"}
+
+
+@pytest_asyncio.fixture(loop_scope="session")
+async def engine():
+    engine = create_engine("sqlite+aiosqlite://")
+    async with engine.begin() as conn:
+        await conn.run_sync(SQLModel.metadata.create_all)
+    yield engine
+    await engine.dispose()
+
+
+@pytest_asyncio.fixture(loop_scope="session")
+async def session(engine):
+    async with AsyncSession(engine, expire_on_commit=False) as session:
+        yield session
+
+
+async def _dataset(session) -> Dataset:
+    ds = Datasource(name="CDN", type=DatasourceType.S3_CLOUDFRONT, base_url="https://x.test")
+    session.add(ds)
+    await session.flush()
+    dataset = Dataset(
+        datasource_id=ds.id, name="D", slug=f"d-{uuid.uuid4().hex[:6]}", path="a.zarr"
+    )
+    session.add(dataset)
+    await session.flush()
+    return dataset
+
+
+async def test_second_active_store_rejected(session):
+    dataset = await _dataset(session)
+    for path in ("a.zarr", "b.zarr"):
+        session.add(
+            DatasetStore(
+                dataset_id=dataset.id,
+                datasource_id=dataset.datasource_id,
+                path=path,
+                is_active=True,
+            )
+        )
+    with pytest.raises(IntegrityError):
+        await session.commit()
+    await session.rollback()
+
+
+async def test_add_store_duplicate_location_conflict(session):
+    dataset = await _dataset(session)
+    await add_store(session, dataset, datasource_id=dataset.datasource_id, path="a.zarr")
+    with pytest.raises(StoreConflict):
+        await add_store(session, dataset, datasource_id=dataset.datasource_id, path="a.zarr")
+    await session.rollback()
+
+
+async def test_activate_store_switches_and_mirrors(session):
+    dataset = await _dataset(session)
+    a = await add_store(session, dataset, datasource_id=dataset.datasource_id, path="a.zarr")
+    await activate_store(session, dataset, a)
+    b = await add_store(session, dataset, datasource_id=dataset.datasource_id, path="b.zarr")
+    before = dataset.updated_at
+    await asyncio.sleep(0.01)
+    await activate_store(session, dataset, b)
+    await session.commit()
+    await session.refresh(a)
+    await session.refresh(b)
+    await session.refresh(dataset)
+    assert b.is_active and not a.is_active
+    assert dataset.path == "b.zarr"
+    assert dataset.updated_at > before
+    assert (await get_active_store(session, dataset.id)).id == b.id
+
+
+async def test_activate_store_idempotent(session):
+    dataset = await _dataset(session)
+    a = await add_store(session, dataset, datasource_id=dataset.datasource_id, path="a.zarr")
+    await activate_store(session, dataset, a)
+    b = await add_store(session, dataset, datasource_id=dataset.datasource_id, path="b.zarr")
+    await activate_store(session, dataset, b)
+    await activate_store(session, dataset, b)
+    await session.commit()
+    rows = (
+        await session.exec(select(DatasetStore).where(DatasetStore.dataset_id == dataset.id))
+    ).all()
+    assert [r.is_active for r in rows].count(True) == 1
+
+
+async def test_create_dataset_failed_harvest_still_has_active_store(zarr_server):
+    app = create_app(Settings(database_url="sqlite+aiosqlite://", admin_api_key=API_KEY))
+    engine = create_engine("sqlite+aiosqlite://")
+    async with engine.begin() as conn:
+        await conn.run_sync(SQLModel.metadata.create_all)
+    async with AsyncSession(engine, expire_on_commit=False) as s:
+        ds = Datasource(name="F", type=DatasourceType.S3_CLOUDFRONT, base_url=zarr_server)
+        s.add(ds)
+        await s.commit()
+        datasource_id = ds.id
+    app.state.db_engine = engine
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        res = await client.post(
+            "/api/admin/datasets",
+            json={
+                "datasource_id": str(datasource_id),
+                "name": "Nope",
+                "slug": "nope",
+                "path": "does_not_exist.zarr",
+                "is_public": True,
+            },
+            headers=AUTH_HEADER,
+        )
+    assert res.status_code == 201
+    async with AsyncSession(engine) as s:
+        stores = (await s.exec(select(DatasetStore))).all()
+    assert len(stores) == 1
+    assert stores[0].is_active
+    assert stores[0].datasource_id == datasource_id
+    assert stores[0].path == "does_not_exist.zarr"

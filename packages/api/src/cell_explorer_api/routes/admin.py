@@ -28,6 +28,7 @@ from cell_explorer_api.db.oauth_models import McpResource
 from cell_explorer_api.routes.datasets import _obs_columns_response
 from cell_explorer_api.schemas.obs import ObsColumnInfo
 from cell_explorer_api.services import oauth_store, users
+from cell_explorer_api.services.dataset_stores import activate_store, add_store
 from cell_explorer_api.services.default_view import DefaultViewError, validate_default_view
 from cell_explorer_api.services.facets import (
     FacetDefinition,
@@ -479,10 +480,15 @@ async def create_dataset(
     dataset = Dataset(**data)
     db.add(dataset)
     try:
-        await db.commit()
+        await db.flush()
     except IntegrityError:
         await db.rollback()
         raise HTTPException(status_code=409, detail="Dataset with this slug already exists")
+    store = await add_store(
+        db, dataset, datasource_id=dataset.datasource_id, path=dataset.path
+    )
+    await activate_store(db, dataset, store)
+    await db.commit()
     await db.refresh(dataset)
 
     # Best-effort: a store that cannot be read must not fail the catalog write.

@@ -4,7 +4,7 @@ import enum
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import Index, Text, UniqueConstraint
+from sqlalchemy import Index, Text, UniqueConstraint, text
 from sqlmodel import Field, JSON, Relationship, SQLModel, Column
 
 
@@ -77,6 +77,36 @@ class Collection(SQLModel, table=True):
     updated_at: datetime = Field(default_factory=utcnow)
 
     datasets: list["Dataset"] = Relationship(back_populates="collection")
+
+
+class DatasetStore(SQLModel, table=True):
+    """One converted copy of a dataset; exactly one per dataset is active."""
+
+    __tablename__ = "dataset_stores"
+    __table_args__ = (
+        UniqueConstraint("dataset_id", "datasource_id", "path", name="uq_dataset_stores_location"),
+        Index(
+            "uq_dataset_stores_one_active",
+            "dataset_id",
+            unique=True,
+            sqlite_where=text("is_active"),
+            postgresql_where=text("is_active"),
+        ),
+    )
+
+    id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
+    dataset_id: uuid.UUID = Field(foreign_key="datasets.id", index=True, ondelete="CASCADE")
+    datasource_id: uuid.UUID = Field(foreign_key="datasources.id")
+    path: str
+    label: str | None = None
+    is_active: bool = Field(default=False)
+    # Unused until a later phase.
+    descriptor_overrides: dict = Field(
+        default_factory=dict,
+        sa_column=Column(JSON, nullable=False, server_default="{}"),
+    )
+    created_at: datetime = Field(default_factory=utcnow)
+    updated_at: datetime = Field(default_factory=utcnow)
 
 
 class Dataset(SQLModel, table=True):
