@@ -1,6 +1,6 @@
 """Test data builders shared across the suite."""
 
-from cell_explorer_api.db.models import Dataset, DatasetMetadata, DatasetStore, Datasource
+from cell_explorer_api.db.models import Dataset, DatasetStore, DatasetStoreMetadata, Datasource
 
 
 async def make_dataset(
@@ -12,7 +12,7 @@ async def make_dataset(
     metadata: dict | None = None,
     **fields,
 ) -> Dataset:
-    """A dataset with its active store and, if `metadata` is given, a metadata row.
+    """A dataset with its active store and, if `metadata` is given, that store's metadata row.
 
     `path` defaults to "<slug>.zarr" and `name` to the slug. Flushed, not committed.
     """
@@ -27,6 +27,6 @@ async def make_dataset(
     session.add(store)
     await session.flush()
     if metadata is not None:
-        session.add(DatasetMetadata(dataset_id=dataset.id, **metadata))
+        session.add(DatasetStoreMetadata(store_id=store.id, **metadata))
         await session.flush()
     return dataset

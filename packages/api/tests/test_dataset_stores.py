@@ -13,10 +13,13 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 from cell_explorer_api.config import Settings
 from cell_explorer_api.db import create_engine
 from cell_explorer_api.db.models import (
+    Collection,
     Dataset,
     DatasetStore,
+    DatasetStoreMetadata,
     Datasource,
     DatasourceType,
+    utcnow,
 )
 from cell_explorer_api.main import create_app
 from cell_explorer_api.services.dataset_stores import (
@@ -143,3 +146,42 @@ async def test_create_dataset_failed_harvest_still_has_active_store(zarr_server)
     assert stores[0].is_active
     assert stores[0].datasource_id == datasource_id
     assert stores[0].path == "does_not_exist.zarr"
+
+
+def _harvested(n_obs: int) -> dict:
+    return dict(
+        n_obs=n_obs, n_vars=5, zarr_version=3, obsm_keys=["X_umap"],
+        obs_columns=["cell_type"], var_columns=[], layers=[],
+        fetched_at=utcnow(), status="ok",
+    )
+
+
+async def test_metadata_follows_active_store():
+    app = create_app(Settings(database_url="sqlite+aiosqlite://", admin_api_key=API_KEY))
+    engine = create_engine("sqlite+aiosqlite://")
+    async with engine.begin() as conn:
+        await conn.run_sync(SQLModel.metadata.create_all)
+    async with AsyncSession(engine, expire_on_commit=False) as s:
+        ds = Datasource(name="CDN", type=DatasourceType.S3_CLOUDFRONT, base_url="https://x.test")
+        collection = Collection(name="Study", slug="study")
+        s.add_all([ds, collection])
+        await s.flush()
+        dataset = await make_dataset(
+            s, datasource=ds, slug="atlas", collection_id=collection.id, is_public=True,
+            metadata=_harvested(10),
+        )
+        b = await add_store(s, dataset, datasource_id=ds.id, path="b.zarr")
+        s.add(DatasetStoreMetadata(store_id=b.id, **_harvested(20)))
+        await activate_store(s, dataset, b)
+        await s.commit()
+    app.state.db_engine = engine
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        one = await client.get("/api/datasets/atlas")
+        listing = await client.get("/api/datasets")
+        admin = await client.get("/api/admin/datasets", headers=AUTH_HEADER)
+        detail = await client.get("/api/collections/study")
+    assert one.json()["metadata"]["n_obs"] == 20
+    assert [d["metadata"]["n_obs"] for d in listing.json()["datasets"]] == [20]
+    assert [d["metadata"]["n_obs"] for d in admin.json()["datasets"]] == [20]
+    assert [d["metadata"]["n_obs"] for d in detail.json()["datasets"]] == [20]

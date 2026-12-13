@@ -1,4 +1,4 @@
-"""Tests for the DatasetMetadata table."""
+"""Tests for the DatasetStoreMetadata table."""
 
 from sqlmodel import SQLModel, select
 from sqlmodel.ext.asyncio.session import AsyncSession
@@ -6,7 +6,7 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 from cell_explorer_api.db import create_engine
 from cell_explorer_api.db.models import (
     Dataset,
-    DatasetMetadata,
+    DatasetStoreMetadata,
     Datasource,
     DatasourceType,
 )
@@ -22,7 +22,7 @@ async def _engine():
     return engine
 
 
-async def _seed_dataset(session: AsyncSession) -> Dataset:
+async def _seed_dataset(session: AsyncSession, metadata: dict) -> Dataset:
     ds = Datasource(
         name="Test CDN",
         type=DatasourceType.S3_CLOUDFRONT,
@@ -37,15 +37,14 @@ async def _seed_dataset(session: AsyncSession) -> Dataset:
         slug="public-atlas",
         path="datasets/public.zarr",
         is_public=True,
+        metadata=metadata,
     )
 
 
 async def test_dataset_metadata_round_trip():
     engine = await _engine()
     async with AsyncSession(engine) as session:
-        dataset = await _seed_dataset(session)
-        session.add(DatasetMetadata(
-            dataset_id=dataset.id,
+        await _seed_dataset(session, dict(
             n_obs=870000,
             n_vars=2000,
             zarr_version=3,
@@ -59,7 +58,7 @@ async def test_dataset_metadata_round_trip():
         ))
         await session.commit()
 
-        result = await session.exec(select(DatasetMetadata))
+        result = await session.exec(select(DatasetStoreMetadata))
         row = result.one()
         assert row.n_obs == 870000
         assert row.obsm_keys == ["X_umap"]
@@ -71,12 +70,11 @@ async def test_dataset_metadata_round_trip():
 async def test_dataset_metadata_cascades_on_dataset_delete():
     engine = await _engine()
     async with AsyncSession(engine) as session:
-        dataset = await _seed_dataset(session)
-        session.add(DatasetMetadata(dataset_id=dataset.id, n_obs=10, status="ok"))
+        dataset = await _seed_dataset(session, dict(n_obs=10, status="ok"))
         await session.commit()
 
         await session.delete(dataset)
         await session.commit()
 
-        result = await session.exec(select(DatasetMetadata))
+        result = await session.exec(select(DatasetStoreMetadata))
         assert result.all() == []

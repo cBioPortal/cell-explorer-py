@@ -19,7 +19,8 @@ from cell_explorer_api.db.models import (
     DATASOURCE_TYPE_DESCRIPTIONS,
     Collection,
     Dataset,
-    DatasetMetadata,
+    DatasetStore,
+    DatasetStoreMetadata,
     Datasource,
     DatasourceType,
     utcnow,
@@ -28,7 +29,12 @@ from cell_explorer_api.db.oauth_models import McpResource
 from cell_explorer_api.routes.datasets import _obs_columns_response
 from cell_explorer_api.schemas.obs import ObsColumnInfo
 from cell_explorer_api.services import oauth_store, users
-from cell_explorer_api.services.dataset_stores import activate_store, add_store
+from cell_explorer_api.services.dataset_stores import (
+    ACTIVE_STORE_JOIN,
+    activate_store,
+    add_store,
+    get_active_store,
+)
 from cell_explorer_api.services.default_view import DefaultViewError, validate_default_view
 from cell_explorer_api.services.facets import (
     FacetDefinition,
@@ -259,9 +265,17 @@ class FacetDefinitionListResponse(BaseModel):
 DEFAULT_STALE_HOURS = 24
 
 
+async def _store_metadata(db: AsyncSession, store_id: uuid.UUID) -> DatasetStoreMetadata | None:
+    return (
+        await db.exec(
+            select(DatasetStoreMetadata).where(DatasetStoreMetadata.store_id == store_id)
+        )
+    ).first()
+
+
 def _dataset_to_admin_response(
     dataset: Dataset,
-    metadata: DatasetMetadata | None,
+    metadata: DatasetStoreMetadata | None,
     definitions: Sequence[FacetDefinition],
 ) -> DatasetAdminResponse:
     return DatasetAdminResponse(
@@ -399,9 +413,9 @@ async def list_unmapped_columns(
     """
     rows = (
         await db.exec(
-            select(Dataset, DatasetMetadata).join(
-                DatasetMetadata, DatasetMetadata.dataset_id == Dataset.id
-            )
+            select(Dataset, DatasetStoreMetadata)
+            .join(DatasetStore, ACTIVE_STORE_JOIN)
+            .join(DatasetStoreMetadata, DatasetStoreMetadata.store_id == DatasetStore.id)
         )
     ).all()
     definitions = await load_filters(db, enabled_only=True)
@@ -446,8 +460,9 @@ async def list_datasets_admin(
     db: AsyncSession = Depends(get_db),
 ) -> DatasetAdminListResponse:
     statement = (
-        select(Dataset, DatasetMetadata)
-        .outerjoin(DatasetMetadata, DatasetMetadata.dataset_id == Dataset.id)
+        select(Dataset, DatasetStoreMetadata)
+        .join(DatasetStore, ACTIVE_STORE_JOIN)
+        .outerjoin(DatasetStoreMetadata, DatasetStoreMetadata.store_id == DatasetStore.id)
         .order_by(Dataset.created_at, Dataset.id)
     )
     result = await db.exec(statement)
@@ -490,12 +505,13 @@ async def create_dataset(
     await activate_store(db, dataset, store)
     await db.commit()
     await db.refresh(dataset)
+    await db.refresh(store)
 
     # Best-effort: a store that cannot be read must not fail the catalog write.
     datasource = (
-        await db.exec(select(Datasource).where(Datasource.id == dataset.datasource_id))
+        await db.exec(select(Datasource).where(Datasource.id == store.datasource_id))
     ).one()
-    metadata = await harvest_and_store(db, dataset, datasource)
+    metadata = await harvest_and_store(db, dataset, store, datasource)
     await db.commit()
     # commit() expires every object in the session, dataset included — refresh
     # it too, or the response build below triggers an implicit lazy-load that
@@ -512,7 +528,7 @@ async def refresh_all_dataset_metadata(
     payload: BulkRefreshRequest,
     db: AsyncSession = Depends(get_db),
 ) -> BulkRefreshResponse:
-    """Re-harvest metadata for every dataset, or only the stale ones.
+    """Re-harvest the active store of every dataset, or only the stale ones.
 
     Sequential by design: catalogs hold dozens of datasets, and serial
     execution keeps the report ordered and datasource load predictable. This is
@@ -524,20 +540,22 @@ async def refresh_all_dataset_metadata(
     cutoff = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(hours=cutoff_hours)
 
     statement = (
-        select(Dataset, Datasource, DatasetMetadata)
-        .join(Datasource)
-        .outerjoin(DatasetMetadata, DatasetMetadata.dataset_id == Dataset.id)
+        select(Dataset, DatasetStore, Datasource, DatasetStoreMetadata)
+        .join(DatasetStore, ACTIVE_STORE_JOIN)
+        .join(Datasource, Datasource.id == DatasetStore.datasource_id)
+        .outerjoin(DatasetStoreMetadata, DatasetStoreMetadata.store_id == DatasetStore.id)
     )
     rows = (await db.exec(statement)).all()
 
     results: list[RefreshResult] = []
-    for dataset, datasource, metadata in rows:
+    for dataset, store, datasource, metadata in rows:
         # Every object from the bulk `rows` fetch above may have been expired
         # by a *previous* iteration's commit (below) — refresh before touching
         # any attribute, or an access on an expired object triggers an
         # implicit lazy-load that raises MissingGreenlet under the async
         # driver (see the same pattern elsewhere in this file).
         await db.refresh(dataset)
+        await db.refresh(store)
         await db.refresh(datasource)
         if metadata is not None:
             await db.refresh(metadata)
@@ -547,7 +565,7 @@ async def refresh_all_dataset_metadata(
             fresh = metadata is not None and metadata.fetched_at is not None and metadata.fetched_at > cutoff
             if fresh:
                 continue
-        row = await harvest_and_store(db, dataset, datasource)
+        row = await harvest_and_store(db, dataset, store, datasource)
         results.append(RefreshResult(slug=dataset.slug, status=row.status, error=row.error))
         # Commit after each dataset, not once at the end: a sweep spans dozens
         # of sequential harvests, and a gateway timeout or client disconnect
@@ -565,14 +583,19 @@ async def refresh_dataset_metadata(
     slug: str,
     db: AsyncSession = Depends(get_db),
 ) -> DatasetAdminResponse:
-    """Re-harvest metadata for one dataset."""
-    statement = select(Dataset, Datasource).join(Datasource).where(Dataset.slug == slug)
+    """Re-harvest the active store of one dataset."""
+    statement = (
+        select(Dataset, DatasetStore, Datasource)
+        .join(DatasetStore, ACTIVE_STORE_JOIN)
+        .join(Datasource, Datasource.id == DatasetStore.datasource_id)
+        .where(Dataset.slug == slug)
+    )
     row = (await db.exec(statement)).first()
     if row is None:
         raise HTTPException(status_code=404, detail="Dataset not found")
-    dataset, datasource = row
+    dataset, store, datasource = row
 
-    metadata = await harvest_and_store(db, dataset, datasource)
+    metadata = await harvest_and_store(db, dataset, store, datasource)
     await db.commit()
     # commit() expires every object in the session, dataset included — refresh
     # it too, or the response build below triggers an implicit lazy-load that
@@ -609,12 +632,9 @@ async def update_dataset(
     # Every filter, on or off: validation needs the turned-off ones, tagging does not.
     definitions_all = await load_filters(db, enabled_only=False)
     definitions = tuple(d for d in definitions_all if d.enabled)
+    store = await get_active_store(db, dataset.id)
     if updates.get("facet_columns") is not None:
-        metadata_row = (
-            await db.exec(
-                select(DatasetMetadata).where(DatasetMetadata.dataset_id == dataset.id)
-            )
-        ).first()
+        metadata_row = await _store_metadata(db, store.id)
         try:
             updates["facet_columns"] = validate_facet_columns(
                 updates["facet_columns"],
@@ -624,45 +644,48 @@ async def update_dataset(
             )
         except FacetMappingError as exc:
             raise HTTPException(status_code=422, detail=str(exc))
-    previous_path = dataset.path
-    previous_datasource_id = dataset.datasource_id
+    # The path is not a dataset field to set: a new path means a different
+    # store, so it switches the active store instead.
+    new_path = updates.pop("path", None)
     for key, value in updates.items():
         setattr(dataset, key, value)
     dataset.updated_at = utcnow()
     db.add(dataset)
+
+    added = False
+    if new_path is not None and new_path != store.path:
+        existing = (
+            await db.exec(
+                select(DatasetStore).where(
+                    DatasetStore.dataset_id == dataset.id,
+                    DatasetStore.datasource_id == store.datasource_id,
+                    DatasetStore.path == new_path,
+                )
+            )
+        ).first()
+        if existing is None:
+            existing = await add_store(
+                db, dataset, datasource_id=store.datasource_id, path=new_path
+            )
+            added = True
+        # The previous store stays, inactive, with its own metadata.
+        store = existing
+        await activate_store(db, dataset, store)
     await db.commit()
     await db.refresh(dataset)
+    await db.refresh(store)
 
-    store_moved = (
-        dataset.path != previous_path
-        # Dormant until DatasetUpdate grows a datasource_id field — do not
-        # remove this clause as dead code. Once that field exists, this is
-        # what makes moving a dataset to a different datasource trigger a
-        # re-harvest; deleting it would make that future addition silently
-        # skip it.
-        or dataset.datasource_id != previous_datasource_id
-    )
-
-    if store_moved:
+    if added:
         datasource = (
-            await db.exec(select(Datasource).where(Datasource.id == dataset.datasource_id))
+            await db.exec(select(Datasource).where(Datasource.id == store.datasource_id))
         ).one()
-        # The store the dataset now points at differs from the one that
-        # produced the retained values, so a failed re-harvest here must not
-        # preserve them — see store_harvest_result's clear_stale_values.
-        metadata = await harvest_and_store(
-            db, dataset, datasource, clear_stale_values=True
-        )
+        metadata = await harvest_and_store(db, dataset, store, datasource)
         await db.commit()
         # See the same refresh in create_dataset: commit() expires dataset too.
         await db.refresh(dataset)
         await db.refresh(metadata)
     else:
-        metadata = (
-            await db.exec(
-                select(DatasetMetadata).where(DatasetMetadata.dataset_id == dataset.id)
-            )
-        ).first()
+        metadata = await _store_metadata(db, store.id)
 
     return _dataset_to_admin_response(dataset, metadata, definitions)
 

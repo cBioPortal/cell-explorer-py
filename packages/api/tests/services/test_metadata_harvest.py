@@ -7,12 +7,14 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 from cell_explorer_api.db import create_engine
 from cell_explorer_api.db.models import (
     Dataset,
-    DatasetMetadata,
+    DatasetStore,
+    DatasetStoreMetadata,
     Datasource,
     DatasourceType,
 )
+from cell_explorer_api.services.dataset_stores import get_active_store
 from cell_explorer_api.services.metadata_harvest import (
-    harvest_dataset_metadata,
+    harvest_store_metadata,
     store_harvest_result,
 )
 from factories import make_dataset
@@ -42,6 +44,17 @@ def _dataset(datasource: Datasource, path: str) -> Dataset:
     )
 
 
+def _store(dataset: Dataset) -> DatasetStore:
+    """An unsaved store at the dataset's path — harvest reads the store's path."""
+    return DatasetStore(
+        dataset_id=dataset.id, datasource_id=dataset.datasource_id, path=dataset.path
+    )
+
+
+async def _harvest(dataset: Dataset, datasource: Datasource):
+    return await harvest_store_metadata(dataset, _store(dataset), datasource)
+
+
 async def _engine_with_dataset():
     engine = create_engine("sqlite+aiosqlite://")
     async with engine.begin() as conn:
@@ -59,13 +72,14 @@ async def _engine_with_dataset():
         dataset = await make_dataset(
             session, datasource=ds, name="Tiny", slug="tiny", path="tiny_v3.zarr", is_public=True
         )
+        store = await get_active_store(session, dataset.id)
         await session.commit()
-        return engine, dataset.id
+        return engine, store.id
 
 
 async def test_harvest_reads_public_store(zarr_server):
     datasource = _datasource(zarr_server)
-    outcome = await harvest_dataset_metadata(_dataset(datasource, "tiny_v3.zarr"), datasource)
+    outcome = await _harvest(_dataset(datasource, "tiny_v3.zarr"), datasource)
     assert outcome.status == "ok"
     assert outcome.error is None
     assert outcome.metadata.n_obs == 12
@@ -74,13 +88,13 @@ async def test_harvest_reads_public_store(zarr_server):
 async def test_harvest_uses_internal_base_url_when_set(zarr_server):
     datasource = _datasource("https://unreachable.example.com")
     datasource.internal_base_url = zarr_server
-    outcome = await harvest_dataset_metadata(_dataset(datasource, "tiny_v3.zarr"), datasource)
+    outcome = await _harvest(_dataset(datasource, "tiny_v3.zarr"), datasource)
     assert outcome.status == "ok"
 
 
 async def test_harvest_unreachable_store_returns_error(zarr_server):
     datasource = _datasource(zarr_server)
-    outcome = await harvest_dataset_metadata(_dataset(datasource, "does_not_exist.zarr"), datasource)
+    outcome = await _harvest(_dataset(datasource, "does_not_exist.zarr"), datasource)
     assert outcome.status == "error"
     assert outcome.error
     assert outcome.metadata is None
@@ -88,7 +102,7 @@ async def test_harvest_unreachable_store_returns_error(zarr_server):
 
 async def test_harvest_non_anndata_store_returns_error(zarr_server):
     datasource = _datasource(zarr_server)
-    outcome = await harvest_dataset_metadata(_dataset(datasource, "not_anndata.zarr"), datasource)
+    outcome = await _harvest(_dataset(datasource, "not_anndata.zarr"), datasource)
     assert outcome.status == "error"
     assert outcome.metadata is None
 
@@ -97,7 +111,7 @@ async def test_harvest_private_without_credential_ref_returns_error(zarr_server)
     datasource = _datasource(zarr_server)  # credential_ref is None
     dataset = _dataset(datasource, "tiny_v3.zarr")
     dataset.is_public = False
-    outcome = await harvest_dataset_metadata(dataset, datasource)
+    outcome = await _harvest(dataset, datasource)
     assert outcome.status == "error"
     assert "credential_ref" in outcome.error
 
@@ -118,21 +132,21 @@ async def test_harvest_non_credential_error_during_mint_returns_error(zarr_serve
     datasource = _datasource(zarr_server)
     dataset = _dataset(datasource, "tiny_v3.zarr")
     dataset.is_public = False
-    outcome = await harvest_dataset_metadata(dataset, datasource)
+    outcome = await _harvest(dataset, datasource)
     assert outcome.status == "error"
     assert outcome.metadata is None
     assert "key file unreadable" in outcome.error
 
 
 async def test_store_result_writes_values_on_success(zarr_server):
-    engine, dataset_id = await _engine_with_dataset()
+    engine, store_id = await _engine_with_dataset()
     datasource = _datasource(zarr_server)
-    outcome = await harvest_dataset_metadata(_dataset(datasource, "tiny_v3.zarr"), datasource)
+    outcome = await _harvest(_dataset(datasource, "tiny_v3.zarr"), datasource)
 
     async with AsyncSession(engine) as session:
-        await store_harvest_result(session, dataset_id, outcome)
+        await store_harvest_result(session, store_id, outcome)
         await session.commit()
-        row = (await session.exec(select(DatasetMetadata))).one()
+        row = (await session.exec(select(DatasetStoreMetadata))).one()
 
     assert row.status == "ok"
     assert row.n_obs == 12
@@ -141,22 +155,22 @@ async def test_store_result_writes_values_on_success(zarr_server):
 
 
 async def test_failed_harvest_preserves_previous_values(zarr_server):
-    engine, dataset_id = await _engine_with_dataset()
+    engine, store_id = await _engine_with_dataset()
     datasource = _datasource(zarr_server)
 
-    good = await harvest_dataset_metadata(_dataset(datasource, "tiny_v3.zarr"), datasource)
-    bad = await harvest_dataset_metadata(_dataset(datasource, "gone.zarr"), datasource)
+    good = await _harvest(_dataset(datasource, "tiny_v3.zarr"), datasource)
+    bad = await _harvest(_dataset(datasource, "gone.zarr"), datasource)
 
     async with AsyncSession(engine) as session:
-        await store_harvest_result(session, dataset_id, good)
+        await store_harvest_result(session, store_id, good)
         await session.commit()
-        first = (await session.exec(select(DatasetMetadata))).one()
+        first = (await session.exec(select(DatasetStoreMetadata))).one()
         first_fetched_at = first.fetched_at
 
-        await store_harvest_result(session, dataset_id, bad)
+        await store_harvest_result(session, store_id, bad)
         await session.commit()
         session.expire_all()
-        row = (await session.exec(select(DatasetMetadata))).one()
+        row = (await session.exec(select(DatasetStoreMetadata))).one()
 
     assert row.status == "error"
     assert row.error
@@ -165,14 +179,14 @@ async def test_failed_harvest_preserves_previous_values(zarr_server):
 
 
 async def test_stores_obs_facets_on_success(zarr_server):
-    engine, dataset_id = await _engine_with_dataset()
+    engine, store_id = await _engine_with_dataset()
     datasource = _datasource(zarr_server)
-    outcome = await harvest_dataset_metadata(_dataset(datasource, "tiny_v3.zarr"), datasource)
+    outcome = await _harvest(_dataset(datasource, "tiny_v3.zarr"), datasource)
 
     async with AsyncSession(engine) as session:
-        await store_harvest_result(session, dataset_id, outcome)
+        await store_harvest_result(session, store_id, outcome)
         await session.commit()
-        row = (await session.exec(select(DatasetMetadata))).one()
+        row = (await session.exec(select(DatasetStoreMetadata))).one()
 
     assert sorted(row.obs_facets["tissue"]["values"]) == ["brain", "liver", "lung"]
     assert row.obs_facets["tissue"]["cardinality"] == 3
@@ -182,87 +196,80 @@ async def test_stores_obs_facets_on_success(zarr_server):
 async def test_failed_harvest_preserves_obs_facets(zarr_server):
     # Same rule as the other value columns: a transient outage must not blank
     # facets the catalogue is already serving.
-    engine, dataset_id = await _engine_with_dataset()
+    engine, store_id = await _engine_with_dataset()
     datasource = _datasource(zarr_server)
-    good = await harvest_dataset_metadata(_dataset(datasource, "tiny_v3.zarr"), datasource)
-    bad = await harvest_dataset_metadata(_dataset(datasource, "gone.zarr"), datasource)
+    good = await _harvest(_dataset(datasource, "tiny_v3.zarr"), datasource)
+    bad = await _harvest(_dataset(datasource, "gone.zarr"), datasource)
 
     async with AsyncSession(engine) as session:
-        await store_harvest_result(session, dataset_id, good)
+        await store_harvest_result(session, store_id, good)
         await session.commit()
-        await store_harvest_result(session, dataset_id, bad)
+        await store_harvest_result(session, store_id, bad)
         await session.commit()
         session.expire_all()
-        row = (await session.exec(select(DatasetMetadata))).one()
+        row = (await session.exec(select(DatasetStoreMetadata))).one()
 
     assert row.status == "error"
     assert row.obs_facets["tissue"]["cardinality"] == 3
 
 
-async def test_clear_stale_values_clears_obs_facets(zarr_server):
-    # When the dataset's path changed, retained facets describe a store the
-    # dataset no longer points at — they must go with the counts.
-    engine, dataset_id = await _engine_with_dataset()
-    datasource = _datasource(zarr_server)
-    good = await harvest_dataset_metadata(_dataset(datasource, "tiny_v3.zarr"), datasource)
-    bad = await harvest_dataset_metadata(_dataset(datasource, "gone.zarr"), datasource)
-
-    async with AsyncSession(engine) as session:
-        await store_harvest_result(session, dataset_id, good)
-        await session.commit()
-        await store_harvest_result(session, dataset_id, bad, clear_stale_values=True)
-        await session.commit()
-        session.expire_all()
-        row = (await session.exec(select(DatasetMetadata))).one()
-
-    assert row.obs_facets == {}
-    assert row.n_obs is None
-
-
 async def test_stores_strata_on_success(zarr_server):
-    engine, dataset_id = await _engine_with_dataset()
+    engine, store_id = await _engine_with_dataset()
     datasource = _datasource(zarr_server)
-    outcome = await harvest_dataset_metadata(_dataset(datasource, "strata_v3.zarr"), datasource)
+    outcome = await _harvest(_dataset(datasource, "strata_v3.zarr"), datasource)
 
     async with AsyncSession(engine) as session:
-        await store_harvest_result(session, dataset_id, outcome)
+        await store_harvest_result(session, store_id, outcome)
         await session.commit()
-        row = (await session.exec(select(DatasetMetadata))).one()
+        row = (await session.exec(select(DatasetStoreMetadata))).one()
 
     assert row.strata["atomic"] == {"axes": ["cell_type", "tissue"], "n_strata": 4}
     assert row.strata["coarse"][0]["slug"] == "cell_type"
 
 
 async def test_failed_harvest_preserves_strata(zarr_server):
-    engine, dataset_id = await _engine_with_dataset()
+    engine, store_id = await _engine_with_dataset()
     datasource = _datasource(zarr_server)
-    good = await harvest_dataset_metadata(_dataset(datasource, "strata_v3.zarr"), datasource)
-    bad = await harvest_dataset_metadata(_dataset(datasource, "gone.zarr"), datasource)
+    good = await _harvest(_dataset(datasource, "strata_v3.zarr"), datasource)
+    bad = await _harvest(_dataset(datasource, "gone.zarr"), datasource)
 
     async with AsyncSession(engine) as session:
-        await store_harvest_result(session, dataset_id, good)
+        await store_harvest_result(session, store_id, good)
         await session.commit()
-        await store_harvest_result(session, dataset_id, bad)
+        await store_harvest_result(session, store_id, bad)
         await session.commit()
         session.expire_all()
-        row = (await session.exec(select(DatasetMetadata))).one()
+        row = (await session.exec(select(DatasetStoreMetadata))).one()
 
     assert row.status == "error"
     assert row.strata["schema_version"] == "1.0"
 
 
-async def test_clear_stale_values_clears_strata(zarr_server):
-    engine, dataset_id = await _engine_with_dataset()
+async def test_harvest_reads_the_store_path_not_the_dataset_path(zarr_server):
     datasource = _datasource(zarr_server)
-    good = await harvest_dataset_metadata(_dataset(datasource, "strata_v3.zarr"), datasource)
-    bad = await harvest_dataset_metadata(_dataset(datasource, "gone.zarr"), datasource)
+    dataset = _dataset(datasource, "does_not_exist.zarr")
+    store = DatasetStore(
+        dataset_id=dataset.id, datasource_id=datasource.id, path="tiny_v3.zarr"
+    )
+    outcome = await harvest_store_metadata(dataset, store, datasource)
+    assert outcome.status == "ok"
+
+
+async def test_harvest_records_obsm_ncols(zarr_server):
+    engine, store_id = await _engine_with_dataset()
+    datasource = _datasource(zarr_server)
+    outcome = await _harvest(_dataset(datasource, "tiny_v3.zarr"), datasource)
+    assert outcome.metadata.obsm_ncols == {"X_umap": 2}
 
     async with AsyncSession(engine) as session:
-        await store_harvest_result(session, dataset_id, good)
+        await store_harvest_result(session, store_id, outcome)
         await session.commit()
-        await store_harvest_result(session, dataset_id, bad, clear_stale_values=True)
-        await session.commit()
-        session.expire_all()
-        row = (await session.exec(select(DatasetMetadata))).one()
+        row = (await session.exec(select(DatasetStoreMetadata))).one()
+    assert row.store_id == store_id
+    assert row.obsm_ncols == {"X_umap": 2}
 
-    assert row.strata is None
+
+async def test_harvest_records_obsm_ncols_v2(zarr_server):
+    datasource = _datasource(zarr_server)
+    outcome = await _harvest(_dataset(datasource, "tiny_v2.zarr"), datasource)
+    assert outcome.metadata.obsm_ncols == {"X_umap": 2}

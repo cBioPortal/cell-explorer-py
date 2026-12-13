@@ -2,10 +2,18 @@
 
 import uuid
 
+from sqlalchemy import and_
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from cell_explorer_api.db.models import Dataset, DatasetStore, utcnow
+
+# Join condition from a dataset to its active store. Metadata readers go
+# `.join(DatasetStore, ACTIVE_STORE_JOIN).outerjoin(DatasetStoreMetadata, ...)`.
+ACTIVE_STORE_JOIN = and_(
+    DatasetStore.dataset_id == Dataset.id,
+    DatasetStore.is_active == True,  # noqa: E712 — SQL expression, not a Python test
+)
 
 
 class StoreConflict(Exception):

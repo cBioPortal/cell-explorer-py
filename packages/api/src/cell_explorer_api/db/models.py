@@ -155,18 +155,18 @@ class Dataset(SQLModel, table=True):
         return f"{self.datasource.base_url}/{self.path}"
 
 
-class DatasetMetadata(SQLModel, table=True):
-    """Harvested zarr store facts for one dataset.
+class DatasetStoreMetadata(SQLModel, table=True):
+    """Harvested zarr store facts for one dataset store.
 
     Value columns hold the last *successful* harvest; the bookkeeping columns
     describe the last *attempt*. A failed harvest therefore records the failure
     without blanking counts already shown in the catalog.
     """
 
-    __tablename__ = "dataset_metadata"
+    __tablename__ = "dataset_store_metadata"
 
-    dataset_id: uuid.UUID = Field(
-        foreign_key="datasets.id", primary_key=True, ondelete="CASCADE"
+    store_id: uuid.UUID = Field(
+        foreign_key="dataset_stores.id", primary_key=True, ondelete="CASCADE"
     )
 
     # --- last successful harvest ---
@@ -174,6 +174,11 @@ class DatasetMetadata(SQLModel, table=True):
     n_vars: int | None = Field(default=None)
     zarr_version: int | None = Field(default=None)
     obsm_keys: list[str] = Field(default_factory=list, sa_column=Column(JSON))
+    # obsm key -> number of columns in that embedding.
+    obsm_ncols: dict = Field(
+        default_factory=dict,
+        sa_column=Column(JSON, nullable=False, server_default="{}"),
+    )
     obs_columns: list[str] = Field(default_factory=list, sa_column=Column(JSON))
     var_columns: list[str] = Field(default_factory=list, sa_column=Column(JSON))
     # Facet-relevant facts per obs column, keyed by the column's REAL name.

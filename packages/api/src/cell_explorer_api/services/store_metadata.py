@@ -12,7 +12,7 @@ or curated, so they have a proper encoding-type and an X. Callers convert the
 exception into a recorded harvest error.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Literal
 
 import structlog
@@ -48,6 +48,9 @@ class StoreMetadata:
     # None = unknown (the strata read raised); the empty summary
     # {"schema_version": None, "atomic": None, "coarse": []} = no strata.
     strata: dict | None = None
+    # obsm key -> column count, for the keys whose array shape is in the
+    # consolidated metadata.
+    obsm_ncols: dict[str, int] = field(default_factory=dict)
 
 
 async def _layer_keys(zarr_store: ZarrStore) -> list[str]:
@@ -114,6 +117,18 @@ def _node_shape(node: dict | None) -> list | None:
         attrs = node.get("attributes")
         shape = attrs.get("shape") if isinstance(attrs, dict) else None
     return shape if isinstance(shape, list) else None
+
+
+def obsm_ncols(zarr_store: ZarrStore, obsm_keys: list[str]) -> dict[str, int]:
+    """Column count of each 2-D obsm array, from metadata alone — no requests."""
+    cm = zarr_store.consolidated_metadata or {}
+    suffix = "" if zarr_store.zarr_version == 3 else "/.zarray"
+    ncols: dict[str, int] = {}
+    for key in obsm_keys:
+        shape = _node_shape(cm.get(f"obsm/{key}{suffix}"))
+        if shape is not None and len(shape) == 2:
+            ncols[key] = int(shape[1])
+    return ncols
 
 
 def obs_column_raw_dtype(zarr_store: ZarrStore, column: str) -> str:
@@ -228,12 +243,13 @@ async def extract_store_metadata(zarr_store: ZarrStore, source: str | None = Non
     x_encoding, x_dtype = await _x_encoding_and_dtype(zarr_store)
     obs_columns = list(anndata.obs_columns)
     obs_facets = await _harvest_obs_facets(zarr_store, obs_columns)
+    obsm_keys = list(anndata.obsm_keys)
 
     return StoreMetadata(
         n_obs=anndata.n_obs,
         n_vars=anndata.n_vars,
         zarr_version=zarr_store.zarr_version,
-        obsm_keys=list(anndata.obsm_keys),
+        obsm_keys=obsm_keys,
         obs_columns=obs_columns,
         var_columns=list(anndata.var_columns),
         layers=await _layer_keys(zarr_store),
@@ -241,4 +257,5 @@ async def extract_store_metadata(zarr_store: ZarrStore, source: str | None = Non
         x_encoding=x_encoding,
         obs_facets=obs_facets,
         strata=await _strata_summary(zarr_store, source),
+        obsm_ncols=obsm_ncols(zarr_store, obsm_keys),
     )

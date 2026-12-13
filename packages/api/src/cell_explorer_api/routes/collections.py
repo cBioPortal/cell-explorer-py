@@ -15,9 +15,16 @@ from sqlmodel import select
 from cell_explorer_api.auth.models import User
 from cell_explorer_api.auth.bearer import user_or_mcp_caller
 from cell_explorer_api.db import get_db
-from cell_explorer_api.db.models import Collection, Dataset, DatasetMetadata, Datasource
+from cell_explorer_api.db.models import (
+    Collection,
+    Dataset,
+    DatasetStore,
+    DatasetStoreMetadata,
+    Datasource,
+)
 from cell_explorer_api.routes.datasets import DatasetResponse, _dataset_to_response
 from cell_explorer_api.services.access import user_can_access
+from cell_explorer_api.services.dataset_stores import ACTIVE_STORE_JOIN
 from cell_explorer_api.services.facets import load_filters
 
 router = APIRouter(tags=["collections"])
@@ -46,7 +53,7 @@ class CollectionDetail(CollectionSummary):
 
 async def _accessible_by_collection(
     db: AsyncSession, user: User | None, *, collection_id: uuid.UUID | None = None
-) -> dict[uuid.UUID, list[tuple[Dataset, DatasetMetadata | None]]]:
+) -> dict[uuid.UUID, list[tuple[Dataset, DatasetStoreMetadata | None]]]:
     """Group the caller's accessible datasets by collection id.
 
     One query for every dataset, then grouped in Python -- the same shape
@@ -62,16 +69,17 @@ async def _accessible_by_collection(
     the collection detail route can render the same table as the catalogue.
     """
     statement = (
-        select(Dataset, Datasource, Collection, DatasetMetadata)
+        select(Dataset, Datasource, Collection, DatasetStoreMetadata)
         .join(Datasource)
+        .join(DatasetStore, ACTIVE_STORE_JOIN)
         .outerjoin(Collection)
-        .outerjoin(DatasetMetadata, DatasetMetadata.dataset_id == Dataset.id)
+        .outerjoin(DatasetStoreMetadata, DatasetStoreMetadata.store_id == DatasetStore.id)
         .order_by(Dataset.created_at, Dataset.id)
     )
     if collection_id is not None:
         statement = statement.where(Dataset.collection_id == collection_id)
     result = await db.exec(statement)
-    grouped: dict[uuid.UUID, list[tuple[Dataset, DatasetMetadata | None]]] = {}
+    grouped: dict[uuid.UUID, list[tuple[Dataset, DatasetStoreMetadata | None]]] = {}
     for dataset, datasource, collection, metadata in result.all():
         if dataset.collection_id is None:
             continue

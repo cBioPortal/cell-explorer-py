@@ -31,12 +31,12 @@ ever torn down mid-suite.
 import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
-from sqlmodel import SQLModel
+from sqlmodel import SQLModel, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from cell_explorer_api.config import Settings
 from cell_explorer_api.db import create_engine
-from cell_explorer_api.db.models import Datasource, DatasourceType
+from cell_explorer_api.db.models import DatasetStore, Datasource, DatasourceType
 from cell_explorer_api.main import create_app
 
 # See test_metadata_harvest.py / test_store_metadata.py for why this marker is
@@ -196,3 +196,32 @@ async def test_admin_list_includes_strata(app_with_datasource):
         "atomic": {"axes": ["cell_type", "tissue"], "n_strata": 4},
         "coarse": [{"slug": "cell_type", "axes": ["cell_type"], "n_strata": 2}],
     }
+
+
+async def test_update_path_switches_store_and_reuses_the_old_one(app_with_datasource):
+    app, datasource_id = app_with_datasource
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        await client.post(
+            "/api/admin/datasets",
+            json=_create_payload(datasource_id, "tiny_v3.zarr"),
+            headers=AUTH_HEADER,
+        )
+        moved = await client.put(
+            "/api/admin/datasets/tiny", json={"path": "chat_obs_v3.zarr"}, headers=AUTH_HEADER
+        )
+        assert moved.json()["metadata"]["n_obs"] == 120
+
+        back = await client.put(
+            "/api/admin/datasets/tiny", json={"path": "tiny_v3.zarr"}, headers=AUTH_HEADER
+        )
+        public = await client.get("/api/datasets/tiny")
+    assert back.json()["path"] == "tiny_v3.zarr"
+    assert back.json()["metadata"]["n_obs"] == 12
+    assert public.json()["metadata"]["n_obs"] == 12
+
+    async with AsyncSession(app.state.db_engine) as session:
+        stores = (await session.exec(select(DatasetStore))).all()
+    assert sorted((s.path, s.is_active) for s in stores) == [
+        ("chat_obs_v3.zarr", False),
+        ("tiny_v3.zarr", True),
+    ]

@@ -30,7 +30,7 @@ from cell_explorer_api.db.models import (
     ChatThread,
     Collection,
     Dataset,
-    DatasetMetadata,
+    DatasetStoreMetadata,
     Datasource,
     DatasourceType,
     Filter,
@@ -180,7 +180,7 @@ async def test_chat_and_metadata_rows(migrated_url):
             await session.commit()
 
         async with AsyncSession(engine) as session:
-            meta = (await session.exec(select(DatasetMetadata))).one()
+            meta = (await session.exec(select(DatasetStoreMetadata))).one()
             assert meta.obs_facets["cell_type"]["cardinality"] == 3
 
             session.add(ChatFeedback(message_id=message.id, user_sub="user-1", rating="down"))
@@ -191,7 +191,7 @@ async def test_chat_and_metadata_rows(migrated_url):
             # Deleting a dataset cascades to its metadata and its whole chat history.
             await session.delete(await session.get(Dataset, dataset.id))
             await session.commit()
-            for model in (DatasetMetadata, ChatThread, ChatMessageRow, ChatFeedback):
+            for model in (DatasetStoreMetadata, ChatThread, ChatMessageRow, ChatFeedback):
                 assert (await session.exec(select(model))).all() == [], model.__name__
     finally:
         await engine.dispose()
@@ -237,7 +237,7 @@ async def test_copy_from_sqlite(sqlite_url, migrated_url):
 
     counts = await copy(sqlite_url, migrated_url)
     assert counts == {
-        "datasources": 1, "collections": 1, "datasets": 1, "dataset_stores": 1, "dataset_metadata": 1,
+        "datasources": 1, "collections": 1, "datasets": 1, "dataset_stores": 1, "dataset_store_metadata": 1,
         "chat_threads": 1, "chat_messages": 1, "chat_feedback": 1, "chat_usage": 0,
         "oauth_clients": 0, "mcp_resources": 0, "oauth_pending_authorizations": 0,
         "oauth_grants": 0, "oauth_codes": 0, "oauth_tokens": 0, "filters": 5,

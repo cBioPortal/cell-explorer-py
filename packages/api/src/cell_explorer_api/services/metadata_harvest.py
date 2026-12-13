@@ -1,4 +1,4 @@
-"""Fetch zarr store metadata for a dataset and persist it.
+"""Fetch metadata for one of a dataset's zarr stores and persist it.
 
 Never raises. Every failure — unreachable store, un-mintable credentials, a
 store that is not AnnData — becomes a recorded error so the catalog write that
@@ -14,7 +14,13 @@ from sqlmodel import select
 from zarr_access import ZarrStore
 import structlog
 
-from cell_explorer_api.db.models import Dataset, DatasetMetadata, Datasource, utcnow
+from cell_explorer_api.db.models import (
+    Dataset,
+    DatasetStore,
+    DatasetStoreMetadata,
+    Datasource,
+    utcnow,
+)
 from cell_explorer_api.services.credentials import credential_to_headers, mint_credentials
 from cell_explorer_api.services.store_metadata import StoreMetadata, extract_store_metadata
 
@@ -31,21 +37,25 @@ class HarvestOutcome:
     error: str | None = None
 
 
-async def harvest_dataset_metadata(
-    dataset: Dataset, datasource: Datasource
+async def harvest_store_metadata(
+    dataset: Dataset, store: DatasetStore, datasource: Datasource
 ) -> HarvestOutcome:
-    """Fetch store metadata for one dataset. Never raises."""
+    """Fetch metadata for one store of `dataset`. Never raises.
+
+    `dataset` supplies access (is_public) and the log label; the URL and the
+    credentials come from the store's path.
+    """
     # fetch_base_url, not base_url: the API and the browser have different
     # network views of a datasource (docker-compose maps zarr-server to a host
     # port the API container cannot reach). The credential token is signed for
-    # the dataset path, not the URL, so it works either way.
-    url = f"{datasource.fetch_base_url}/{dataset.path}"
+    # the store path, not the URL, so it works either way.
+    url = f"{datasource.fetch_base_url}/{store.path}"
 
     if dataset.is_public:
         headers: dict[str, str] = {}
     else:
         try:
-            headers = credential_to_headers(mint_credentials(datasource, dataset.path))
+            headers = credential_to_headers(mint_credentials(datasource, store.path))
         except Exception as exc:
             # Broad on purpose: mint_credentials/credential_to_headers can raise
             # more than CredentialError (e.g. OSError reading a corrupt/unreadable
@@ -69,31 +79,23 @@ async def harvest_dataset_metadata(
 
 async def store_harvest_result(
     db: AsyncSession,
-    dataset_id: uuid.UUID,
+    store_id: uuid.UUID,
     outcome: HarvestOutcome,
-    *,
-    clear_stale_values: bool = False,
-) -> DatasetMetadata:
-    """Upsert the outcome.
+) -> DatasetStoreMetadata:
+    """Upsert the outcome for one store.
 
-    A success overwrites everything and clears the error. A failure normally
-    updates only the bookkeeping columns, so a transient outage does not blank
-    counts already being served — that is correct when the retained values
-    still describe the store the dataset points at (a refresh).
-
-    `clear_stale_values` is for the one case where that is wrong: the caller
-    just changed which store the dataset points at (an update), and the
-    harvest against the new store failed. The previous values describe a
-    store the dataset no longer points at, so they are cleared rather than
-    preserved — the dataset then correctly reports "unknown" instead of a
-    confident wrong number.
+    A success overwrites everything and clears the error. A failure updates
+    only the bookkeeping columns, so a transient outage does not blank counts
+    already being served. The retained values always describe this same
+    store: pointing a dataset at a different path switches to a different
+    store, with its own row.
     """
     result = await db.exec(
-        select(DatasetMetadata).where(DatasetMetadata.dataset_id == dataset_id)
+        select(DatasetStoreMetadata).where(DatasetStoreMetadata.store_id == store_id)
     )
     row = result.first()
     if row is None:
-        row = DatasetMetadata(dataset_id=dataset_id)
+        row = DatasetStoreMetadata(store_id=store_id)
 
     now = utcnow()
     row.last_attempt_at = now
@@ -105,6 +107,7 @@ async def store_harvest_result(
         row.n_vars = md.n_vars
         row.zarr_version = md.zarr_version
         row.obsm_keys = list(md.obsm_keys)
+        row.obsm_ncols = dict(md.obsm_ncols)
         row.obs_columns = list(md.obs_columns)
         row.var_columns = list(md.var_columns)
         row.obs_facets = {
@@ -123,19 +126,6 @@ async def store_harvest_result(
         row.error = None
     else:
         row.error = outcome.error
-        if clear_stale_values:
-            row.n_obs = None
-            row.n_vars = None
-            row.zarr_version = None
-            row.obsm_keys = []
-            row.obs_columns = []
-            row.var_columns = []
-            row.obs_facets = {}
-            row.layers = []
-            row.x_dtype = None
-            row.x_encoding = None
-            row.strata = None
-            row.fetched_at = None
 
     db.add(row)
     return row
@@ -144,18 +134,15 @@ async def store_harvest_result(
 async def harvest_and_store(
     db: AsyncSession,
     dataset: Dataset,
+    store: DatasetStore,
     datasource: Datasource,
-    *,
-    clear_stale_values: bool = False,
-) -> DatasetMetadata:
-    """Harvest and persist in one call. Does not commit."""
+) -> DatasetStoreMetadata:
+    """Harvest one store and persist the result. Does not commit."""
     started = time.monotonic()
-    outcome = await harvest_dataset_metadata(dataset, datasource)
+    outcome = await harvest_store_metadata(dataset, store, datasource)
     ms = round((time.monotonic() - started) * 1000)
     if outcome.status == "ok":
         log.info("harvest.ok", ds=dataset.slug, ms=ms)
     else:
         log.warning("harvest.failed", ds=dataset.slug, error=outcome.error)
-    return await store_harvest_result(
-        db, dataset.id, outcome, clear_stale_values=clear_stale_values
-    )
+    return await store_harvest_result(db, store.id, outcome)

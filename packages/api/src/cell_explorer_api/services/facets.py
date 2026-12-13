@@ -108,7 +108,7 @@ def resolve_dataset_facets(
 
 
 def column_facts(obs_facets: Mapping[str, Mapping] | None) -> list[ColumnFacts]:
-    """ColumnFacts for each column of a harvested `DatasetMetadata.obs_facets`."""
+    """ColumnFacts for each column of a harvested `DatasetStoreMetadata.obs_facets`."""
     return [
         ColumnFacts(name, f.get("dtype"), f.get("cardinality"))
         for name, f in (obs_facets or {}).items()

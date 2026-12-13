@@ -13,7 +13,13 @@ from cell_explorer_api import request_context
 from cell_explorer_api.auth.models import User
 from cell_explorer_api.auth.bearer import user_or_mcp_caller
 from cell_explorer_api.db import get_db
-from cell_explorer_api.db.models import Collection, Dataset, DatasetMetadata, Datasource
+from cell_explorer_api.db.models import (
+    Collection,
+    Dataset,
+    DatasetStore,
+    DatasetStoreMetadata,
+    Datasource,
+)
 from cell_explorer_api.schemas.obs import ObsColumnInfo
 from cell_explorer_api.services.access import user_can_access
 from cell_explorer_api.services.access_report import needs_roles
@@ -22,6 +28,7 @@ from cell_explorer_api.services.credentials import (
     cookie_domain,
     mint_credentials,
 )
+from cell_explorer_api.services.dataset_stores import ACTIVE_STORE_JOIN
 from cell_explorer_api.services.facets import (
     ColumnFacts,
     FacetDefinition,
@@ -106,7 +113,7 @@ class DatasetAccessDenied(BaseModel):
 
 
 def _obs_columns_response(
-    metadata: DatasetMetadata,
+    metadata: DatasetStoreMetadata,
     facet_columns: Mapping[str, str | None] | None,
     definitions: Sequence[FacetDefinition],
 ) -> list[ObsColumnInfo]:
@@ -145,7 +152,7 @@ def _obs_columns_response(
 
 
 def _metadata_to_response(
-    metadata: DatasetMetadata | None,
+    metadata: DatasetStoreMetadata | None,
     facet_columns: Mapping[str, str | None] | None,
     definitions: Sequence[FacetDefinition],
 ) -> DatasetMetadataResponse | None:
@@ -190,7 +197,7 @@ def _metadata_to_response(
 
 def _dataset_to_response(
     dataset: Dataset,
-    metadata: DatasetMetadata | None,
+    metadata: DatasetStoreMetadata | None,
     definitions: Sequence[FacetDefinition],
 ) -> DatasetResponse:
     """Convert a Dataset model to API response."""
@@ -221,10 +228,11 @@ async def list_datasets(
 ) -> DatasetListResponse:
     """List datasets the caller can access."""
     statement = (
-        select(Dataset, Datasource, Collection, DatasetMetadata)
+        select(Dataset, Datasource, Collection, DatasetStoreMetadata)
         .join(Datasource)
+        .join(DatasetStore, ACTIVE_STORE_JOIN)
         .outerjoin(Collection)
-        .outerjoin(DatasetMetadata, DatasetMetadata.dataset_id == Dataset.id)
+        .outerjoin(DatasetStoreMetadata, DatasetStoreMetadata.store_id == DatasetStore.id)
         .order_by(Dataset.created_at, Dataset.id)
     )
     result = await db.exec(statement)
@@ -257,10 +265,11 @@ async def get_dataset(
     stays 404.
     """
     statement = (
-        select(Dataset, Datasource, Collection, DatasetMetadata)
+        select(Dataset, Datasource, Collection, DatasetStoreMetadata)
         .join(Datasource)
+        .join(DatasetStore, ACTIVE_STORE_JOIN)
         .outerjoin(Collection)
-        .outerjoin(DatasetMetadata, DatasetMetadata.dataset_id == Dataset.id)
+        .outerjoin(DatasetStoreMetadata, DatasetStoreMetadata.store_id == DatasetStore.id)
         .where(Dataset.slug == slug)
     )
     request_context.note_dataset(slug)  # before the lookup, so a 404 says what was asked for

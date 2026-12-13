@@ -18,8 +18,9 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 from log_events import log_events
 from cell_explorer_api.config import Settings
 from cell_explorer_api.db import create_engine
-from cell_explorer_api.db.models import Dataset, DatasetMetadata, Datasource, DatasourceType
+from cell_explorer_api.db.models import Dataset, DatasetStoreMetadata, Datasource, DatasourceType
 from cell_explorer_api.main import create_app
+from cell_explorer_api.services.dataset_stores import get_active_store
 from factories import make_dataset
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -127,7 +128,7 @@ async def test_bulk_refresh_only_stale_includes_never_succeeded(seeded_app):
     """A row that exists but has only ever failed (fetched_at=None) must still
     be treated as stale.
 
-    Seeds a DatasetMetadata row directly (bypassing the refresh endpoint, so
+    Seeds a DatasetStoreMetadata row directly (bypassing the refresh endpoint, so
     the row exists without ever having a successful harvest) with
     status="error" and fetched_at=None. This closes a gap a simplified
     predicate like `fresh = metadata is not None` would sail through: a
@@ -139,9 +140,10 @@ async def test_bulk_refresh_only_stale_includes_never_succeeded(seeded_app):
     async with AsyncSession(engine, expire_on_commit=False) as session:
         result = await session.exec(select(Dataset).where(Dataset.slug == "broken"))
         broken = result.one()
+        store = await get_active_store(session, broken.id)
         session.add(
-            DatasetMetadata(
-                dataset_id=broken.id,
+            DatasetStoreMetadata(
+                store_id=store.id,
                 status="error",
                 error="previous failure",
                 fetched_at=None,
