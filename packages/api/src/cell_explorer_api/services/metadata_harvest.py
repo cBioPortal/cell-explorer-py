@@ -5,7 +5,6 @@ store that is not AnnData — becomes a recorded error so the catalog write that
 triggered the harvest still succeeds.
 """
 
-import logging
 import time
 import uuid
 from dataclasses import dataclass
@@ -19,7 +18,6 @@ from cell_explorer_api.db.models import Dataset, DatasetMetadata, Datasource, ut
 from cell_explorer_api.services.credentials import credential_to_headers, mint_credentials
 from cell_explorer_api.services.store_metadata import StoreMetadata, extract_store_metadata
 
-logger = logging.getLogger(__name__)
 log = structlog.get_logger(__name__)
 
 # Truncated so a verbose upstream traceback cannot bloat the row.
@@ -54,7 +52,7 @@ async def harvest_dataset_metadata(
             # HTTP_TOKEN private key file, jwt.exceptions.InvalidKeyError for bad
             # PEM contents). Every un-mintable-credential failure must become a
             # recorded error, never propagate.
-            logger.warning("credential mint failed for dataset %s: %s", dataset.slug, exc)
+            log.warning("harvest.credential_mint_failed", ds=dataset.slug, error=str(exc))
             message = f"{type(exc).__name__}: {exc}"
             return HarvestOutcome(status="error", error=message[:MAX_ERROR_LENGTH])
 
@@ -62,7 +60,7 @@ async def harvest_dataset_metadata(
         zarr_store = await ZarrStore.open(url, headers=headers)
         metadata = await extract_store_metadata(zarr_store, url)
     except Exception as exc:
-        logger.warning("metadata harvest failed for dataset %s: %s", dataset.slug, exc)
+        log.warning("harvest.open_failed", ds=dataset.slug, error=str(exc))
         message = f"{type(exc).__name__}: {exc}"
         return HarvestOutcome(status="error", error=message[:MAX_ERROR_LENGTH])
 

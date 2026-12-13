@@ -4,6 +4,7 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
+from log_events import log_events
 from cell_explorer_api.branding import DEFAULT_BRAND, parse_brand
 from cell_explorer_api.config import Settings
 from cell_explorer_api.main import create_app
@@ -297,10 +298,10 @@ def test_anchor_miss_is_logged_as_an_error(shell_dir: Path, caplog):
     assert "#112233" not in out
     # And the operator is told which anchor stopped matching.
     misses = [
-        r for r in caplog.records
-        if r.levelno == logging.ERROR and "theme-color" in r.getMessage()
+        e for e in log_events(caplog)
+        if e["event"] == "shell.anchor_unmatched" and "theme-color" in e["anchor"]
     ]
-    assert len(misses) == 1, caplog.records
+    assert len(misses) == 1, log_events(caplog)
 
 
 def test_matching_anchors_log_nothing(shell_dir: Path, caplog):

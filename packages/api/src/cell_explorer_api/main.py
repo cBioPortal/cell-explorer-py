@@ -1,7 +1,6 @@
 """FastAPI application factory."""
 
 import hashlib
-import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -17,7 +16,6 @@ from cell_explorer_api.logging_setup import CONSOLE_HANDLER_NAME, configure_logg
 from cell_explorer_api.routes import router
 from cell_explorer_api.shell import render_index_html, render_webmanifest
 
-logger = logging.getLogger(__name__)
 log = structlog.get_logger(__name__)
 
 # Brand assets are operator content that only changes on restart, but they are
@@ -130,7 +128,7 @@ async def _log_startup(settings: Settings, engine) -> None:
             **note_field,
         )
     except Exception as exc:  # noqa: BLE001 — a log line must not stop startup
-        logger.warning("startup summary failed: %s", exc)
+        log.warning("startup.summary_failed", error=str(exc))
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -301,10 +299,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     index_html.read_text(encoding="utf-8"), brand
                 )
             except (OSError, ValueError) as exc:
-                logger.warning(
-                    "Could not read %s (%s); serving it unbranded and uncached-as-before",
-                    index_html,
-                    exc,
+                log.warning(
+                    "static.index_unreadable", path=str(index_html), error=str(exc)
                 )
                 index_body = None
 
@@ -316,10 +312,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         manifest_path.read_text(encoding="utf-8"), brand
                     )
                 except (OSError, ValueError) as exc:
-                    logger.warning(
-                        "Could not read %s (%s); serving it as a static file",
-                        manifest_path,
-                        exc,
+                    log.warning(
+                        "static.manifest_unreadable",
+                        path=str(manifest_path),
+                        error=str(exc),
                     )
 
             # Both bodies are fixed for the process lifetime, so their

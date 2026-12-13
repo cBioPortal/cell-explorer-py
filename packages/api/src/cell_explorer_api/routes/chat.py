@@ -1,7 +1,6 @@
 """HTTP routes for the chat agent (Plan 2a)."""
 
 import asyncio
-import logging
 import time
 import uuid as _uuid
 from collections.abc import AsyncIterator
@@ -57,7 +56,6 @@ from cell_explorer_api.services.threads import (
     load_thread,
 )
 
-logger = logging.getLogger(__name__)
 log = structlog.get_logger(__name__)
 
 router = APIRouter(tags=["chat"])
@@ -97,7 +95,7 @@ def _forward_feedback_to_langfuse(
             comment=comment,
         )
     except Exception:
-        logger.exception("Failed to forward feedback to Langfuse")
+        log.exception("chat.feedback_forward_failed")
 
 
 class ChatMessage(BaseModel):

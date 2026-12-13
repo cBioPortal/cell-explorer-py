@@ -3,7 +3,6 @@
 import asyncio
 import contextlib
 import json
-import logging
 from collections.abc import AsyncIterator
 from datetime import datetime
 from time import monotonic
@@ -21,8 +20,6 @@ from cell_explorer_api.services.log_sources import (
     LogSource,
     resolve_source,
 )
-
-logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/admin/logs", tags=["admin"], dependencies=[Depends(require_admin)])
 

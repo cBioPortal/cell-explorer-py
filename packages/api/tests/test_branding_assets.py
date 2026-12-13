@@ -4,6 +4,8 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from log_events import log_events
+
 from cell_explorer_api.config import Settings
 from cell_explorer_api.main import create_app
 
@@ -230,7 +232,10 @@ def test_unstattable_brand_dir_does_not_stop_create_app(
     assert client.get("/api/health").json() == {"status": "ok"}
     # Degraded to unbranded, and loudly.
     assert client.get("/api/info").json()["brand"] is None
-    assert any("Could not stat BRAND_DIR" in r.getMessage() for r in caplog.records)
+    assert any(
+        e["event"] == "branding.dir_stat_failed" and e["brand_dir"] == str(brand_dir)
+        for e in log_events(caplog)
+    )
 
 
 def test_unstattable_brand_dir_registers_no_brand_route(

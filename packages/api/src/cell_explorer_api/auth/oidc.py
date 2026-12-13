@@ -5,7 +5,6 @@ resolved from the provider's .well-known/openid-configuration; roles are read
 from configurable dotted claim-paths. Provider presets live in Settings.
 """
 
-import logging
 from urllib.parse import urlencode
 
 import httpx
@@ -18,8 +17,6 @@ from cryptography.hazmat.primitives.serialization import (
 
 from cell_explorer_api.auth.models import User
 from cell_explorer_api.config import Settings
-
-logger = logging.getLogger(__name__)
 
 
 def extract_roles(claims: dict, paths: list[str]) -> list[str]:

@@ -1,6 +1,5 @@
 """Authentication endpoints."""
 
-import logging
 import re
 import secrets
 import time
@@ -10,6 +9,7 @@ import jwt as _jwt
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import RedirectResponse
 from sqlmodel.ext.asyncio.session import AsyncSession
+import structlog
 
 from cell_explorer_api import request_context
 from cell_explorer_api.auth.anonymous import ANON_COOKIE, anon_id_from_cookie
@@ -20,8 +20,7 @@ from cell_explorer_api.services.threads import claim_anonymous
 from cell_explorer_api.auth.oidc import OidcClient
 from cell_explorer_api.auth.models import User
 
-logger = logging.getLogger(__name__)
-
+log = structlog.get_logger(__name__)
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 _LOCALHOST_REDIRECT_RE = re.compile(r"^http://(localhost|127\.0\.0\.1):\d{1,5}(/.*)?$")
@@ -262,7 +261,7 @@ async def callback(request: Request, code: str, state: str, db: AsyncSession = D
             user = oidc.decode_token(tokens["access_token"])
             await claim_anonymous(db, anon_id=anon_id, user_sub=user.sub)
         except Exception:
-            logger.warning("Could not move anonymous conversations on sign-in", exc_info=True)
+            log.warning("auth.anonymous_conversations_move_failed", exc_info=True)
         response.delete_cookie(ANON_COOKIE, path="/api")
     response.delete_cookie("cce_state", path="/api/auth")
     response.delete_cookie("cce_next", path="/api/auth")
@@ -290,7 +289,7 @@ async def logout(request: Request):
         try:
             await oidc.end_session(refresh_token)
         except Exception:
-            logger.warning("Could not end the provider session on logout", exc_info=True)
+            log.warning("auth.provider_logout_failed", exc_info=True)
     response = Response(status_code=200)
     _clear_token_cookies(response)
     response.set_cookie(

@@ -16,7 +16,7 @@ import structlog
 from cell_explorer_api import request_context
 
 log = structlog.get_logger("cell_explorer_api.access")
-_app_logger = logging.getLogger("cell_explorer_api.request")
+_app_log = structlog.get_logger("cell_explorer_api.request")
 
 _VALID_ID = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 _HEADER = b"x-request-id"
@@ -71,7 +71,7 @@ class RequestLogMiddleware:
         except BaseException as exc:
             failed = exc
             if not isinstance(exc, (asyncio.CancelledError, OSError)):
-                _app_logger.exception("unhandled exception")
+                _app_log.exception("request.unhandled_exception")
             raise
         finally:
             try:

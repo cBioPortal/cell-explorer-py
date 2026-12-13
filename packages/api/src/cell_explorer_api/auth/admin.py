@@ -1,18 +1,17 @@
 """Admin authentication dependency."""
 
-import logging
 import uuid
 from dataclasses import dataclass
 
 from fastapi import Depends, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+import structlog
 
 from cell_explorer_api import request_context
 # A module import: services.users imports auth.models, so names would be circular.
 from cell_explorer_api.services import users
 
-logger = logging.getLogger(__name__)
-
+log = structlog.get_logger(__name__)
 bearer_scheme = HTTPBearer(auto_error=False)
 
 
@@ -53,7 +52,7 @@ async def require_admin(
                 oidc: OidcClient = request.app.state.oidc
                 token_user = oidc.decode_token(access_token)
             except Exception:
-                logger.debug("Admin auth: token decode failed")
+                log.debug("auth.admin_decode_failed")
             if token_user is not None:
                 try:
                     user = await users.resolve_person(request.app.state.db_engine, settings, token_user)

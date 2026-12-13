@@ -197,7 +197,7 @@ def test_token_refresh_failure_has_user_id(keycloak, rsa_keys, tables_db_engine,
         client.cookies.set("cce_refresh", "stale")
         assert client.get("/protected").status_code == 401
 
-    (rec,) = [e for e in log_events(caplog) if e["event"].startswith("Token refresh failed")]
+    (rec,) = [e for e in log_events(caplog) if e["event"] == "auth.token_refresh_failed"]
     assert rec["user_id"] == str(user.id)
     assert rec["unverified"] is True
 
@@ -212,5 +212,5 @@ def test_token_refresh_failure_without_known_user_omits_user_id(keycloak, tables
         client.cookies.set("cce_refresh", "stale")
         assert client.get("/protected").status_code == 401
 
-    (rec,) = [e for e in log_events(caplog) if e["event"].startswith("Token refresh failed")]
+    (rec,) = [e for e in log_events(caplog) if e["event"] == "auth.token_refresh_failed"]
     assert "user_id" not in rec and "unverified" not in rec

@@ -12,16 +12,15 @@ or curated, so they have a proper encoding-type and an X. Callers convert the
 exception into a recorded harvest error.
 """
 
-import logging
 from dataclasses import dataclass
 from typing import Literal
 
+import structlog
 from zarr_access import AnnDataStore, StrataStore, ZarrStore
 
 from cell_explorer_api.services.facets import is_eligible
 
-logger = logging.getLogger(__name__)
-
+log = structlog.get_logger(__name__)
 
 @dataclass(frozen=True)
 class ObsFacet:
@@ -211,7 +210,11 @@ async def _strata_summary(zarr_store: ZarrStore, source: str | None = None) -> d
                 continue
         return {"schema_version": strata.schema_version(), "atomic": atomic, "coarse": coarse}
     except Exception as exc:
-        logger.warning("strata summary failed for %s: %s", source or "unknown store", exc)
+        log.warning(
+            "store_metadata.strata_summary_failed",
+            source=source or "unknown store",
+            error=str(exc),
+        )
         return None
 
 

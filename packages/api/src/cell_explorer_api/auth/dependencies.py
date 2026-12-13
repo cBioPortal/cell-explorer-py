@@ -1,6 +1,5 @@
 """FastAPI auth dependencies."""
 
-import logging
 
 import jwt
 from fastapi import HTTPException, Request
@@ -12,7 +11,6 @@ from cell_explorer_api.auth.models import User
 # A module import: services.users imports auth.models, so names would be circular.
 from cell_explorer_api.services import users
 
-logger = logging.getLogger(__name__)
 log = structlog.get_logger(__name__)
 
 
@@ -55,7 +53,7 @@ async def _decode_or_refresh(request: Request) -> User:
         try:
             return oidc.decode_token(access_token)
         except Exception as e:
-            logger.warning("Access token decode failed: %s", e)
+            log.warning("auth.access_token_decode_failed", error=str(e))
 
     # Access token missing or invalid — fall back to refresh.
     if not refresh_token:
@@ -63,7 +61,7 @@ async def _decode_or_refresh(request: Request) -> User:
         raise HTTPException(status_code=401, detail="Not authenticated")
 
     try:
-        logger.info("Attempting token refresh")
+        log.info("auth.token_refresh_attempt")
         tokens = await oidc.refresh_token(refresh_token)
         user = oidc.decode_token(tokens["access_token"])
         request.state.new_access_token = tokens["access_token"]
@@ -72,7 +70,8 @@ async def _decode_or_refresh(request: Request) -> User:
     except Exception as refresh_err:
         user_id = await _expired_token_user_id(request, access_token)
         log.warning(
-            f"Token refresh failed: {refresh_err}",
+            "auth.token_refresh_failed",
+            error=str(refresh_err),
             **({"user_id": user_id, "unverified": True} if user_id else {}),
         )
         raise HTTPException(status_code=401, detail="Session expired")

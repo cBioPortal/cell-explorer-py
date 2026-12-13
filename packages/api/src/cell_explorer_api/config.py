@@ -1,14 +1,14 @@
 """Application settings loaded from environment variables."""
 
-import logging
 import subprocess
 from pathlib import Path
 from typing import Literal
 
+import structlog
 from pydantic import model_validator
 from pydantic_settings import BaseSettings
 
-logger = logging.getLogger(__name__)
+log = structlog.get_logger(__name__)
 
 
 def _detect_git_sha() -> str | None:
@@ -237,9 +237,9 @@ def validate_static_dir(path: Path) -> Path | None:
     Returns the path if valid, None otherwise.
     """
     if not path.is_dir():
-        logger.warning("STATIC_DIR %s does not exist", path)
+        log.warning("static_dir.missing", path=str(path))
         return None
     if not (path / "index.html").is_file():
-        logger.warning("STATIC_DIR %s has no index.html", path)
+        log.warning("static_dir.no_index", path=str(path))
         return None
     return path

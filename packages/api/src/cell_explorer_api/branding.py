@@ -9,14 +9,15 @@ it must never stop the app from serving.
 from __future__ import annotations
 
 import json
-import logging
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 from urllib.parse import urlparse
 
-logger = logging.getLogger(__name__)
+import structlog
+
+log = structlog.get_logger(__name__)
 
 HEX_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 
@@ -244,16 +245,15 @@ def _existing_asset(brand_dir: Path, filename: str | None) -> str | None:
     try:
         exists = (brand_dir / filename).is_file()
     except OSError as exc:
-        logger.warning(
-            "Could not stat brand asset %r in %s (%s); ignoring", filename, brand_dir, exc
+        log.warning(
+            "branding.asset_stat_failed",
+            filename=filename,
+            brand_dir=str(brand_dir),
+            error=str(exc),
         )
         return None
     if not exists:
-        logger.warning(
-            "Brand asset %r referenced by brand.json is not a file in %s; ignoring",
-            filename,
-            brand_dir,
-        )
+        log.warning("branding.asset_missing", filename=filename, brand_dir=str(brand_dir))
         return None
     return filename
 
@@ -303,27 +303,29 @@ def load_bundle(brand_dir: Path | None) -> BrandBundle:
     try:
         is_dir = brand_dir.is_dir()
     except OSError as exc:
-        logger.warning("Could not stat BRAND_DIR %s (%s); using default branding", brand_dir, exc)
+        log.warning("branding.dir_stat_failed", brand_dir=str(brand_dir), error=str(exc))
         return _NO_BUNDLE
     if not is_dir:
-        logger.warning("BRAND_DIR %s is not a directory; using default branding", brand_dir)
+        log.warning("branding.dir_not_directory", brand_dir=str(brand_dir))
         return _NO_BUNDLE
 
     config_path = brand_dir / "brand.json"
     try:
         raw = json.loads(config_path.read_text(encoding="utf-8"))
     except FileNotFoundError:
-        logger.warning("No brand.json in %s; using default branding", brand_dir)
+        log.warning("branding.config_missing", brand_dir=str(brand_dir))
         return _NO_BUNDLE
     except (OSError, ValueError) as exc:
-        logger.warning("Could not read brand.json in %s (%s); using default branding", brand_dir, exc)
+        log.warning("branding.config_unreadable", brand_dir=str(brand_dir), error=str(exc))
         return _NO_BUNDLE
 
     if not isinstance(raw, dict):
-        logger.warning("brand.json in %s is not a JSON object; using default branding", brand_dir)
+        log.warning("branding.config_invalid", brand_dir=str(brand_dir))
         return _NO_BUNDLE
 
-    brand = parse_brand(raw, warn=logger.warning)
+    brand = parse_brand(
+        raw, warn=lambda detail: log.warning("branding.field_invalid", detail=detail)
+    )
 
     # Filenames passed validation; now confirm they exist on disk.
     logo = BrandLogo(
