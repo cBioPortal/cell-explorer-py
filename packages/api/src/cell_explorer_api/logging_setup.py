@@ -2,6 +2,8 @@
 
 Records go root logger -> QueueHandler -> QueueListener thread, which owns the
 console and rotating-file handlers and formats each record as one JSON object.
+structlog loggers feed the same pipeline: their event dict rides the record's
+msg, and one ProcessorFormatter renders both kinds of record identically.
 """
 
 import atexit
@@ -12,6 +14,9 @@ import queue
 import socket
 from datetime import datetime, timezone
 from logging.handlers import QueueHandler, QueueListener, TimedRotatingFileHandler
+from typing import Literal
+
+import structlog
 
 from cell_explorer_api import request_context
 from cell_explorer_api.config import Settings
@@ -46,29 +51,91 @@ class ContextFilter(logging.Filter):
         return True
 
 
-class JsonFormatter(logging.Formatter):
-    def format(self, record: logging.LogRecord) -> str:
-        out: dict = {
-            "t": datetime.fromtimestamp(record.created, tz=timezone.utc).isoformat(),
-            "lvl": record.levelname,
-            "kind": getattr(record, "kind", "app"),
-            "log": record.name,
-            "msg": record.getMessage(),
-            "pod": getattr(record, "pod", _POD),
-        }
-        for key in ("req", "user_id", "ds"):
-            if getattr(record, key, None) is not None:
-                out[key] = getattr(record, key)
-        for key, value in record.__dict__.items():
-            if key in _STANDARD_ATTRS or key in out or key in _CONTEXT_ATTRS:
-                continue
+def merge_request_context(logger, method_name: str, event_dict: dict) -> dict:
+    """structlog processor: add the current request's req/user_id/ds.
+
+    A field the caller passed explicitly (an event naming another dataset)
+    is kept over the request's value.
+    """
+    ctx = request_context.current()
+    if ctx is not None:
+        for key, value in (("req", ctx.request_id), ("user_id", ctx.user_id), ("ds", ctx.dataset)):
+            event_dict.setdefault(key, value)
+    return event_dict
+
+
+def _foreign_fields(logger, method_name: str, event_dict: dict) -> dict:
+    """Lift a stdlib record's stamped context, extras and traceback into the event dict."""
+    record = event_dict["_record"]
+    for key in ("kind", "req", "user_id", "ds"):
+        if hasattr(record, key):
+            event_dict[key] = getattr(record, key)
+    for key, value in record.__dict__.items():
+        if key not in _STANDARD_ATTRS and key not in _CONTEXT_ATTRS:
+            event_dict[key] = value
+    if record.exc_text:
+        event_dict["exception"] = record.exc_text
+    event_dict.pop("stack_info", None)  # never written, as before
+    return event_dict
+
+
+def _record_fields(logger, method_name: str, event_dict: dict) -> dict:
+    """Take time, level and logger from the record; fill kind and missing context."""
+    record = event_dict["_record"]
+    event_dict["t"] = datetime.fromtimestamp(record.created, tz=timezone.utc).isoformat()
+    event_dict["lvl"] = record.levelname
+    event_dict["log"] = record.name
+    event_dict.setdefault("kind", getattr(record, "kind", "app"))
+    for key in ("req", "user_id", "ds"):
+        if event_dict.get(key) is None and getattr(record, key, None) is not None:
+            event_dict[key] = getattr(record, key)
+    return event_dict
+
+
+# Keys the ordered line writes itself, or structlog's own names it drops.
+_OWN_KEYS = frozenset(
+    {"t", "lvl", "kind", "log", "event", "pod", "req", "user_id", "ds", "exception", "level", "logger"}
+)
+
+
+def _ordered_line(logger, method_name: str, event_dict: dict) -> dict:
+    """Build the line: t, lvl, kind, log, msg, pod, req?, user_id?, ds?, <extras>, exc?"""
+    out = {
+        "t": event_dict["t"],
+        "lvl": event_dict["lvl"],
+        "kind": event_dict["kind"],
+        "log": event_dict["log"],
+        "msg": event_dict.get("event"),
+        "pod": _POD,
+    }
+    for key in ("req", "user_id", "ds"):
+        if event_dict.get(key) is not None:
+            out[key] = event_dict[key]
+    for key, value in event_dict.items():
+        if key not in _OWN_KEYS:
             out[key] = value
-        exc = record.exc_text
-        if not exc and record.exc_info:
-            exc = self.formatException(record.exc_info)
-        if exc:
-            out["exc"] = exc
-        return json.dumps(out, default=str)
+    if event_dict.get("exception"):
+        out["exc"] = event_dict["exception"]
+    return out
+
+
+def _render_json(logger, method_name: str, event_dict: dict) -> str:
+    return json.dumps(event_dict, default=str)
+
+
+def build_formatter(kind: Literal["json", "text"]) -> logging.Formatter:
+    """A formatter for the listener's handlers; stdlib and structlog records alike."""
+    if kind != "json":
+        raise ValueError(f"unknown log format: {kind}")
+    return structlog.stdlib.ProcessorFormatter(
+        foreign_pre_chain=[_foreign_fields],
+        processors=[
+            _record_fields,
+            structlog.stdlib.ProcessorFormatter.remove_processors_meta,
+            _ordered_line,
+            _render_json,
+        ],
+    )
 
 
 class _ContextQueueHandler(QueueHandler):
@@ -76,6 +143,11 @@ class _ContextQueueHandler(QueueHandler):
 
     def prepare(self, record: logging.LogRecord) -> logging.LogRecord:
         record = copy.copy(record)
+        if isinstance(record.msg, dict):
+            # structlog: the event dict already holds the rendered traceback.
+            record.msg = dict(record.msg)
+            record.exc_info = None
+            return record
         record.message = record.getMessage()
         record.msg = record.message
         record.args = None
@@ -85,13 +157,27 @@ class _ContextQueueHandler(QueueHandler):
         return record
 
 
+structlog.configure(
+    processors=[
+        structlog.stdlib.add_log_level,
+        structlog.stdlib.add_logger_name,
+        merge_request_context,
+        structlog.processors.format_exc_info,
+        structlog.stdlib.ProcessorFormatter.wrap_for_formatter,
+    ],
+    logger_factory=structlog.stdlib.LoggerFactory(),
+    wrapper_class=structlog.stdlib.BoundLogger,
+    cache_logger_on_first_use=False,
+)
+
+
 _queue: queue.Queue = queue.Queue()
 _listener: QueueListener | None = None
 _file_path: str | None = None
 
 
 def _build_listener(settings: Settings) -> QueueListener:
-    formatter = JsonFormatter()
+    formatter = build_formatter("json")
     console = logging.StreamHandler()
     console.set_name(CONSOLE_HANDLER_NAME)
     console.setFormatter(formatter)
