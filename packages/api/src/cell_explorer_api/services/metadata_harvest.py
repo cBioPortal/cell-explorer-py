@@ -13,12 +13,14 @@ from dataclasses import dataclass
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import select
 from zarr_access import ZarrStore
+import structlog
 
 from cell_explorer_api.db.models import Dataset, DatasetMetadata, Datasource, utcnow
 from cell_explorer_api.services.credentials import credential_to_headers, mint_credentials
 from cell_explorer_api.services.store_metadata import StoreMetadata, extract_store_metadata
 
 logger = logging.getLogger(__name__)
+log = structlog.get_logger(__name__)
 
 # Truncated so a verbose upstream traceback cannot bloat the row.
 MAX_ERROR_LENGTH = 500
@@ -153,9 +155,9 @@ async def harvest_and_store(
     outcome = await harvest_dataset_metadata(dataset, datasource)
     ms = round((time.monotonic() - started) * 1000)
     if outcome.status == "ok":
-        logger.info("harvest.ok", extra={"ds": dataset.slug, "ms": ms})
+        log.info("harvest.ok", ds=dataset.slug, ms=ms)
     else:
-        logger.warning("harvest.failed", extra={"ds": dataset.slug, "error": outcome.error})
+        log.warning("harvest.failed", ds=dataset.slug, error=outcome.error)
     return await store_harvest_result(
         db, dataset.id, outcome, clear_stale_values=clear_stale_values
     )

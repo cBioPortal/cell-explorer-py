@@ -10,6 +10,7 @@ from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from fastapi import FastAPI, Depends
 from fastapi.testclient import TestClient
 
+from log_events import log_events
 from cell_explorer_api.auth.dependencies import require_auth
 from cell_explorer_api.auth.oidc import OidcClient
 from cell_explorer_api.auth.models import User
@@ -196,9 +197,9 @@ def test_token_refresh_failure_has_user_id(keycloak, rsa_keys, tables_db_engine,
         client.cookies.set("cce_refresh", "stale")
         assert client.get("/protected").status_code == 401
 
-    (rec,) = [r for r in caplog.records if r.getMessage().startswith("Token refresh failed")]
-    assert rec.user_id == str(user.id)
-    assert rec.unverified is True
+    (rec,) = [e for e in log_events(caplog) if e["event"].startswith("Token refresh failed")]
+    assert rec["user_id"] == str(user.id)
+    assert rec["unverified"] is True
 
 
 def test_token_refresh_failure_without_known_user_omits_user_id(keycloak, tables_db_engine, caplog):
@@ -211,5 +212,5 @@ def test_token_refresh_failure_without_known_user_omits_user_id(keycloak, tables
         client.cookies.set("cce_refresh", "stale")
         assert client.get("/protected").status_code == 401
 
-    (rec,) = [r for r in caplog.records if r.getMessage().startswith("Token refresh failed")]
-    assert getattr(rec, "user_id", None) is None
+    (rec,) = [e for e in log_events(caplog) if e["event"].startswith("Token refresh failed")]
+    assert "user_id" not in rec and "unverified" not in rec

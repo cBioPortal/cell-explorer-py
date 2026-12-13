@@ -5,6 +5,7 @@ import pytest
 from cell_explorer_agent import FakeLLMClient, Script
 from cell_explorer_agent.config import AgentConfig
 
+from log_events import log_events
 from cell_explorer_api.services.chat_session import (
     AccessDeniedError,
     ChatDisabledError,
@@ -450,11 +451,11 @@ async def test_dataset_open_failure_logged(caplog):
                 settings=MagicMock(), llm=FakeLLMClient(scripts=[]),
             )
 
-    (rec,) = [r for r in caplog.records if r.getMessage() == "dataset.open_failed"]
-    assert rec.levelname == "WARNING"
-    assert rec.ds == "pbmc3k"
-    assert rec.path == "pbmc3k.zarr"
-    assert rec.error == "OSError: connection refused"
+    (rec,) = [e for e in log_events(caplog) if e["event"] == "dataset.open_failed"]
+    assert rec["level"] == "warning"
+    assert rec["ds"] == "pbmc3k"
+    assert rec["path"] == "pbmc3k.zarr"
+    assert rec["error"] == "OSError: connection refused"
 
 
 @pytest.mark.asyncio
@@ -475,5 +476,5 @@ async def test_open_failed_error_is_length_capped(caplog):
                 user=_FakeUser(roles=[]), dataset_slug="pbmc3k", db=db,
                 settings=MagicMock(), llm=FakeLLMClient(scripts=[]),
             )
-    (rec,) = [r for r in caplog.records if r.getMessage() == "dataset.open_failed"]
-    assert len(rec.error) == 500
+    (rec,) = [e for e in log_events(caplog) if e["event"] == "dataset.open_failed"]
+    assert len(rec["error"]) == 500

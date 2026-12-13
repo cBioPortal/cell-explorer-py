@@ -19,6 +19,8 @@ from cell_explorer_agent.config import AgentConfig
 from cell_explorer_agent.events import Error, ThreadOpen
 from cell_explorer_agent.messages import AssistantMessage, UserMessage
 from cell_explorer_agent.telemetry import langfuse_client
+import structlog
+
 from cell_explorer_api import request_context
 from cell_explorer_api.auth.anonymous import ANON_PREFIX, anonymous_chat_allowed, chat_user, is_anonymous
 from cell_explorer_api.auth.models import User
@@ -56,6 +58,7 @@ from cell_explorer_api.services.threads import (
 )
 
 logger = logging.getLogger(__name__)
+log = structlog.get_logger(__name__)
 
 router = APIRouter(tags=["chat"])
 
@@ -259,18 +262,16 @@ async def _ndjson_event_stream(
         err = Error(message=f"chat failed: {exc}", retryable=False)
         yield (err.model_dump_json() + "\n").encode()
     finally:
-        logger.info(
+        log.info(
             "chat.turn",
-            extra={
-                "tools": tools,
-                "tool_calls": len(tools),
-                "tool_limit_hit": tool_limit_hit,
-                "input_tokens": usage.input_tokens if usage else 0,
-                "output_tokens": usage.output_tokens if usage else 0,
-                "ms": round((time.monotonic() - started) * 1000),
-                "trace": trace or (request_context.current() or request_context.RequestCtx("")).trace_id,
-                "outcome": outcome,
-            },
+            tools=tools,
+            tool_calls=len(tools),
+            tool_limit_hit=tool_limit_hit,
+            input_tokens=usage.input_tokens if usage else 0,
+            output_tokens=usage.output_tokens if usage else 0,
+            ms=round((time.monotonic() - started) * 1000),
+            trace=trace or (request_context.current() or request_context.RequestCtx("")).trace_id,
+            outcome=outcome,
         )
         # If we never persisted (mid-stream error, or agent finished without
         # `done`), write an assistant placeholder so the thread keeps its

@@ -15,6 +15,7 @@ from httpx import ASGITransport, AsyncClient
 from sqlmodel import SQLModel, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
+from log_events import log_events
 from cell_explorer_api.config import Settings
 from cell_explorer_api.db import create_engine
 from cell_explorer_api.db.models import Dataset, DatasetMetadata, Datasource, DatasourceType
@@ -178,11 +179,11 @@ async def test_harvest_result_logged(seeded_app, caplog):
                 r = await client.post(f"/api/admin/datasets/{slug}/metadata/refresh", headers=AUTH_HEADER)
                 assert r.status_code == 200, r.text
 
-    ok = [r for r in caplog.records if r.getMessage() == "harvest.ok"]
-    failed = [r for r in caplog.records if r.getMessage() == "harvest.failed"]
-    assert [r.ds for r in ok] == ["good"]
-    assert isinstance(ok[0].ms, int)
-    assert ok[0].levelname == "INFO"
-    assert [r.ds for r in failed] == ["broken"]
-    assert failed[0].levelname == "WARNING"
-    assert failed[0].error
+    ok = [e for e in log_events(caplog) if e["event"] == "harvest.ok"]
+    failed = [e for e in log_events(caplog) if e["event"] == "harvest.failed"]
+    assert [e["ds"] for e in ok] == ["good"]
+    assert isinstance(ok[0]["ms"], int)
+    assert ok[0]["level"] == "info"
+    assert [e["ds"] for e in failed] == ["broken"]
+    assert failed[0]["level"] == "warning"
+    assert failed[0]["error"]

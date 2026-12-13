@@ -1,4 +1,5 @@
 import socket
+import sys
 from pathlib import Path
 
 import anndata as ad
@@ -9,6 +10,9 @@ import pytest_asyncio
 import zarr
 from aiohttp import web
 from fastapi.testclient import TestClient
+
+# importlib import mode adds no path; test helpers (log_events) sit beside the tests.
+sys.path.insert(0, str(Path(__file__).parent))
 
 
 @pytest.fixture()

@@ -10,6 +10,7 @@ import uuid
 from unittest.mock import MagicMock
 
 import pytest
+from log_events import log_events
 
 
 @pytest.mark.asyncio
@@ -48,7 +49,7 @@ async def test_ndjson_event_stream_forwards_telemetry_context(monkeypatch):
 
 
 def _turn_lines(caplog):
-    return [r for r in caplog.records if r.getMessage() == "chat.turn"]
+    return [e for e in log_events(caplog) if e["event"] == "chat.turn"]
 
 
 async def _run_stream(agent):
@@ -82,16 +83,16 @@ async def test_chat_turn_summary(caplog):
         await _run_stream(_Agent())
 
     (rec,) = _turn_lines(caplog)
-    assert rec.levelname == "INFO"
-    assert rec.tools == ["search_genes", "top_genes"]
-    assert rec.tool_calls == 2
-    assert rec.tool_limit_hit is True
-    assert rec.input_tokens == 11
-    assert rec.output_tokens == 7
-    assert rec.trace == "trace-1"
-    assert rec.outcome == "ok"
-    assert isinstance(rec.ms, int)
-    assert "SECRET-ARG" not in str(rec.__dict__)
+    assert rec["level"] == "info"
+    assert rec["tools"] == ["search_genes", "top_genes"]
+    assert rec["tool_calls"] == 2
+    assert rec["tool_limit_hit"] is True
+    assert rec["input_tokens"] == 11
+    assert rec["output_tokens"] == 7
+    assert rec["trace"] == "trace-1"
+    assert rec["outcome"] == "ok"
+    assert isinstance(rec["ms"], int)
+    assert "SECRET-ARG" not in str(rec)
 
 
 @pytest.mark.asyncio
@@ -107,6 +108,6 @@ async def test_chat_turn_summary_error_outcome(caplog):
         await _run_stream(_Agent())
 
     (rec,) = _turn_lines(caplog)
-    assert rec.outcome == "error"
-    assert rec.tool_calls == 0
-    assert rec.tool_limit_hit is False
+    assert rec["outcome"] == "error"
+    assert rec["tool_calls"] == 0
+    assert rec["tool_limit_hit"] is False

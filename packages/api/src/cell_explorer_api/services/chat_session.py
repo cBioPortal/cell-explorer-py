@@ -4,7 +4,6 @@ Used by the CLI today; will be reused by the future /api/chat HTTP route
 (Plan 2).
 """
 
-import logging
 from datetime import datetime
 
 from cell_explorer_agent.prompt import DatasetContext
@@ -16,6 +15,7 @@ from cell_explorer_agent.config import AgentConfig
 from cell_explorer_agent.llm.anthropic import AnthropicLLMClient
 from cell_explorer_agent.llm.base import LLMClient
 from cell_explorer_agent.tools import build_v1_catalog
+import structlog
 
 from cell_explorer_api import request_context
 from cell_explorer_api.auth.models import User
@@ -33,7 +33,7 @@ from cell_explorer_api.services.zarr_adapter import (
     StrataZarrAccess,
 )
 
-logger = logging.getLogger(__name__)
+log = structlog.get_logger(__name__)
 
 # Heavy imports deferred to call time (via module-level import that can be patched in tests)
 from zarr_access import AnnDataStore, StrataStore, ZarrStore
@@ -183,9 +183,9 @@ async def make_chat_agent(
         anndata = await AnnDataStore.open(zarr_store)
         strata_store = await StrataStore.open(zarr_store)
     except Exception as exc:
-        logger.warning(
+        log.warning(
             "dataset.open_failed",
-            extra={"ds": dataset.slug, "path": dataset.path, "error": f"{type(exc).__name__}: {exc}"[:500]},
+            ds=dataset.slug, path=dataset.path, error=f"{type(exc).__name__}: {exc}"[:500],
         )
         raise ZarrUnreachableError(str(exc)) from exc
 

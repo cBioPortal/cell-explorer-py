@@ -4,6 +4,7 @@ import logging
 
 import jwt
 from fastapi import HTTPException, Request
+import structlog
 
 from cell_explorer_api import request_context
 from cell_explorer_api.auth.oidc import OidcClient
@@ -12,6 +13,7 @@ from cell_explorer_api.auth.models import User
 from cell_explorer_api.services import users
 
 logger = logging.getLogger(__name__)
+log = structlog.get_logger(__name__)
 
 
 async def require_auth(request: Request) -> User:
@@ -69,9 +71,9 @@ async def _decode_or_refresh(request: Request) -> User:
         return user
     except Exception as refresh_err:
         user_id = await _expired_token_user_id(request, access_token)
-        logger.warning(
-            "Token refresh failed: %s", refresh_err,
-            extra={"user_id": user_id, "unverified": True} if user_id else None,
+        log.warning(
+            f"Token refresh failed: {refresh_err}",
+            **({"user_id": user_id, "unverified": True} if user_id else {}),
         )
         raise HTTPException(status_code=401, detail="Session expired")
 

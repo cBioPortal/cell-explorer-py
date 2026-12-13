@@ -11,9 +11,11 @@ import re
 import secrets
 import time
 
+import structlog
+
 from cell_explorer_api import request_context
 
-logger = logging.getLogger("cell_explorer_api.access")
+log = structlog.get_logger("cell_explorer_api.access")
 _app_logger = logging.getLogger("cell_explorer_api.request")
 
 _VALID_ID = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
@@ -98,4 +100,4 @@ class RequestLogMiddleware:
         if not completed:
             fields["aborted"] = True
         level = logging.ERROR if status >= 500 else logging.WARNING if status >= 400 else logging.INFO
-        logger.log(level, "%s %s %d", scope["method"], route, status, extra=fields)
+        log.log(level, f"{scope['method']} {route} {status}", **fields)

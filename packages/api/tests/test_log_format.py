@@ -236,3 +236,14 @@ def test_text_console_renders_stdlib_lines(tmp_path):
     )
     assert "Started server process [7]" in out
     assert not out.startswith("{")
+
+
+def test_log_events_helper(caplog):
+    from log_events import log_events
+
+    with caplog.at_level(logging.INFO):
+        structlog.get_logger("a").info("e1", x=1)
+        logging.getLogger("b").info("e2", extra={"y": 2})
+    events = log_events(caplog)
+    assert any(e["event"] == "e1" and e["x"] == 1 for e in events)
+    assert any(e["event"] == "e2" and e["y"] == 2 for e in events)

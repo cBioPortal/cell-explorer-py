@@ -9,6 +9,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
+import structlog
 
 from cell_explorer_api.branding import load_bundle
 from cell_explorer_api.config import Settings, validate_static_dir
@@ -17,6 +18,7 @@ from cell_explorer_api.routes import router
 from cell_explorer_api.shell import render_index_html, render_webmanifest
 
 logger = logging.getLogger(__name__)
+log = structlog.get_logger(__name__)
 
 # Brand assets are operator content that only changes on restart, but they are
 # reachable at a stable URL across restarts, so they get a short revalidation
@@ -115,19 +117,17 @@ async def _log_startup(settings: Settings, engine) -> None:
         except Exception as exc:  # noqa: BLE001 — the startup line must still be written
             source_name, source_note = "unknown", f"log source not resolved: {type(exc).__name__}"
         note_field = {"log_source_note": source_note} if source_note else {}
-        logger.info(
+        log.info(
             "startup",
-            extra={
-                "version": app_version,
-                "auth_enabled": settings.auth_enabled,
-                "auth_provider": settings.auth_provider,
-                "issuer_host": urlparse(issuer).hostname if issuer else None,
-                "db_dialect": engine.dialect.name,
-                "chat_enabled": settings.chat_enabled,
-                "mcp_public_url_set": settings.public_url is not None,
-                "log_source": source_name,
-                **note_field,
-            },
+            version=app_version,
+            auth_enabled=settings.auth_enabled,
+            auth_provider=settings.auth_provider,
+            issuer_host=urlparse(issuer).hostname if issuer else None,
+            db_dialect=engine.dialect.name,
+            chat_enabled=settings.chat_enabled,
+            mcp_public_url_set=settings.public_url is not None,
+            log_source=source_name,
+            **note_field,
         )
     except Exception as exc:  # noqa: BLE001 — a log line must not stop startup
         logger.warning("startup summary failed: %s", exc)
