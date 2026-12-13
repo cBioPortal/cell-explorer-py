@@ -6,7 +6,7 @@ import pytest
 import pytest_asyncio
 from fastapi.testclient import TestClient
 from sqlalchemy.ext.asyncio import create_async_engine
-from sqlmodel import SQLModel, select
+from sqlmodel import SQLModel
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from cell_explorer_api.auth.models import User
@@ -14,12 +14,11 @@ from cell_explorer_api.auth.optional import optional_auth
 from cell_explorer_api.config import Settings
 from cell_explorer_api.db.models import (
     Collection,
-    Dataset,
-    DatasetMetadata,
     Datasource,
     DatasourceType,
 )
 from cell_explorer_api.main import create_app
+from factories import make_dataset
 
 
 def _utcnow() -> datetime:
@@ -55,27 +54,21 @@ async def seeded_app(app, seed_filters):
         for obj in (ds, open_c, shut_c):
             await session.refresh(obj)
 
-        session.add_all([
-            Dataset(datasource_id=ds.id, collection_id=open_c.id, name="Public A",
-                    slug="public-a", path="a.zarr", is_public=True),
-            Dataset(datasource_id=ds.id, collection_id=open_c.id, name="Private B",
-                    slug="private-b", path="b.zarr", is_public=False,
-                    required_roles=["secret-role"]),
-            Dataset(datasource_id=ds.id, collection_id=shut_c.id, name="Private C",
-                    slug="private-c", path="c.zarr", is_public=False,
-                    required_roles=["secret-role"]),
-            Dataset(datasource_id=ds.id, name="Ungrouped", slug="ungrouped",
-                    path="d.zarr", is_public=True),
-        ])
-        await session.commit()
-
-        dataset_ids = {d.slug: d.id for d in (await session.exec(select(Dataset))).all()}
-        session.add(DatasetMetadata(
-            dataset_id=dataset_ids["public-a"], n_obs=12, n_vars=5, zarr_version=3,
+        await make_dataset(session, datasource=ds, collection_id=open_c.id, name="Public A",
+                           slug="public-a", path="a.zarr", is_public=True, metadata=dict(
+            n_obs=12, n_vars=5, zarr_version=3,
             obsm_keys=["X_umap"], obs_columns=["cell_type"], var_columns=["feature_name"],
             layers=["counts"], x_dtype="float32", x_encoding="array",
             fetched_at=_utcnow(), status="ok",
         ))
+        await make_dataset(session, datasource=ds, collection_id=open_c.id, name="Private B",
+                           slug="private-b", path="b.zarr", is_public=False,
+                           required_roles=["secret-role"])
+        await make_dataset(session, datasource=ds, collection_id=shut_c.id, name="Private C",
+                           slug="private-c", path="c.zarr", is_public=False,
+                           required_roles=["secret-role"])
+        await make_dataset(session, datasource=ds, name="Ungrouped", slug="ungrouped",
+                           path="d.zarr", is_public=True)
         await session.commit()
     app.state.db_engine = engine
     return app
@@ -195,12 +188,10 @@ async def attributed_app(app):
         await session.commit()
         for obj in (ds, licensed, plain):
             await session.refresh(obj)
-        session.add_all([
-            Dataset(datasource_id=ds.id, collection_id=licensed.id, name="Core",
-                    slug="crc-core", path="crc.zarr", is_public=True),
-            Dataset(datasource_id=ds.id, collection_id=plain.id, name="Plain",
-                    slug="plain-ds", path="p.zarr", is_public=True),
-        ])
+        await make_dataset(session, datasource=ds, collection_id=licensed.id, name="Core",
+                           slug="crc-core", path="crc.zarr", is_public=True)
+        await make_dataset(session, datasource=ds, collection_id=plain.id, name="Plain",
+                           slug="plain-ds", path="p.zarr", is_public=True)
         await session.commit()
     app.state.db_engine = engine
     return app

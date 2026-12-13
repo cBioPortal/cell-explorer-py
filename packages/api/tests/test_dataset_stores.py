@@ -25,6 +25,7 @@ from cell_explorer_api.services.dataset_stores import (
     add_store,
     get_active_store,
 )
+from factories import make_dataset
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -51,12 +52,9 @@ async def _dataset(session) -> Dataset:
     ds = Datasource(name="CDN", type=DatasourceType.S3_CLOUDFRONT, base_url="https://x.test")
     session.add(ds)
     await session.flush()
-    dataset = Dataset(
-        datasource_id=ds.id, name="D", slug=f"d-{uuid.uuid4().hex[:6]}", path="a.zarr"
-    )
-    session.add(dataset)
-    await session.flush()
-    return dataset
+    # The factory's own active store sits at "<slug>.zarr", clear of the
+    # a.zarr / b.zarr stores these tests add.
+    return await make_dataset(session, datasource=ds, slug=f"d-{uuid.uuid4().hex[:6]}")
 
 
 async def test_second_active_store_rejected(session):

@@ -5,18 +5,17 @@ import pytest_asyncio
 from fastapi.testclient import TestClient
 from datetime import datetime, timezone
 
-from sqlmodel import SQLModel, select
+from sqlmodel import SQLModel
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from cell_explorer_api.config import Settings
 from cell_explorer_api.db import create_engine
 from cell_explorer_api.db.models import (
-    Dataset,
-    DatasetMetadata,
     Datasource,
     DatasourceType,
 )
 from cell_explorer_api.main import create_app
+from factories import make_dataset
 
 
 def _utcnow() -> datetime:
@@ -44,19 +43,9 @@ async def seeded_app(app, seed_filters):
         seed_filters(session)
         await session.flush()
 
-        for slug in ("harvested", "stale", "never", "partial", "mapped"):
-            session.add(Dataset(
-                datasource_id=ds.id, name=slug.title(), slug=slug,
-                path=f"{slug}.zarr", is_public=True,
-                facet_columns=(
-                    {"cell_type": "author_cell_type"} if slug == "mapped" else {}
-                ),
-            ))
-        await session.flush()
-
-        ids = {d.slug: d.id for d in (await session.exec(select(Dataset))).all()}
-        session.add(DatasetMetadata(
-            dataset_id=ids["harvested"], n_obs=12, n_vars=5, zarr_version=3,
+        metadata = {}
+        metadata["harvested"] = dict(
+            n_obs=12, n_vars=5, zarr_version=3,
             obsm_keys=["X_umap"], obs_columns=["cell_type"], var_columns=["feature_name"],
             layers=["counts"], x_dtype="float32", x_encoding="array",
             fetched_at=_utcnow(), status="ok",
@@ -67,9 +56,9 @@ async def seeded_app(app, seed_filters):
                                   "values": ["a", "b"]},
                 "n_counts": {"dtype": "numeric", "cardinality": None, "values": None},
             },
-        ))
-        session.add(DatasetMetadata(
-            dataset_id=ids["mapped"], n_obs=12, n_vars=5, zarr_version=3,
+        )
+        metadata["mapped"] = dict(
+            n_obs=12, n_vars=5, zarr_version=3,
             obsm_keys=[], obs_columns=["cell_type"], var_columns=[],
             layers=[], x_dtype="float32", x_encoding="array",
             fetched_at=_utcnow(), status="ok",
@@ -80,34 +69,35 @@ async def seeded_app(app, seed_filters):
                                      "values": ["a", "b", "c"]},
                 "sex": {"dtype": "categorical", "cardinality": 2, "values": ["F", "M"]},
             },
-        ))
-        session.add(DatasetMetadata(
-            dataset_id=ids["stale"], n_obs=99, n_vars=7, zarr_version=2,
+        )
+        metadata["stale"] = dict(
+            n_obs=99, n_vars=7, zarr_version=2,
             fetched_at=_utcnow(),
             status="error", error="boom at https://internal.example.com",
-        ))
-        session.add(DatasetMetadata(
-            dataset_id=ids["never"], status="error", error="never worked",
-        ))
-        session.add(DatasetMetadata(
-            dataset_id=ids["partial"], n_obs=42, fetched_at=_utcnow(),
+        )
+        metadata["never"] = dict(status="error", error="never worked")
+        metadata["partial"] = dict(
+            n_obs=42, fetched_at=_utcnow(),
             status="error", error="partial write",
-        ))
-        session.add(Dataset(
-            datasource_id=ds.id, name="No Facets", slug="no-facets",
-            path="no-facets.zarr", is_public=True,
-        ))
-        await session.flush()
-        no_facets_id = (
-            await session.exec(select(Dataset).where(Dataset.slug == "no-facets"))
-        ).first().id
-        session.add(DatasetMetadata(
-            dataset_id=no_facets_id, n_obs=8, n_vars=3, zarr_version=3,
-            obsm_keys=[], obs_columns=["tissue", "n_counts"], var_columns=["feature_name"],
-            layers=[], x_dtype="float32", x_encoding="array",
-            fetched_at=_utcnow(), status="ok",
-            obs_facets={},
-        ))
+        )
+        for slug in ("harvested", "stale", "never", "partial", "mapped"):
+            await make_dataset(
+                session, datasource=ds, name=slug.title(), slug=slug, is_public=True,
+                facet_columns=(
+                    {"cell_type": "author_cell_type"} if slug == "mapped" else {}
+                ),
+                metadata=metadata[slug],
+            )
+        await make_dataset(
+            session, datasource=ds, name="No Facets", slug="no-facets", is_public=True,
+            metadata=dict(
+                n_obs=8, n_vars=3, zarr_version=3,
+                obsm_keys=[], obs_columns=["tissue", "n_counts"], var_columns=["feature_name"],
+                layers=[], x_dtype="float32", x_encoding="array",
+                fetched_at=_utcnow(), status="ok",
+                obs_facets={},
+            ),
+        )
         await session.commit()
     app.state.db_engine = engine
     return app

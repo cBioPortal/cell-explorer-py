@@ -12,9 +12,10 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 from cell_explorer_api.auth.models import User
 from cell_explorer_api.auth.optional import optional_auth
 from cell_explorer_api.config import Settings
-from cell_explorer_api.db.models import Dataset, Datasource, DatasourceType
+from cell_explorer_api.db.models import Datasource, DatasourceType
 from cell_explorer_api.main import create_app
 from cell_explorer_api.services.access import user_can_access
+from factories import make_dataset
 
 API_KEY = "test-admin-key"
 AUTH_HEADER = {"Authorization": f"Bearer {API_KEY}"}
@@ -71,10 +72,10 @@ async def mcp_app():
         await session.flush()
         src_id = str(src.id)
         for slug, flag in (("hidden", False), ("exposed", True)):
-            session.add(Dataset(
-                datasource_id=src.id, name=slug, slug=slug, path=f"{slug}.zarr",
+            await make_dataset(
+                session, datasource=src, slug=slug,
                 is_public=False, required_roles=["r"], mcp_enabled=flag,
-            ))
+            )
         await session.commit()
     app.state.db_engine = engine
     app.state.test_datasource_id = src_id

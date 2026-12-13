@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 from cell_explorer_api.auth.oidc import OidcClient
 from cell_explorer_api.config import Settings
 from cell_explorer_api.main import create_app
+from factories import make_dataset
 
 
 def _generate_rsa_keypair():
@@ -359,7 +360,7 @@ def _anon_db(app, anon_id):
 
     from cell_explorer_api.db import create_engine
     from cell_explorer_api.db.models import (
-        ChatFeedback, ChatMessageRow, ChatThread, Dataset, Datasource, DatasourceType,
+        ChatFeedback, ChatMessageRow, ChatThread, Datasource, DatasourceType,
     )
 
     engine = create_engine("sqlite+aiosqlite://")
@@ -371,9 +372,7 @@ def _anon_db(app, anon_id):
             src = Datasource(name="cdn", type=DatasourceType.S3_CLOUDFRONT, base_url="https://cdn.example.com")
             s.add(src)
             await s.flush()
-            ds = Dataset(datasource_id=src.id, name="A", slug="a", path="a.zarr", is_public=True)
-            s.add(ds)
-            await s.flush()
+            ds = await make_dataset(s, datasource=src, name="A", slug="a", is_public=True)
             thread = ChatThread(user_sub=f"anon:{anon_id}", dataset_id=ds.id, title="t")
             s.add(thread)
             await s.flush()

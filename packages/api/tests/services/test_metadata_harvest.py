@@ -15,6 +15,7 @@ from cell_explorer_api.services.metadata_harvest import (
     harvest_dataset_metadata,
     store_harvest_result,
 )
+from factories import make_dataset
 
 # See test_store_metadata.py for why this marker is required: zarr_server is a
 # session-scoped async fixture, but the root pyproject.toml defaults async test
@@ -55,8 +56,9 @@ async def _engine_with_dataset():
         )
         session.add(ds)
         await session.flush()
-        dataset = _dataset(ds, "tiny_v3.zarr")
-        session.add(dataset)
+        dataset = await make_dataset(
+            session, datasource=ds, name="Tiny", slug="tiny", path="tiny_v3.zarr", is_public=True
+        )
         await session.commit()
         return engine, dataset.id
 

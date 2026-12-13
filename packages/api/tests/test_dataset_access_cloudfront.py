@@ -17,7 +17,7 @@ import jwt
 import pytest_asyncio
 from cell_explorer_api.auth.oidc import OidcClient
 from cell_explorer_api.config import Settings
-from cell_explorer_api.db.models import Dataset, Datasource, DatasourceType
+from cell_explorer_api.db.models import Datasource, DatasourceType
 from cell_explorer_api.main import create_app
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.hazmat.primitives.serialization import (
@@ -26,6 +26,7 @@ from cryptography.hazmat.primitives.serialization import (
     PrivateFormat,
     PublicFormat,
 )
+from factories import make_dataset
 from fastapi.testclient import TestClient
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlmodel import SQLModel
@@ -77,15 +78,14 @@ async def cf_app(monkeypatch):
         )
         session.add(ds)
         await session.flush()
-        session.add(
-            Dataset(
-                datasource_id=ds.id,
-                name="Private Study",
-                slug="private-study",
-                path=DATASET_PATH,
-                is_public=False,
-                required_roles=["team-a"],
-            )
+        await make_dataset(
+            session,
+            datasource=ds,
+            name="Private Study",
+            slug="private-study",
+            path=DATASET_PATH,
+            is_public=False,
+            required_roles=["team-a"],
         )
         await session.commit()
 

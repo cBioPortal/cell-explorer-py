@@ -8,8 +8,9 @@ from sqlmodel import SQLModel
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from cell_explorer_api.config import Settings
-from cell_explorer_api.db.models import Collection, Dataset, Datasource, DatasourceType
+from cell_explorer_api.db.models import Collection, Datasource, DatasourceType
 from cell_explorer_api.main import create_app
+from factories import make_dataset
 
 
 EXPECTED_REF = {
@@ -52,24 +53,22 @@ async def seeded_app(app):
         await session.commit()
         await session.refresh(ds)
         await session.refresh(collection)
-        session.add(
-            Dataset(
-                datasource_id=ds.id,
-                collection_id=collection.id,
-                name="In Study",
-                slug="in-study",
-                path="a.zarr",
-                is_public=True,
-            )
+        await make_dataset(
+            session,
+            datasource=ds,
+            collection_id=collection.id,
+            name="In Study",
+            slug="in-study",
+            path="a.zarr",
+            is_public=True,
         )
-        session.add(
-            Dataset(
-                datasource_id=ds.id,
-                name="Ungrouped",
-                slug="ungrouped",
-                path="b.zarr",
-                is_public=True,
-            )
+        await make_dataset(
+            session,
+            datasource=ds,
+            name="Ungrouped",
+            slug="ungrouped",
+            path="b.zarr",
+            is_public=True,
         )
         await session.commit()
     app.state.db_engine = engine

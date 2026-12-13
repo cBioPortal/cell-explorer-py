@@ -20,6 +20,7 @@ from cell_explorer_api.config import Settings
 from cell_explorer_api.db import create_engine
 from cell_explorer_api.db.models import Dataset, DatasetMetadata, Datasource, DatasourceType
 from cell_explorer_api.main import create_app
+from factories import make_dataset
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -50,23 +51,21 @@ async def seeded_app(app, zarr_server):
         )
         session.add(ds)
         await session.flush()
-        session.add(
-            Dataset(
-                datasource_id=ds.id,
-                name="Good",
-                slug="good",
-                path="tiny_v3.zarr",
-                is_public=True,
-            )
+        await make_dataset(
+            session,
+            datasource=ds,
+            name="Good",
+            slug="good",
+            path="tiny_v3.zarr",
+            is_public=True,
         )
-        session.add(
-            Dataset(
-                datasource_id=ds.id,
-                name="Broken",
-                slug="broken",
-                path="does_not_exist.zarr",
-                is_public=True,
-            )
+        await make_dataset(
+            session,
+            datasource=ds,
+            name="Broken",
+            slug="broken",
+            path="does_not_exist.zarr",
+            is_public=True,
         )
         await session.commit()
     app.state.db_engine = engine

@@ -37,6 +37,7 @@ from cell_explorer_api.db.models import (
 )
 from cell_explorer_api.db.user_models import UserAccount, UserAudit, UserRole
 from cell_explorer_api.main import create_app
+from factories import make_dataset
 
 POSTGRES_URL = os.environ.get("TEST_POSTGRES_URL")
 pytestmark = pytest.mark.skipif(not POSTGRES_URL, reason="TEST_POSTGRES_URL not set")
@@ -162,13 +163,13 @@ async def test_chat_and_metadata_rows(migrated_url):
             ds = Datasource(name="CDN", type=DatasourceType.S3_CLOUDFRONT, base_url="https://cdn")
             session.add(ds)
             await session.flush()
-            dataset = Dataset(datasource_id=ds.id, name="A", slug="a", path="a.zarr")
-            session.add(dataset)
-            await session.flush()
-            session.add(DatasetMetadata(
-                dataset_id=dataset.id, status="ok", n_obs=10,
-                obs_facets={"cell_type": {"dtype": "categorical", "cardinality": 3}},
-            ))
+            dataset = await make_dataset(
+                session, datasource=ds, name="A", slug="a", path="a.zarr",
+                metadata=dict(
+                    status="ok", n_obs=10,
+                    obs_facets={"cell_type": {"dtype": "categorical", "cardinality": 3}},
+                ),
+            )
             thread = ChatThread(user_sub="user-1", dataset_id=dataset.id, title="t")
             session.add(thread)
             await session.flush()
@@ -204,17 +205,15 @@ async def test_copy_from_sqlite(sqlite_url, migrated_url):
             collection = Collection(name="Atlas", slug="atlas")
             session.add_all([ds, collection])
             await session.flush()
-            dataset = Dataset(
-                datasource_id=ds.id, collection_id=collection.id, name="A", slug="a",
+            dataset = await make_dataset(
+                session, datasource=ds, collection_id=collection.id, name="A", slug="a",
                 path="a.zarr", required_roles=["lab-a"], default_view={"pointSize": 3},
                 prompt_addendum="x" * 5000,
+                metadata=dict(
+                    status="ok", n_obs=10, obs_columns=["cell_type"],
+                    obs_facets={"cell_type": {"dtype": "categorical", "cardinality": 3}},
+                ),
             )
-            session.add(dataset)
-            await session.flush()
-            session.add(DatasetMetadata(
-                dataset_id=dataset.id, status="ok", n_obs=10, obs_columns=["cell_type"],
-                obs_facets={"cell_type": {"dtype": "categorical", "cardinality": 3}},
-            ))
             thread = ChatThread(user_sub="user-1", dataset_id=dataset.id, title="t")
             session.add(thread)
             await session.flush()
@@ -238,7 +237,7 @@ async def test_copy_from_sqlite(sqlite_url, migrated_url):
 
     counts = await copy(sqlite_url, migrated_url)
     assert counts == {
-        "datasources": 1, "collections": 1, "datasets": 1, "dataset_metadata": 1,
+        "datasources": 1, "collections": 1, "datasets": 1, "dataset_stores": 1, "dataset_metadata": 1,
         "chat_threads": 1, "chat_messages": 1, "chat_feedback": 1, "chat_usage": 0,
         "oauth_clients": 0, "mcp_resources": 0, "oauth_pending_authorizations": 0,
         "oauth_grants": 0, "oauth_codes": 0, "oauth_tokens": 0, "filters": 5,

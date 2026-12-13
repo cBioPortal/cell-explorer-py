@@ -10,6 +10,7 @@ from cell_explorer_api.db.models import (
     Datasource,
     DatasourceType,
 )
+from factories import make_dataset
 
 
 async def _engine():
@@ -29,16 +30,14 @@ async def _seed_dataset(session: AsyncSession) -> Dataset:
     )
     session.add(ds)
     await session.flush()
-    dataset = Dataset(
-        datasource_id=ds.id,
+    return await make_dataset(
+        session,
+        datasource=ds,
         name="Public Atlas",
         slug="public-atlas",
         path="datasets/public.zarr",
         is_public=True,
     )
-    session.add(dataset)
-    await session.flush()
-    return dataset
 
 
 async def test_dataset_metadata_round_trip():

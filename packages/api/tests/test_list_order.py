@@ -23,8 +23,9 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 from cell_explorer_api.config import Settings
 from cell_explorer_api.db import create_engine
-from cell_explorer_api.db.models import Collection, Dataset, Datasource, DatasourceType
+from cell_explorer_api.db.models import Collection, Datasource, DatasourceType
 from cell_explorer_api.main import create_app
+from factories import make_dataset
 
 POSTGRES_URL = os.environ.get("TEST_POSTGRES_URL")
 API_ROOT = Path(__file__).resolve().parents[1]
@@ -77,10 +78,10 @@ async def _seed(url: str) -> None:
             session.add_all([newer_ds, older_ds, newer_c, older_c])
             await session.flush()
             for day in (3, 1, 2):
-                session.add(Dataset(
-                    datasource_id=older_ds.id, collection_id=older_c.id, name=f"d{day}",
-                    slug=f"d{day}", path=f"d{day}.zarr", is_public=True, created_at=_at(day),
-                ))
+                await make_dataset(
+                    session, datasource=older_ds, collection_id=older_c.id, name=f"d{day}",
+                    slug=f"d{day}", is_public=True, created_at=_at(day),
+                )
             await session.commit()
     finally:
         await engine.dispose()

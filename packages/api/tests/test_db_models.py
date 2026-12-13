@@ -7,6 +7,7 @@ import pytest
 from sqlmodel import SQLModel
 
 from cell_explorer_api.db.models import ChatFeedback, Datasource, DatasourceType, Dataset
+from factories import make_dataset
 
 
 def test_datasource_create():
@@ -147,14 +148,14 @@ async def test_dataset_default_view_persists():
         await session.commit()
         await session.refresh(ds)
 
-        dataset = Dataset(
-            datasource_id=ds.id,
+        await make_dataset(
+            session,
+            datasource=ds,
             name="D",
             slug="d",
             path="d.zarr",
             default_view={"colorBy": "category", "category": "cell_type"},
         )
-        session.add(dataset)
         await session.commit()
 
         result = await session.exec(select(Dataset).where(Dataset.slug == "d"))
@@ -168,7 +169,7 @@ async def test_dataset_default_view_defaults_to_none():
     from sqlmodel import SQLModel
     from sqlmodel.ext.asyncio.session import AsyncSession
 
-    from cell_explorer_api.db.models import Dataset, Datasource, DatasourceType
+    from cell_explorer_api.db.models import Datasource, DatasourceType
 
     engine = create_async_engine("sqlite+aiosqlite://")
     async with engine.begin() as conn:
@@ -179,8 +180,7 @@ async def test_dataset_default_view_defaults_to_none():
         session.add(ds)
         await session.commit()
         await session.refresh(ds)
-        dataset = Dataset(datasource_id=ds.id, name="D", slug="d2", path="d.zarr")
-        session.add(dataset)
+        dataset = await make_dataset(session, datasource=ds, name="D", slug="d2", path="d.zarr")
         await session.commit()
         await session.refresh(dataset)
         assert dataset.default_view is None
@@ -192,7 +192,7 @@ async def test_dataset_facet_columns_defaults_to_empty():
     from sqlmodel import SQLModel
     from sqlmodel.ext.asyncio.session import AsyncSession
 
-    from cell_explorer_api.db.models import Dataset, Datasource, DatasourceType
+    from cell_explorer_api.db.models import Datasource, DatasourceType
 
     engine = create_async_engine("sqlite+aiosqlite://")
     async with engine.begin() as conn:
@@ -203,8 +203,7 @@ async def test_dataset_facet_columns_defaults_to_empty():
         session.add(ds)
         await session.commit()
         await session.refresh(ds)
-        dataset = Dataset(datasource_id=ds.id, name="D", slug="fc", path="d.zarr")
-        session.add(dataset)
+        dataset = await make_dataset(session, datasource=ds, name="D", slug="fc", path="d.zarr")
         await session.commit()
         await session.refresh(dataset)
         assert dataset.facet_columns == {}
