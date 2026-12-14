@@ -50,6 +50,14 @@ DATASETS = {
     # A key that is no longer a filter or field: gets a custom field.
     "stale": ({"grade": "grade_col"}, {"grade_col": cat("G1"), "assay": cat("10x")}, None),
     "old": ({}, {}, ["tissue", "author_cell_type"]),
+    # Assay and Disease were edited (see EDITED): auto follows the edited canonicals;
+    # Disease's canonical is the non-filter schema field Sex's, and the filter wins.
+    "edited": ({}, {"assay_name": cat("10x 3'"), "assay": cat("x"), "sex": cat("F", "M")}, None),
+}
+# Filter edits made before this migration (on the fields rows, as Task 1 moved them).
+EDITED = {
+    "assay": ("Assay type", "assay_name", ["protocol"]),
+    "disease": ("Diagnosis", "sex", ["condition", "dx"]),
 }
 
 
@@ -74,6 +82,9 @@ def _old_db(tmp_path):
         'INSERT INTO filters (key, "order", enabled, created_at, updated_at) '
         f"VALUES ('msi_status', 50, 0, {now}, {now})"
     )
+    for key, (label, canonical, suggested) in EDITED.items():
+        conn.execute("UPDATE fields SET label = ?, canonical = ?, suggested = ? WHERE key = ?",
+                     (label, canonical, json.dumps(suggested), key))
     source = uuid.uuid4().hex
     conn.execute(
         "INSERT INTO datasources (id, name, type, base_url, created_at, updated_at) "
@@ -123,6 +134,7 @@ async def test_migration_preserves_filter_bar(tmp_path):
     assert old["organ"] == {"organ": "tissue", "cell_type": "cell_type"}
     assert old["held"] == {"tissue": "tissue"}
     assert old["old"] == {"tissue": "tissue"}
+    assert old["edited"] == {"assay_name": "assay", "sex": "disease"}
 
     _alembic(url, BINDINGS_REVISION)
 
@@ -136,6 +148,11 @@ async def test_migration_preserves_filter_bar(tmp_path):
     grade = conn.execute(
         "SELECT label, kind, canonical, suggested FROM fields WHERE key = 'grade'"
     ).fetchone()
+    edited = {
+        r[0]: (r[1], r[2], json.loads(r[3])) for r in conn.execute(
+            "SELECT key, label, canonical, suggested FROM fields WHERE key IN ('assay', 'disease')"
+        )
+    }
     fks = {
         (r[2], r[3], r[4], r[6])
         for r in conn.execute("PRAGMA foreign_key_list(dataset_field_bindings)")
@@ -150,6 +167,7 @@ async def test_migration_preserves_filter_bar(tmp_path):
         ("stale", "grade", "grade_col", None),
     }
     assert grade == ("Grade", "custom", "grade", "[]")
+    assert edited == {key: tuple(v) for key, v in EDITED.items()}
     assert fks == {("datasets", "dataset_id", "id", "CASCADE"),
                    ("fields", "field_key", "key", "NO ACTION")}
 
@@ -167,6 +185,9 @@ async def test_migration_preserves_filter_bar(tmp_path):
                 if (obs_facets.get(column) or {}).get("values")
             }
             assert filter_values(resolved, fields) == expected, slug
+            if slug == "edited":
+                # The schema field Sex shares the edited canonical; the filter keeps it.
+                assert resolved["sex"].column is None
             if slug == "msi":
                 # The turned-off custom filter's binding is stored and resolved, not shown.
                 assert resolved["msi_status"].column == "msi"
