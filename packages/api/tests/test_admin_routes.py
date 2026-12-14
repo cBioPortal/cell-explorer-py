@@ -143,7 +143,7 @@ def test_delete_datasource(seeded_app):
 
 @pytest.mark.parametrize(
     ("slugs", "detail"),
-    [(("one",), "Datasource still has 1 dataset"), (("one", "two"), "Datasource still has 2 datasets")],
+    [(("one",), "Datasource still has 1 store"), (("one", "two"), "Datasource still has 2 stores")],
 )
 def test_delete_datasource_in_use_is_refused(seeded_app, slugs, detail):
     ds_id = seeded_app.state.test_datasource_id

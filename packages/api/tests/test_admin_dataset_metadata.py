@@ -134,7 +134,7 @@ async def test_update_path_reharvests(app_with_datasource):
     assert res.json()["metadata"]["n_obs"] == 12
 
 
-async def test_update_path_to_broken_store_clears_stale_values(app_with_datasource):
+async def test_update_path_to_broken_store_is_refused(app_with_datasource):
     app, datasource_id = app_with_datasource
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         created = await client.post(
@@ -149,17 +149,12 @@ async def test_update_path_to_broken_store_clears_stale_values(app_with_datasour
             json={"path": "does_not_exist.zarr"},
             headers=AUTH_HEADER,
         )
-        assert res.status_code == 200
-        metadata = res.json()["metadata"]
-        assert metadata["status"] == "error"
-        assert (
-            metadata["n_obs"] is None
-        ), "a failed re-harvest after a path change must not keep the old store's counts"
+        assert res.status_code == 409
+        assert res.json()["detail"]["problems"] == ["not harvested"]
 
         public = await client.get("/api/datasets/tiny")
-    assert (
-        public.json()["metadata"] is None
-    ), "the public surface must report unknown, not a stale number, after a failed re-harvest"
+    assert public.json()["metadata"]["n_obs"] == 12, "the active store is untouched"
+    assert public.json()["url"].endswith("tiny_v3.zarr")
 
 
 async def test_update_unrelated_field_does_not_reharvest(app_with_datasource):
@@ -209,9 +204,9 @@ async def test_update_path_switches_store_and_reuses_the_old_one(app_with_dataso
         created = (await client.get("/api/admin/datasets", headers=AUTH_HEADER)).json()
         first_attempt = created["datasets"][0]["metadata"]["last_attempt_at"]
         moved = await client.put(
-            "/api/admin/datasets/tiny", json={"path": "chat_obs_v3.zarr"}, headers=AUTH_HEADER
+            "/api/admin/datasets/tiny", json={"path": "tiny_v2.zarr"}, headers=AUTH_HEADER
         )
-        assert moved.json()["metadata"]["n_obs"] == 120
+        assert moved.json()["path"] == "tiny_v2.zarr"
 
         back = await client.put(
             "/api/admin/datasets/tiny", json={"path": "tiny_v3.zarr"}, headers=AUTH_HEADER
@@ -228,6 +223,6 @@ async def test_update_path_switches_store_and_reuses_the_old_one(app_with_dataso
     async with AsyncSession(app.state.db_engine) as session:
         stores = (await session.exec(select(DatasetStore))).all()
     assert sorted((s.path, s.is_active) for s in stores) == [
-        ("chat_obs_v3.zarr", False),
+        ("tiny_v2.zarr", False),
         ("tiny_v3.zarr", True),
     ]

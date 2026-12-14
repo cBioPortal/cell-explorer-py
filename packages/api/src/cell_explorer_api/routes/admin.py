@@ -45,6 +45,7 @@ from cell_explorer_api.services.facets import (
     validate_facet_columns,
 )
 from cell_explorer_api.services.metadata_harvest import harvest_and_store
+from cell_explorer_api.services.store_checks import explorable_problems, not_explorable
 
 router = APIRouter(prefix="/admin", tags=["admin"], dependencies=[Depends(require_admin)])
 
@@ -273,6 +274,31 @@ async def _store_metadata(db: AsyncSession, store_id: uuid.UUID) -> DatasetStore
     ).first()
 
 
+def _metadata_response(
+    metadata: DatasetStoreMetadata | None,
+    dataset: Dataset,
+    definitions: Sequence[FacetDefinition],
+) -> DatasetMetadataAdminResponse | None:
+    if metadata is None:
+        return None
+    return DatasetMetadataAdminResponse(
+        n_obs=metadata.n_obs,
+        n_vars=metadata.n_vars,
+        zarr_version=metadata.zarr_version,
+        obsm_keys=metadata.obsm_keys,
+        obs_columns=_obs_columns_response(metadata, dataset.facet_columns, definitions),
+        var_columns=metadata.var_columns,
+        layers=metadata.layers,
+        x_dtype=metadata.x_dtype,
+        x_encoding=metadata.x_encoding,
+        strata=metadata.strata,
+        fetched_at=metadata.fetched_at,
+        last_attempt_at=metadata.last_attempt_at,
+        status=metadata.status,
+        error=metadata.error,
+    )
+
+
 def _dataset_to_admin_response(
     dataset: Dataset,
     store: DatasetStore,
@@ -295,26 +321,7 @@ def _dataset_to_admin_response(
         anonymous_chat=dataset.anonymous_chat,
         mcp_enabled=dataset.mcp_enabled,
         facet_columns=dict(dataset.facet_columns or {}),
-        metadata=(
-            DatasetMetadataAdminResponse(
-                n_obs=metadata.n_obs,
-                n_vars=metadata.n_vars,
-                zarr_version=metadata.zarr_version,
-                obsm_keys=metadata.obsm_keys,
-                obs_columns=_obs_columns_response(metadata, dataset.facet_columns, definitions),
-                var_columns=metadata.var_columns,
-                layers=metadata.layers,
-                x_dtype=metadata.x_dtype,
-                x_encoding=metadata.x_encoding,
-                strata=metadata.strata,
-                fetched_at=metadata.fetched_at,
-                last_attempt_at=metadata.last_attempt_at,
-                status=metadata.status,
-                error=metadata.error,
-            )
-            if metadata is not None
-            else None
-        ),
+        metadata=_metadata_response(metadata, dataset, definitions),
     )
 
 
@@ -387,12 +394,14 @@ async def delete_datasource(
     db: AsyncSession = Depends(get_db),
 ) -> Response:
     ds = await _get_datasource_or_404(datasource_id, db)
-    # Datasets can't exist without a datasource, so refuse rather than orphan or cascade.
+    # Stores can't exist without a datasource, so refuse rather than orphan or cascade.
     in_use = (
-        await db.exec(select(func.count()).select_from(Dataset).where(Dataset.datasource_id == ds.id))
+        await db.exec(
+            select(func.count()).select_from(DatasetStore).where(DatasetStore.datasource_id == ds.id)
+        )
     ).one()
     if in_use:
-        noun = "dataset" if in_use == 1 else "datasets"
+        noun = "store" if in_use == 1 else "stores"
         raise HTTPException(status_code=409, detail=f"Datasource still has {in_use} {noun}")
     await db.delete(ds)
     await db.commit()
@@ -650,14 +659,11 @@ async def update_dataset(
     # The path is not a dataset field to set: a new path means a different
     # store, so it switches the active store instead.
     new_path = updates.pop("path", None)
-    for key, value in updates.items():
-        setattr(dataset, key, value)
-    dataset.updated_at = utcnow()
-    db.add(dataset)
-
-    switched = new_path is not None and new_path != store.path
-    if switched:
-        existing = (
+    if new_path is not None and new_path != store.path:
+        datasource = (
+            await db.exec(select(Datasource).where(Datasource.id == store.datasource_id))
+        ).one()
+        target = (
             await db.exec(
                 select(DatasetStore).where(
                     DatasetStore.dataset_id == dataset.id,
@@ -666,32 +672,31 @@ async def update_dataset(
                 )
             )
         ).first()
-        if existing is None:
-            existing = await add_store(
+        if target is None:
+            target = await add_store(
                 db, dataset, datasource_id=store.datasource_id, path=new_path
             )
-        # The previous store stays, inactive, with its own metadata.
-        store = existing
-        await activate_store(db, dataset, store)
+        # Always re-harvest the store switched to: a reused store's row may be
+        # old, or only a record of a failed attempt.
+        target_metadata = await harvest_and_store(db, dataset, target, datasource)
+        problems = explorable_problems(target_metadata)
+        # The store is kept, inactive, even when it is refused.
+        await db.commit()
+        if problems:
+            raise not_explorable(problems)
+        await db.refresh(dataset)
+        await db.refresh(target)
+        await activate_store(db, dataset, target)
+        store = target
+
+    for key, value in updates.items():
+        setattr(dataset, key, value)
+    dataset.updated_at = utcnow()
+    db.add(dataset)
     await db.commit()
     await db.refresh(dataset)
     await db.refresh(store)
-
-    if switched:
-        # Always re-harvest the store switched to: a reused store's row may be
-        # old, or only a record of a failed attempt.
-        datasource = (
-            await db.exec(select(Datasource).where(Datasource.id == store.datasource_id))
-        ).one()
-        metadata = await harvest_and_store(db, dataset, store, datasource)
-        await db.commit()
-        # See the same refresh in create_dataset: commit() expires dataset too.
-        await db.refresh(dataset)
-        await db.refresh(store)
-        await db.refresh(metadata)
-    else:
-        metadata = await _store_metadata(db, store.id)
-
+    metadata = await _store_metadata(db, store.id)
     return _dataset_to_admin_response(dataset, store, metadata, definitions)
 
 

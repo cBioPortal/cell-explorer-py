@@ -46,3 +46,9 @@ def create_admin_logs_router() -> APIRouter:
     """Import and return the admin logs router."""
     from cell_explorer_api.routes.admin_logs import router as admin_logs_router
     return admin_logs_router
+
+
+def create_admin_stores_router() -> APIRouter:
+    """Import and return the admin dataset-stores router."""
+    from cell_explorer_api.routes.admin_stores import router as admin_stores_router
+    return admin_stores_router
