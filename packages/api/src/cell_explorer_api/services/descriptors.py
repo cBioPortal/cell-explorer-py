@@ -176,7 +176,11 @@ async def _detect_gene_reference(zarr_store: ZarrStore) -> str:
 
 
 async def detect_descriptors(
-    zarr_store: ZarrStore, anndata: AnnDataStore, *, source: str | None = None
+    zarr_store: ZarrStore,
+    anndata: AnnDataStore,
+    *,
+    source: str | None = None,
+    ds: str | None = None,
 ) -> dict:
     """All four descriptors; a failed read yields that descriptor's unknown/None."""
 
@@ -198,6 +202,8 @@ async def detect_descriptors(
         try:
             result[name] = await detect()
         except Exception as exc:
-            log.warning("harvest.descriptor_failed", store=source, descriptor=name, error=str(exc))
+            log.warning(
+                "harvest.descriptor_failed", ds=ds, store=source, descriptor=name, error=str(exc)
+            )
             result[name] = fallback
     return result

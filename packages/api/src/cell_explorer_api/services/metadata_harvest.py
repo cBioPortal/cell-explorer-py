@@ -68,7 +68,7 @@ async def harvest_store_metadata(
 
     try:
         zarr_store = await ZarrStore.open(url, headers=headers)
-        metadata = await extract_store_metadata(zarr_store, url)
+        metadata = await extract_store_metadata(zarr_store, url, ds=dataset.slug)
     except Exception as exc:
         log.warning("harvest.open_failed", ds=dataset.slug, error=str(exc))
         message = f"{type(exc).__name__}: {exc}"
@@ -122,6 +122,7 @@ async def store_harvest_result(
         row.x_dtype = md.x_dtype
         row.x_encoding = md.x_encoding
         row.strata = md.strata
+        row.descriptors = dict(md.descriptors)
         row.fetched_at = now
         row.error = None
     else:

@@ -18,6 +18,7 @@ from typing import Literal
 import structlog
 from zarr_access import AnnDataStore, StrataStore, ZarrStore
 
+from cell_explorer_api.services.descriptors import detect_descriptors
 from cell_explorer_api.services.facets import is_eligible
 
 log = structlog.get_logger(__name__)
@@ -51,6 +52,8 @@ class StoreMetadata:
     # obsm key -> column count (1-D arrays count as 1); a key whose shape
     # could not be read is absent.
     obsm_ncols: dict[str, int] = field(default_factory=dict)
+    # x_value_type, gene_symbol_column, gene_id_type, gene_reference.
+    descriptors: dict = field(default_factory=dict)
 
 
 async def _layer_keys(zarr_store: ZarrStore) -> list[str]:
@@ -243,11 +246,14 @@ async def _strata_summary(zarr_store: ZarrStore, source: str | None = None) -> d
         return None
 
 
-async def extract_store_metadata(zarr_store: ZarrStore, source: str | None = None) -> StoreMetadata:
+async def extract_store_metadata(
+    zarr_store: ZarrStore, source: str | None = None, *, ds: str | None = None
+) -> StoreMetadata:
     """Read catalog-facing metadata from an open store.
 
     Raises whatever AnnDataStore.open raises for a store that is not a
-    readable AnnData store. ``source`` (the store URL) only labels log lines.
+    readable AnnData store. ``source`` (the store URL) and ``ds`` (the dataset
+    slug) only label log lines.
     """
     anndata = await AnnDataStore.open(zarr_store)
     x_encoding, x_dtype = await _x_encoding_and_dtype(zarr_store)
@@ -268,4 +274,5 @@ async def extract_store_metadata(zarr_store: ZarrStore, source: str | None = Non
         obs_facets=obs_facets,
         strata=await _strata_summary(zarr_store, source),
         obsm_ncols=await obsm_ncols(zarr_store, obsm_keys),
+        descriptors=await detect_descriptors(zarr_store, anndata, source=source, ds=ds),
     )

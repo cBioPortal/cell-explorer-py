@@ -1,5 +1,6 @@
 """Dataset store migrations: the backfilled store, then metadata moving onto it."""
 
+import json
 import os
 import sqlite3
 import subprocess
@@ -183,3 +184,63 @@ def test_downgrade_refreshes_old_metadata_from_active_stores(tmp_path):
     (count,) = conn.execute("SELECT COUNT(*) FROM dataset_store_metadata").fetchone()
     conn.close()
     assert count == 2
+
+
+DESCRIPTORS_REVISION = "c5e9a1b7d3f6"
+
+
+def test_migration_backfills_gene_symbol_column(tmp_path):
+    db = tmp_path / "desc.db"
+    url = f"sqlite+aiosqlite:///{db}"
+    _alembic(url, "a9d3e5f7c2b4")
+
+    datasource_id = uuid.uuid4().hex
+    conn = sqlite3.connect(db)
+    conn.execute(
+        "INSERT INTO datasources (id, name, type, base_url, created_at, updated_at) "
+        "VALUES (?, 'CDN', 's3_cloudfront', 'https://x.test', datetime('now'), datetime('now'))",
+        (datasource_id,),
+    )
+    cases = {
+        "named": ('["gene_ids", "feature_name"]', "datetime('now')"),
+        "unnamed": ('["gene_ids"]', "datetime('now')"),
+        "never": ('["feature_name"]', "NULL"),
+    }
+    store_ids = {}
+    for slug, (var_columns, fetched_at) in cases.items():
+        dataset_id, store_id = uuid.uuid4().hex, uuid.uuid4().hex
+        store_ids[slug] = store_id
+        conn.execute(
+            "INSERT INTO datasets (id, datasource_id, name, slug, path, is_public, "
+            "required_roles, chat_enabled, anonymous_chat, mcp_enabled, facet_columns, "
+            "created_at, updated_at) VALUES (?, ?, ?, ?, 'p.zarr', 0, '[]', 0, 0, 0, '{}', "
+            "datetime('now'), datetime('now'))",
+            (dataset_id, datasource_id, slug, slug),
+        )
+        conn.execute(
+            "INSERT INTO dataset_stores (id, dataset_id, datasource_id, path, is_active, "
+            "created_at, updated_at) VALUES (?, ?, ?, 'p.zarr', 1, "
+            "datetime('now'), datetime('now'))",
+            (store_id, dataset_id, datasource_id),
+        )
+        conn.execute(
+            "INSERT INTO dataset_store_metadata (store_id, var_columns, fetched_at, "
+            "last_attempt_at, status) VALUES (?, ?, " + fetched_at + ", datetime('now'), 'ok')",
+            (store_id, var_columns),
+        )
+    conn.commit()
+    conn.close()
+
+    _alembic(url, "head")
+    conn = sqlite3.connect(db)
+    got = dict(conn.execute("SELECT store_id, descriptors FROM dataset_store_metadata").fetchall())
+    conn.close()
+    assert json.loads(got[store_ids["named"]]) == {"gene_symbol_column": "feature_name"}
+    assert json.loads(got[store_ids["unnamed"]]) == {"gene_symbol_column": None}
+    assert got[store_ids["never"]] is None
+
+    _alembic(url, "a9d3e5f7c2b4", command="downgrade")
+    conn = sqlite3.connect(db)
+    columns = [r[1] for r in conn.execute("PRAGMA table_info(dataset_store_metadata)")]
+    conn.close()
+    assert "descriptors" not in columns
