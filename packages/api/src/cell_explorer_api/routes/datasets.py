@@ -28,7 +28,7 @@ from cell_explorer_api.services.credentials import (
     cookie_domain,
     mint_credentials,
 )
-from cell_explorer_api.services.dataset_stores import ACTIVE_STORE_JOIN
+from cell_explorer_api.services.dataset_stores import ACTIVE_STORE_JOIN, store_url
 from cell_explorer_api.services.facets import (
     ColumnFacts,
     FacetDefinition,
@@ -197,13 +197,13 @@ def _metadata_to_response(
 
 def _dataset_to_response(
     dataset: Dataset,
+    store: DatasetStore,
+    datasource: Datasource,
     metadata: DatasetStoreMetadata | None,
     definitions: Sequence[FacetDefinition],
 ) -> DatasetResponse:
     """Convert a Dataset model to API response."""
-    url = None
-    if dataset.is_public and dataset.datasource:
-        url = f"{dataset.datasource.base_url}/{dataset.path}"
+    url = store_url(datasource, store) if dataset.is_public else None
     return DatasetResponse(
         slug=dataset.slug,
         name=dataset.name,
@@ -228,9 +228,9 @@ async def list_datasets(
 ) -> DatasetListResponse:
     """List datasets the caller can access."""
     statement = (
-        select(Dataset, Datasource, Collection, DatasetStoreMetadata)
-        .join(Datasource)
+        select(Dataset, DatasetStore, Datasource, Collection, DatasetStoreMetadata)
         .join(DatasetStore, ACTIVE_STORE_JOIN)
+        .join(Datasource, Datasource.id == DatasetStore.datasource_id)
         .outerjoin(Collection)
         .outerjoin(DatasetStoreMetadata, DatasetStoreMetadata.store_id == DatasetStore.id)
         .order_by(Dataset.created_at, Dataset.id)
@@ -238,11 +238,10 @@ async def list_datasets(
     result = await db.exec(statement)
     definitions = await load_filters(db, enabled_only=True)
     datasets = []
-    for dataset, datasource, collection, metadata in result.all():
-        dataset.datasource = datasource
+    for dataset, store, datasource, collection, metadata in result.all():
         dataset.collection = collection
         if user_can_access(dataset, user=user):
-            datasets.append(_dataset_to_response(dataset, metadata, definitions))
+            datasets.append(_dataset_to_response(dataset, store, datasource, metadata, definitions))
     return DatasetListResponse(datasets=datasets)
 
 
@@ -265,9 +264,9 @@ async def get_dataset(
     stays 404.
     """
     statement = (
-        select(Dataset, Datasource, Collection, DatasetStoreMetadata)
-        .join(Datasource)
+        select(Dataset, DatasetStore, Datasource, Collection, DatasetStoreMetadata)
         .join(DatasetStore, ACTIVE_STORE_JOIN)
+        .join(Datasource, Datasource.id == DatasetStore.datasource_id)
         .outerjoin(Collection)
         .outerjoin(DatasetStoreMetadata, DatasetStoreMetadata.store_id == DatasetStore.id)
         .where(Dataset.slug == slug)
@@ -277,8 +276,7 @@ async def get_dataset(
     row = result.first()
     if row is None:
         raise HTTPException(status_code=404, detail="Dataset not found")
-    dataset, datasource, collection, metadata = row
-    dataset.datasource = datasource
+    dataset, store, datasource, collection, metadata = row
     dataset.collection = collection
     if not user_can_access(dataset, user=user):
         if user is not None and user.via_mcp:
@@ -292,7 +290,7 @@ async def get_dataset(
         body = DatasetAccessDenied(detail=detail, slug=dataset.slug, name=dataset.name)
         return JSONResponse(status_code=status, content=body.model_dump())
     definitions = await load_filters(db, enabled_only=True)
-    return _dataset_to_response(dataset, metadata, definitions)
+    return _dataset_to_response(dataset, store, datasource, metadata, definitions)
 
 
 def _set_signed_cookies(
@@ -341,18 +339,22 @@ async def access_dataset(
 ) -> dict:
     """Get access credentials for a dataset."""
     request_context.note_dataset(slug)  # before the lookup, so a 404 says what was asked for
-    statement = select(Dataset, Datasource).join(Datasource).where(Dataset.slug == slug)
+    statement = (
+        select(Dataset, DatasetStore, Datasource)
+        .join(DatasetStore, ACTIVE_STORE_JOIN)
+        .join(Datasource, Datasource.id == DatasetStore.datasource_id)
+        .where(Dataset.slug == slug)
+    )
     result = await db.exec(statement)
     row = result.first()
     if row is None:
         raise HTTPException(status_code=404, detail="Dataset not found")
 
-    dataset, datasource = row
-    dataset.datasource = datasource
+    dataset, store, datasource = row
 
     if dataset.is_public:
         return {
-            "url": f"{datasource.base_url}/{dataset.path}",
+            "url": store_url(datasource, store),
             "credential_type": "public",
         }
 
@@ -371,10 +373,10 @@ async def access_dataset(
         raise HTTPException(status_code=403, detail="Insufficient permissions")
 
     try:
-        credential = mint_credentials(datasource, dataset.path)
+        credential = mint_credentials(datasource, store.path)
     except CredentialError as e:
         raise HTTPException(status_code=503, detail=str(e))
 
     if credential["credential_type"] == "signed_cookies":
-        credential = _set_signed_cookies(response, credential, datasource, dataset.path)
+        credential = _set_signed_cookies(response, credential, datasource, store.path)
     return credential

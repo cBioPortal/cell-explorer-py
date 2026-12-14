@@ -98,7 +98,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from sqlmodel.ext.asyncio.session import AsyncSession as SQLModelAsyncSession
 
 from cell_explorer_api.config import Settings
-from cell_explorer_api.db.models import Dataset, Datasource
+from cell_explorer_api.db.models import Dataset
 from cell_explorer_api.services.access import user_can_access
 from cell_explorer_api.services.users import AccountDisabled, resolve_person
 from cell_explorer_api.cli.config import load_auth_config
@@ -146,7 +146,7 @@ def _list_datasets_sync() -> list[dict]:
 
     async def _run():
         async with SQLModelAsyncSession(engine) as session:
-            stmt = select(Dataset, Datasource).join(Datasource)
+            stmt = select(Dataset)
             result = await session.exec(stmt)
             rows = result.all()
             return [
@@ -156,7 +156,7 @@ def _list_datasets_sync() -> list[dict]:
                     "is_public": d.is_public,
                     "required_roles": list(d.required_roles or []),
                 }
-                for d, _ in rows
+                for d in rows
             ]
 
     try:

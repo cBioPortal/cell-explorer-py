@@ -6,7 +6,7 @@ from sqlalchemy import and_
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-from cell_explorer_api.db.models import Dataset, DatasetStore, utcnow
+from cell_explorer_api.db.models import Dataset, DatasetStore, Datasource, utcnow
 
 # Join condition from a dataset to its active store. Metadata readers go
 # `.join(DatasetStore, ACTIVE_STORE_JOIN).outerjoin(DatasetStoreMetadata, ...)`.
@@ -14,6 +14,16 @@ ACTIVE_STORE_JOIN = and_(
     DatasetStore.dataset_id == Dataset.id,
     DatasetStore.is_active == True,  # noqa: E712 — SQL expression, not a Python test
 )
+
+
+def store_url(datasource: Datasource, store: DatasetStore) -> str:
+    """The store's URL as clients see it."""
+    return f"{datasource.base_url}/{store.path}"
+
+
+def store_fetch_url(datasource: Datasource, store: DatasetStore) -> str:
+    """The store's URL for server-side fetches (internal host when configured)."""
+    return f"{datasource.fetch_base_url}/{store.path}"
 
 
 class StoreConflict(Exception):

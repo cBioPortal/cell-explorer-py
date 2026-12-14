@@ -185,3 +185,57 @@ async def test_metadata_follows_active_store():
     assert [d["metadata"]["n_obs"] for d in listing.json()["datasets"]] == [20]
     assert [d["metadata"]["n_obs"] for d in admin.json()["datasets"]] == [20]
     assert [d["metadata"]["n_obs"] for d in detail.json()["datasets"]] == [20]
+
+
+async def test_readers_ignore_dataset_location_mirror():
+    from unittest.mock import AsyncMock, MagicMock, patch
+
+    from cell_explorer_agent import FakeLLMClient
+
+    from cell_explorer_api.services.chat_session import make_chat_agent
+
+    app = create_app(Settings(database_url="sqlite+aiosqlite://", admin_api_key=API_KEY))
+    engine = create_engine("sqlite+aiosqlite://")
+    async with engine.begin() as conn:
+        await conn.run_sync(SQLModel.metadata.create_all)
+    async with AsyncSession(engine, expire_on_commit=False) as s:
+        real = Datasource(name="Real", type=DatasourceType.S3_CLOUDFRONT, base_url="https://real.test")
+        other = Datasource(name="Other", type=DatasourceType.S3_CLOUDFRONT, base_url="https://other.test")
+        s.add_all([real, other])
+        await s.flush()
+        dataset = await make_dataset(
+            s, datasource=real, slug="atlas", path="real.zarr", is_public=True, chat_enabled=True
+        )
+        # Corrupt the mirror: nothing may read it.
+        dataset.path = "WRONG.zarr"
+        dataset.datasource_id = other.id
+        s.add(dataset)
+        await s.commit()
+        real_id = str(real.id)
+    app.state.db_engine = engine
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        one = await client.get("/api/datasets/atlas")
+        access = await client.post("/api/datasets/atlas/access")
+        admin = await client.get("/api/admin/datasets", headers=AUTH_HEADER)
+    assert one.json()["url"] == "https://real.test/real.zarr"
+    assert access.json()["url"] == "https://real.test/real.zarr"
+    row = admin.json()["datasets"][0]
+    assert (row["path"], row["datasource_id"]) == ("real.zarr", real_id)
+
+    class _User:
+        roles: list[str] = []
+
+    anndata = MagicMock(n_obs=1, n_vars=1, obsm_keys=[], obs_columns=[])
+    async with AsyncSession(engine, expire_on_commit=False) as s:
+        with patch("cell_explorer_api.services.chat_session.ZarrStore") as zs, \
+             patch("cell_explorer_api.services.chat_session.AnnDataStore") as ads, \
+             patch("cell_explorer_api.services.chat_session.StrataStore") as ss:
+            zs.open = AsyncMock(return_value=MagicMock())
+            ads.open = AsyncMock(return_value=anndata)
+            ss.open = AsyncMock(return_value=MagicMock())
+            await make_chat_agent(
+                user=_User(), dataset_slug="atlas", db=s, settings=MagicMock(),
+                llm=FakeLLMClient(scripts=[]),
+            )
+    assert zs.open.call_args.args[0] == "https://real.test/real.zarr"

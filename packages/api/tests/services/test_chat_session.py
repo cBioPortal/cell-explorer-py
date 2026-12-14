@@ -21,8 +21,10 @@ class _FakeUser:
 
 
 def _make_db_row(dataset=None, datasource=None):
-    """Produce a (dataset, datasource) tuple."""
-    return (dataset, datasource)
+    """Produce a (dataset, active store, datasource) tuple."""
+    if dataset is None:
+        return None
+    return (dataset, MagicMock(path=dataset.path), datasource)
 
 
 async def _mk_db_session(row):

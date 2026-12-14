@@ -84,23 +84,6 @@ def test_dataset_with_roles():
     assert dataset.required_roles == ["lab-smith", "project-alpha"]
 
 
-def test_dataset_url_property():
-    ds = Datasource(
-        name="CDN",
-        type=DatasourceType.S3_CLOUDFRONT,
-        base_url="https://d1234.cloudfront.net",
-    )
-    dataset = Dataset(
-        datasource_id=ds.id,
-        name="Test",
-        slug="test",
-        path="datasets/test.zarr",
-        is_public=True,
-    )
-    dataset.datasource = ds
-    assert dataset.url == "https://d1234.cloudfront.net/datasets/test.zarr"
-
-
 def test_datasource_type_enum():
     assert DatasourceType.S3_CLOUDFRONT == "s3_cloudfront"
     assert DatasourceType.HTTP_TOKEN == "http_token"

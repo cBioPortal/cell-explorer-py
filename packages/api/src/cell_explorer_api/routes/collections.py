@@ -51,9 +51,13 @@ class CollectionDetail(CollectionSummary):
     datasets: list[DatasetResponse]
 
 
+# (dataset, its active store, that store's datasource, that store's metadata)
+_Row = tuple[Dataset, DatasetStore, Datasource, DatasetStoreMetadata | None]
+
+
 async def _accessible_by_collection(
     db: AsyncSession, user: User | None, *, collection_id: uuid.UUID | None = None
-) -> dict[uuid.UUID, list[tuple[Dataset, DatasetStoreMetadata | None]]]:
+) -> dict[uuid.UUID, list[_Row]]:
     """Group the caller's accessible datasets by collection id.
 
     One query for every dataset, then grouped in Python -- the same shape
@@ -69,9 +73,9 @@ async def _accessible_by_collection(
     the collection detail route can render the same table as the catalogue.
     """
     statement = (
-        select(Dataset, Datasource, Collection, DatasetStoreMetadata)
-        .join(Datasource)
+        select(Dataset, DatasetStore, Datasource, Collection, DatasetStoreMetadata)
         .join(DatasetStore, ACTIVE_STORE_JOIN)
+        .join(Datasource, Datasource.id == DatasetStore.datasource_id)
         .outerjoin(Collection)
         .outerjoin(DatasetStoreMetadata, DatasetStoreMetadata.store_id == DatasetStore.id)
         .order_by(Dataset.created_at, Dataset.id)
@@ -79,15 +83,14 @@ async def _accessible_by_collection(
     if collection_id is not None:
         statement = statement.where(Dataset.collection_id == collection_id)
     result = await db.exec(statement)
-    grouped: dict[uuid.UUID, list[tuple[Dataset, DatasetStoreMetadata | None]]] = {}
-    for dataset, datasource, collection, metadata in result.all():
+    grouped: dict[uuid.UUID, list[_Row]] = {}
+    for dataset, store, datasource, collection, metadata in result.all():
         if dataset.collection_id is None:
             continue
-        dataset.datasource = datasource
         dataset.collection = collection
         if not user_can_access(dataset, user=user):
             continue
-        grouped.setdefault(dataset.collection_id, []).append((dataset, metadata))
+        grouped.setdefault(dataset.collection_id, []).append((dataset, store, datasource, metadata))
     return grouped
 
 
@@ -146,7 +149,7 @@ async def get_collection(
     return CollectionDetail(
         **summary.model_dump(),
         datasets=[
-            _dataset_to_response(dataset, metadata, definitions)
-            for dataset, metadata in datasets
+            _dataset_to_response(dataset, store, datasource, metadata, definitions)
+            for dataset, store, datasource, metadata in datasets
         ],
     )

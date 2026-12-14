@@ -275,16 +275,17 @@ async def _store_metadata(db: AsyncSession, store_id: uuid.UUID) -> DatasetStore
 
 def _dataset_to_admin_response(
     dataset: Dataset,
+    store: DatasetStore,
     metadata: DatasetStoreMetadata | None,
     definitions: Sequence[FacetDefinition],
 ) -> DatasetAdminResponse:
     return DatasetAdminResponse(
         id=str(dataset.id),
-        datasource_id=str(dataset.datasource_id),
+        datasource_id=str(store.datasource_id),
         collection_id=str(dataset.collection_id) if dataset.collection_id else None,
         name=dataset.name,
         slug=dataset.slug,
-        path=dataset.path,
+        path=store.path,
         description=dataset.description,
         is_public=dataset.is_public,
         required_roles=dataset.required_roles,
@@ -460,7 +461,7 @@ async def list_datasets_admin(
     db: AsyncSession = Depends(get_db),
 ) -> DatasetAdminListResponse:
     statement = (
-        select(Dataset, DatasetStoreMetadata)
+        select(Dataset, DatasetStore, DatasetStoreMetadata)
         .join(DatasetStore, ACTIVE_STORE_JOIN)
         .outerjoin(DatasetStoreMetadata, DatasetStoreMetadata.store_id == DatasetStore.id)
         .order_by(Dataset.created_at, Dataset.id)
@@ -468,7 +469,7 @@ async def list_datasets_admin(
     result = await db.exec(statement)
     definitions = await load_filters(db, enabled_only=True)
     return DatasetAdminListResponse(
-        datasets=[_dataset_to_admin_response(d, m, definitions) for d, m in result.all()]
+        datasets=[_dataset_to_admin_response(d, s, m, definitions) for d, s, m in result.all()]
     )
 
 
@@ -517,10 +518,11 @@ async def create_dataset(
     # it too, or the response build below triggers an implicit lazy-load that
     # raises MissingGreenlet under the async driver.
     await db.refresh(dataset)
+    await db.refresh(store)
     await db.refresh(metadata)
 
     definitions = await load_filters(db, enabled_only=True)
-    return _dataset_to_admin_response(dataset, metadata, definitions)
+    return _dataset_to_admin_response(dataset, store, metadata, definitions)
 
 
 @router.post("/datasets/metadata/refresh")
@@ -601,9 +603,10 @@ async def refresh_dataset_metadata(
     # it too, or the response build below triggers an implicit lazy-load that
     # raises MissingGreenlet under the async driver (see create_dataset above).
     await db.refresh(dataset)
+    await db.refresh(store)
     await db.refresh(metadata)
     definitions = await load_filters(db, enabled_only=True)
-    return _dataset_to_admin_response(dataset, metadata, definitions)
+    return _dataset_to_admin_response(dataset, store, metadata, definitions)
 
 
 @router.put("/datasets/{slug}")
@@ -684,11 +687,12 @@ async def update_dataset(
         await db.commit()
         # See the same refresh in create_dataset: commit() expires dataset too.
         await db.refresh(dataset)
+        await db.refresh(store)
         await db.refresh(metadata)
     else:
         metadata = await _store_metadata(db, store.id)
 
-    return _dataset_to_admin_response(dataset, metadata, definitions)
+    return _dataset_to_admin_response(dataset, store, metadata, definitions)
 
 
 @router.delete("/datasets/{slug}", status_code=204)

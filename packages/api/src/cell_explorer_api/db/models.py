@@ -147,13 +147,6 @@ class Dataset(SQLModel, table=True):
     datasource: Datasource | None = Relationship(back_populates="datasets")
     collection: Collection | None = Relationship(back_populates="datasets")
 
-    @property
-    def url(self) -> str | None:
-        """Construct the full dataset URL from datasource base_url + path."""
-        if self.datasource is None:
-            return None
-        return f"{self.datasource.base_url}/{self.path}"
-
 
 class DatasetStoreMetadata(SQLModel, table=True):
     """Harvested zarr store facts for one dataset store.
