@@ -2,7 +2,6 @@
 
 import uuid
 from collections import Counter
-from collections.abc import Sequence
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -21,14 +20,13 @@ from cell_explorer_api.db.models import (
 )
 from cell_explorer_api.services.dataset_stores import ACTIVE_STORE_JOIN, get_active_store
 from cell_explorer_api.services.fields import (
-    ColumnFacts,
-    FieldDef,
     Resolved,
     column_facts,
     is_eligible,
+    load_all_bindings,
     load_bindings,
     load_fields,
-    resolve_bindings,
+    resolve_for_dataset,
 )
 
 router = APIRouter(prefix="/admin", tags=["admin"], dependencies=[Depends(require_admin)])
@@ -65,24 +63,6 @@ def binding_response(r: Resolved) -> FieldBindingResponse:
         field=r.field, state=r.state, column=r.column, constant=r.constant,
         values=r.values, problem=r.problem,
     )
-
-
-def metadata_columns(metadata: DatasetStoreMetadata | None) -> list[ColumnFacts]:
-    """The columns the resolver sees: harvested facts, else bare names (never-facts harvest)."""
-    if metadata is None:
-        return []
-    facts = column_facts(metadata.obs_facets)
-    if facts:
-        return facts
-    return [ColumnFacts(name, None, None) for name in (metadata.obs_columns or [])]
-
-
-def resolve_for_dataset(
-    metadata: DatasetStoreMetadata | None,
-    bindings: dict[str, tuple[str | None, str | None]],
-    fields: Sequence[FieldDef],
-) -> dict[str, Resolved]:
-    return resolve_bindings(metadata_columns(metadata), bindings, fields)
 
 
 async def _store_metadata(db: AsyncSession, store_id: uuid.UUID) -> DatasetStoreMetadata | None:
@@ -188,9 +168,10 @@ async def list_unbound_columns(
         )
     ).all()
     fields = await load_fields(db)
+    bindings = await load_all_bindings(db, (dataset.id for dataset, _ in rows))
     counts: Counter[str] = Counter()
     for dataset, metadata in rows:
-        resolved = resolve_for_dataset(metadata, await load_bindings(db, dataset.id), fields)
+        resolved = resolve_for_dataset(metadata, bindings[dataset.id], fields)
         used = {r.column for r in resolved.values() if r.column is not None and r.problem is None}
         for name in metadata.obs_facets or {}:
             if name not in used:

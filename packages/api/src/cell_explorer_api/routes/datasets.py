@@ -31,12 +31,15 @@ from cell_explorer_api.services.credentials import (
 )
 from cell_explorer_api.services.dataset_stores import ACTIVE_STORE_JOIN, store_url
 from cell_explorer_api.services.descriptors import Descriptors, effective_descriptors
-from cell_explorer_api.services.facets import (
-    ColumnFacts,
-    FacetDefinition,
-    column_facts,
-    load_filters,
-    resolve_dataset_facets,
+from cell_explorer_api.services.fields import (
+    Bindings,
+    FieldDef,
+    column_tags,
+    filter_values,
+    load_all_bindings,
+    load_bindings,
+    load_fields,
+    resolve_for_dataset,
 )
 
 router = APIRouter(tags=["datasets"])
@@ -97,6 +100,9 @@ class DatasetResponse(BaseModel):
     default_view: dict | None = None
     collection: DatasetCollectionRef | None = None
     metadata: DatasetMetadataResponse | None = None
+    # The homepage's filter values: enabled filter key -> values (a bound
+    # column's recorded values, or [constant]); filters without values are absent.
+    filter_values: dict[str, list[str]]
 
 
 class DatasetListResponse(BaseModel):
@@ -116,32 +122,23 @@ class DatasetAccessDenied(BaseModel):
 
 
 def _obs_columns_response(
-    metadata: DatasetStoreMetadata,
-    facet_columns: Mapping[str, str | None] | None,
-    definitions: Sequence[FacetDefinition],
+    metadata: DatasetStoreMetadata, tags: Mapping[str, str],
 ) -> list[ObsColumnInfo]:
-    """Resolve stored facets into described columns.
+    """Describe the stored columns; `tags` maps column name -> filter key.
 
     Stored data is keyed by the real column name and carries no interpretation.
-    The facet tags are attached here, at read time, so correcting a mapping
-    takes effect on the next request rather than requiring a re-harvest.
+    The filter tags come from the bindings, resolved at read time, so changing a
+    binding takes effect on the next request rather than requiring a re-harvest.
 
     Falls back to the bare column list for rows harvested before facets existed,
     so an un-refreshed dataset still reports which columns it has.
     """
     facets = metadata.obs_facets or {}
     if not facets:
-        names = list(metadata.obs_columns or [])
-        tags = resolve_dataset_facets(
-            [ColumnFacts(name, None, None) for name in names], facet_columns, definitions
-        )
         return [
             ObsColumnInfo(name=name, dtype="string", facet=tags.get(name))
-            for name in names
+            for name in metadata.obs_columns or []
         ]
-    tags = resolve_dataset_facets(
-        column_facts(facets), facet_columns, definitions,
-    )
     return [
         ObsColumnInfo(
             name=name,
@@ -157,8 +154,7 @@ def _obs_columns_response(
 def _metadata_to_response(
     metadata: DatasetStoreMetadata | None,
     store: DatasetStore,
-    facet_columns: Mapping[str, str | None] | None,
-    definitions: Sequence[FacetDefinition],
+    tags: Mapping[str, str],
 ) -> DatasetMetadataResponse | None:
     """Expose metadata only once a harvest has succeeded.
 
@@ -190,7 +186,7 @@ def _metadata_to_response(
         n_vars=metadata.n_vars,
         zarr_version=metadata.zarr_version,
         obsm_keys=metadata.obsm_keys,
-        obs_columns=_obs_columns_response(metadata, facet_columns, definitions),
+        obs_columns=_obs_columns_response(metadata, tags),
         var_columns=metadata.var_columns,
         layers=metadata.layers,
         x_dtype=metadata.x_dtype,
@@ -207,10 +203,17 @@ def _dataset_to_response(
     store: DatasetStore,
     datasource: Datasource,
     metadata: DatasetStoreMetadata | None,
-    definitions: Sequence[FacetDefinition],
+    fields: Sequence[FieldDef],
+    bindings: Bindings,
 ) -> DatasetResponse:
-    """Convert a Dataset model to API response."""
+    """Convert a Dataset model to API response; `bindings` are the dataset's rows."""
     url = store_url(datasource, store) if dataset.is_public else None
+    # Unserved metadata (no successful harvest) contributes no columns, so such a
+    # dataset's filter values come from constants only.
+    resolved = resolve_for_dataset(metadata, bindings, fields)
+    response = _metadata_to_response(metadata, store, column_tags(resolved, fields))
+    if response is None and metadata is not None:
+        resolved = resolve_for_dataset(None, bindings, fields)
     return DatasetResponse(
         slug=dataset.slug,
         name=dataset.name,
@@ -224,7 +227,8 @@ def _dataset_to_response(
             if dataset.collection is not None
             else None
         ),
-        metadata=_metadata_to_response(metadata, store, dataset.facet_columns, definitions),
+        metadata=response,
+        filter_values=filter_values(resolved, fields),
     )
 
 
@@ -242,14 +246,17 @@ async def list_datasets(
         .outerjoin(DatasetStoreMetadata, DatasetStoreMetadata.store_id == DatasetStore.id)
         .order_by(Dataset.created_at, Dataset.id)
     )
-    result = await db.exec(statement)
-    definitions = await load_filters(db, enabled_only=True)
-    datasets = []
-    for dataset, store, datasource, collection, metadata in result.all():
+    rows = []
+    for dataset, store, datasource, collection, metadata in (await db.exec(statement)).all():
         dataset.collection = collection
         if user_can_access(dataset, user=user):
-            datasets.append(_dataset_to_response(dataset, store, datasource, metadata, definitions))
-    return DatasetListResponse(datasets=datasets)
+            rows.append((dataset, store, datasource, metadata))
+    fields = await load_fields(db)
+    bindings = await load_all_bindings(db, (dataset.id for dataset, *_ in rows))
+    return DatasetListResponse(datasets=[
+        _dataset_to_response(dataset, store, datasource, metadata, fields, bindings[dataset.id])
+        for dataset, store, datasource, metadata in rows
+    ])
 
 
 async def _preview_store(
@@ -326,8 +333,10 @@ async def get_dataset(
         request_context.note_denial("not signed in" if user is None else f"private: {needs_roles(dataset)}")
         body = DatasetAccessDenied(detail=detail, slug=dataset.slug, name=dataset.name)
         return JSONResponse(status_code=status, content=body.model_dump())
-    definitions = await load_filters(db, enabled_only=True)
-    return _dataset_to_response(dataset, target_store, datasource, metadata, definitions)
+    return _dataset_to_response(
+        dataset, target_store, datasource, metadata,
+        await load_fields(db), await load_bindings(db, dataset.id),
+    )
 
 
 def _set_signed_cookies(

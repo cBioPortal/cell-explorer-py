@@ -5335,6 +5335,16 @@
                 "type": "null"
               }
             ]
+          },
+          "filter_values": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": "object",
+            "title": "Filter Values"
           }
         },
         "type": "object",
@@ -5344,7 +5354,8 @@
           "description",
           "is_public",
           "url",
-          "chat_enabled"
+          "chat_enabled",
+          "filter_values"
         ],
         "title": "DatasetResponse"
       },

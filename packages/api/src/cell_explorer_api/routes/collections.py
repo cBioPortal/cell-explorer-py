@@ -25,7 +25,7 @@ from cell_explorer_api.db.models import (
 from cell_explorer_api.routes.datasets import DatasetResponse, _dataset_to_response
 from cell_explorer_api.services.access import user_can_access
 from cell_explorer_api.services.dataset_stores import ACTIVE_STORE_JOIN
-from cell_explorer_api.services.facets import load_filters
+from cell_explorer_api.services.fields import load_all_bindings, load_fields
 
 router = APIRouter(tags=["collections"])
 
@@ -145,11 +145,12 @@ async def get_collection(
         raise HTTPException(status_code=404, detail="Collection not found")
 
     summary = _summary(collection, len(datasets))
-    definitions = await load_filters(db, enabled_only=True)
+    fields = await load_fields(db)
+    bindings = await load_all_bindings(db, (dataset.id for dataset, *_ in datasets))
     return CollectionDetail(
         **summary.model_dump(),
         datasets=[
-            _dataset_to_response(dataset, store, datasource, metadata, definitions)
+            _dataset_to_response(dataset, store, datasource, metadata, fields, bindings[dataset.id])
             for dataset, store, datasource, metadata in datasets
         ],
     )

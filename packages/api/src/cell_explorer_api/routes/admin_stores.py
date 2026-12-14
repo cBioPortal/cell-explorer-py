@@ -1,6 +1,7 @@
 """Admin endpoints for a dataset's stores: add, refresh, preflight, activate, delete."""
 
 import uuid
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
@@ -37,7 +38,14 @@ from cell_explorer_api.services.descriptors import (
     effective_descriptors,
     validate_override,
 )
-from cell_explorer_api.services.facets import FacetDefinition, load_filters
+from cell_explorer_api.services.fields import (
+    Bindings,
+    FieldDef,
+    column_tags,
+    load_bindings,
+    load_fields,
+    resolve_for_dataset,
+)
 from cell_explorer_api.services.metadata_harvest import harvest_and_store
 from cell_explorer_api.services.store_checks import (
     default_view_warnings,
@@ -137,11 +145,26 @@ def _store_descriptors(
     )
 
 
+@dataclass(frozen=True)
+class _Bindings:
+    """A dataset's fields and binding rows, loaded once per request."""
+
+    fields: tuple[FieldDef, ...]
+    bindings: Bindings
+
+    @classmethod
+    async def load(cls, db: AsyncSession, dataset: Dataset) -> "_Bindings":
+        return cls(await load_fields(db), await load_bindings(db, dataset.id))
+
+    def tags(self, metadata: DatasetStoreMetadata | None) -> dict[str, str]:
+        """Column -> filter key, resolved against this store's columns."""
+        return column_tags(resolve_for_dataset(metadata, self.bindings, self.fields), self.fields)
+
+
 def _store_response(
     store: DatasetStore,
-    dataset: Dataset,
     metadata: DatasetStoreMetadata | None,
-    definitions: list[FacetDefinition],
+    bindings: _Bindings,
 ) -> StoreResponse:
     return StoreResponse(
         id=str(store.id),
@@ -150,7 +173,7 @@ def _store_response(
         label=store.label,
         is_active=store.is_active,
         created_at=store.created_at,
-        metadata=_metadata_response(metadata, dataset, definitions),
+        metadata=_metadata_response(metadata, bindings.tags(metadata)),
         explorable_problems=explorable_problems(metadata),
         descriptors=_store_descriptors(store, metadata),
     )
@@ -166,11 +189,9 @@ async def list_stores(slug: str, db: AsyncSession = Depends(get_db)) -> StoreLis
             .order_by(DatasetStore.is_active.desc(), DatasetStore.created_at.desc())
         )
     ).all()
-    definitions = list(await load_filters(db, enabled_only=True))
+    bindings = await _Bindings.load(db, dataset)
     return StoreListResponse(
-        stores=[
-            _store_response(s, dataset, await _metadata(db, s.id), definitions) for s in stores
-        ]
+        stores=[_store_response(s, await _metadata(db, s.id), bindings) for s in stores]
     )
 
 
@@ -200,8 +221,7 @@ async def create_store(
     await db.refresh(dataset)
     await db.refresh(store)
     await db.refresh(metadata)
-    definitions = list(await load_filters(db, enabled_only=True))
-    return _store_response(store, dataset, metadata, definitions)
+    return _store_response(store, metadata, await _Bindings.load(db, dataset))
 
 
 @router.post("/{store_id}/refresh")
@@ -215,8 +235,7 @@ async def refresh_store(
     await db.refresh(dataset)
     await db.refresh(store)
     await db.refresh(metadata)
-    definitions = list(await load_filters(db, enabled_only=True))
-    return _store_response(store, dataset, metadata, definitions)
+    return _store_response(store, metadata, await _Bindings.load(db, dataset))
 
 
 async def _set_overrides(
@@ -230,8 +249,7 @@ async def _set_overrides(
         await db.refresh(dataset)
         await db.refresh(store)
     metadata = await _metadata(db, store.id)
-    definitions = list(await load_filters(db, enabled_only=True))
-    return _store_response(store, dataset, metadata, definitions)
+    return _store_response(store, metadata, await _Bindings.load(db, dataset))
 
 
 def _known_descriptor(name: str) -> None:
@@ -284,9 +302,9 @@ async def preflight_store(
     if (dataset.default_view or {}).get("gene"):
         gene_names = await load_gene_names(dataset, store, await _datasource(db, store))
     active = await get_active_store(db, dataset.id)
-    definitions = await load_filters(db, enabled_only=True)
+    bindings = await _Bindings.load(db, dataset)
     change = store_change_warnings(
-        await _metadata(db, active.id), metadata, dataset.facet_columns, definitions
+        await _metadata(db, active.id), metadata, bindings.bindings, bindings.fields
     )
     return PreflightResponse(
         explorable_problems=explorable_problems(metadata),

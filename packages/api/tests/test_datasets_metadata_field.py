@@ -83,8 +83,8 @@ async def seeded_app(app, seed_filters):
         for slug in ("harvested", "stale", "never", "partial", "mapped"):
             await make_dataset(
                 session, datasource=ds, name=slug.title(), slug=slug, is_public=True,
-                facet_columns=(
-                    {"cell_type": "author_cell_type"} if slug == "mapped" else {}
+                bindings=(
+                    {"cell_type": ("author_cell_type", None)} if slug == "mapped" else {}
                 ),
                 metadata=metadata[slug],
             )
@@ -174,7 +174,7 @@ def test_an_unmapped_column_is_served_with_a_null_facet(seeded_app):
     assert cols["organ_unknown"]["values"] == ["a", "b"]
 
 
-def test_public_columns_follow_facet_columns(seeded_app):
+def test_public_columns_follow_bindings(seeded_app):
     cols = _cols(TestClient(seeded_app), "mapped")
     assert cols["author_cell_type"]["facet"] == "cell_type"
     assert cols["cell_type"]["facet"] is None
@@ -227,3 +227,75 @@ def test_turned_off_filter_tags_nothing_publicly(seeded_app, edit_filter):
     assert cols["tissue"]["facet"] is None
     detail = TestClient(seeded_app).get("/api/datasets/harvested").json()
     assert {c["name"]: c["facet"] for c in detail["metadata"]["obs_columns"]}["tissue"] is None
+
+
+# --- filter_values: the homepage's filter values per dataset ---
+
+
+def _facet_values_for(columns: list[dict]) -> dict[str, list[str]]:
+    """The frontend's old derivation (facetValuesFor): tagged categorical columns with values."""
+    by_facet: dict[str, list[dict]] = {}
+    for c in columns:
+        if not c["facet"] or c["dtype"] != "categorical" or not c["values"]:
+            continue
+        by_facet.setdefault(c["facet"], []).append(c)
+    out = {}
+    for key, candidates in by_facet.items():
+        canonical = [c for c in candidates if c["name"] == key]
+        values = list(dict.fromkeys(v for c in (canonical or candidates) for v in c["values"]))
+        if values:
+            out[key] = values
+    return out
+
+
+def _bind(app, slug, key, column=None, constant=None):
+    """Write one binding row directly (as the admin PUT would)."""
+    import asyncio
+
+    from sqlmodel import select
+
+    from cell_explorer_api.db.models import Dataset, DatasetFieldBinding
+
+    async def run():
+        async with AsyncSession(app.state.db_engine) as session:
+            ds = (await session.exec(select(Dataset).where(Dataset.slug == slug))).one()
+            session.add(DatasetFieldBinding(
+                dataset_id=ds.id, field_key=key, source_column=column, constant=constant,
+            ))
+            await session.commit()
+
+    asyncio.run(run())
+
+
+def test_filter_values_match_column_tags(seeded_app):
+    datasets = _by_slug(TestClient(seeded_app))
+    for slug, dataset in datasets.items():
+        metadata = dataset["metadata"]
+        expected = _facet_values_for(metadata["obs_columns"]) if metadata else {}
+        assert dataset["filter_values"] == expected, slug
+    assert datasets["harvested"]["filter_values"] == {"tissue": ["lung", "liver", "brain"]}
+    assert datasets["mapped"]["filter_values"] == {"cell_type": ["a", "b", "c"]}
+    assert datasets["no-facets"]["filter_values"] == {}
+    assert datasets["never"]["filter_values"] == {}
+
+
+def test_single_dataset_carries_filter_values(seeded_app):
+    body = TestClient(seeded_app).get("/api/datasets/mapped").json()
+    assert body["filter_values"] == {"cell_type": ["a", "b", "c"]}
+
+
+def test_constant_on_an_enabled_filter_is_a_filter_value(seeded_app):
+    _bind(seeded_app, "harvested", "disease", constant="healthy")
+    datasets = _by_slug(TestClient(seeded_app))
+    assert datasets["harvested"]["filter_values"] == {
+        "tissue": ["lung", "liver", "brain"], "disease": ["healthy"],
+    }
+
+
+def test_never_harvested_dataset_with_a_constant(seeded_app, edit_filter):
+    _bind(seeded_app, "never", "organism", constant="Homo sapiens")
+    assert _by_slug(TestClient(seeded_app))["never"]["filter_values"] == {}, "organism is no filter"
+    edit_filter(seeded_app.state.db_engine, "organism", order=50)
+    assert _by_slug(TestClient(seeded_app))["never"]["filter_values"] == {
+        "organism": ["Homo sapiens"],
+    }

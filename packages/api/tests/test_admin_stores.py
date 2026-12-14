@@ -292,6 +292,49 @@ async def test_preflight_warns_what_visitors_lose(app_with_datasource):
     ]
 
 
+@pytest_asyncio.fixture(loop_scope="session")
+async def app_with_fields(app_with_datasource, seed_filters):
+    """app_with_datasource plus the seeded fields and the four filters."""
+    app, datasource_id = app_with_datasource
+    async with AsyncSession(app.state.db_engine) as session:
+        seed_filters(session)
+        await session.commit()
+    return app, datasource_id
+
+
+async def test_stores_and_preflight_follow_bindings(app_with_fields):
+    app, ds = app_with_fields
+    async with _client_with_dataset(app, ds) as client:
+        for key, body in (
+            ("cell_type", {"state": "column", "column": "observation_joinid"}),
+            ("disease", {"state": "constant", "constant": "healthy"}),
+        ):
+            res = await client.put(
+                f"/api/admin/datasets/tiny/fields/{key}", json=body, headers=AUTH_HEADER
+            )
+            assert res.status_code == 200, res.text
+        # chat_obs has cell_type but neither tissue nor observation_joinid.
+        store = (await _add_store(client, ds, "chat_obs_v3.zarr")).json()
+        listing = (await client.get("/api/admin/datasets/tiny/stores", headers=AUTH_HEADER)).json()
+        res = await client.get(
+            f"/api/admin/datasets/tiny/stores/{store['id']}/preflight", headers=AUTH_HEADER
+        )
+    tags = {
+        s["path"]: {c["name"]: c["facet"] for c in s["metadata"]["obs_columns"]}
+        for s in listing["stores"]
+    }
+    assert tags["tiny_v3.zarr"]["observation_joinid"] == "cell_type"
+    assert tags["tiny_v3.zarr"]["cell_type"] is None
+    assert tags["tiny_v3.zarr"]["tissue"] == "tissue"
+    assert tags["chat_obs_v3.zarr"]["cell_type"] is None, "the bound column is missing there"
+    assert res.json()["warnings"] == [
+        "Tissue would lose its column",
+        "Cell type would lose its column",
+        "obs columns not in store: tissue, tissue_ontology_term_id, observation_joinid",
+        "obsm keys not in store: X_umap",
+    ]
+
+
 async def test_delete_active_store_409(app_with_datasource):
     app, ds = app_with_datasource
     async with _client_with_dataset(app, ds) as client:

@@ -582,7 +582,6 @@ def test_admin_dataset_includes_bindings(seeded_app):
     res = TestClient(seeded_app).get("/api/admin/datasets", headers=AUTH_HEADER)
     assert res.status_code == 200
     body = res.json()["datasets"][0]
-    assert "facet_columns" not in body
     binding = next(b for b in body["bindings"] if b["field"] == "cell_type")
     assert (binding["state"], binding["column"]) == ("column", "author_cell_type")
     cols = {c["name"]: c for c in body["metadata"]["obs_columns"]}

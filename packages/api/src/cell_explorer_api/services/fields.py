@@ -18,14 +18,14 @@ changing a binding takes effect on the next request without re-harvesting.
 """
 
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-from cell_explorer_api.db.models import DatasetFieldBinding, Field, Filter
+from cell_explorer_api.db.models import DatasetFieldBinding, DatasetStoreMetadata, Field, Filter
 
 # (key, label, canonical). The fixed schema fields, seeded by the fields migration
 # (which freezes its own copy). Only `is_primary` has a canonical other than its key.
@@ -101,14 +101,31 @@ async def load_fields(db: AsyncSession) -> tuple[FieldDef, ...]:
     return tuple(sorted(defs, key=lambda d: (d.filter_order is None, d.filter_order or 0, d.key)))
 
 
-async def load_bindings(
-    db: AsyncSession, dataset_id: uuid.UUID,
-) -> dict[str, tuple[str | None, str | None]]:
+Bindings = dict[str, tuple[str | None, str | None]]  # field key -> (source_column, constant)
+
+
+async def load_bindings(db: AsyncSession, dataset_id: uuid.UUID) -> Bindings:
     """A dataset's binding rows: field key -> (source_column, constant)."""
     rows = await db.exec(
         select(DatasetFieldBinding).where(DatasetFieldBinding.dataset_id == dataset_id)
     )
     return {b.field_key: (b.source_column, b.constant) for b in rows}
+
+
+async def load_all_bindings(
+    db: AsyncSession, dataset_ids: Iterable[uuid.UUID],
+) -> dict[uuid.UUID, Bindings]:
+    """Binding rows for many datasets in one query; every id gets a dict, maybe empty."""
+    ids = list(dataset_ids)
+    out: dict[uuid.UUID, Bindings] = {i: {} for i in ids}
+    if not ids:
+        return out
+    rows = await db.exec(
+        select(DatasetFieldBinding).where(DatasetFieldBinding.dataset_id.in_(ids))
+    )
+    for b in rows:
+        out[b.dataset_id][b.field_key] = (b.source_column, b.constant)
+    return out
 
 
 @dataclass(frozen=True)
@@ -181,6 +198,25 @@ def resolve_bindings(
             result[f.key] = Resolved(f.key, "auto", None, None, None, None)
 
     return {f.key: result[f.key] for f in fields}
+
+
+def metadata_columns(metadata: DatasetStoreMetadata | None) -> list[ColumnFacts]:
+    """The columns the resolver sees: harvested facts, else bare names (never-facts harvest)."""
+    if metadata is None:
+        return []
+    facts = column_facts(metadata.obs_facets)
+    if facts:
+        return facts
+    return [ColumnFacts(name, None, None) for name in (metadata.obs_columns or [])]
+
+
+def resolve_for_dataset(
+    metadata: DatasetStoreMetadata | None,
+    bindings: Mapping[str, tuple[str | None, str | None]],
+    fields: Sequence[FieldDef],
+) -> dict[str, Resolved]:
+    """resolve_bindings against one store's harvested metadata."""
+    return resolve_bindings(metadata_columns(metadata), bindings, fields)
 
 
 def _enabled_filters(fields: Sequence[FieldDef]) -> list[FieldDef]:

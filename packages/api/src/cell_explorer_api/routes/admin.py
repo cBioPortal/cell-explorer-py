@@ -35,13 +35,16 @@ from cell_explorer_api.services.dataset_stores import (
     get_active_store,
 )
 from cell_explorer_api.services.default_view import DefaultViewError, validate_default_view
-from cell_explorer_api.routes.admin_bindings import (
-    FieldBindingResponse,
-    binding_response,
+from cell_explorer_api.routes.admin_bindings import FieldBindingResponse, binding_response
+from cell_explorer_api.services.fields import (
+    Bindings,
+    FieldDef,
+    column_tags,
+    load_all_bindings,
+    load_bindings,
+    load_fields,
     resolve_for_dataset,
 )
-from cell_explorer_api.services.facets import FacetDefinition
-from cell_explorer_api.services.fields import FieldDef, column_tags, load_bindings, load_fields
 from cell_explorer_api.services.metadata_harvest import harvest_and_store
 from cell_explorer_api.services.store_checks import explorable_problems, not_explorable
 
@@ -247,21 +250,12 @@ async def _store_metadata(db: AsyncSession, store_id: uuid.UUID) -> DatasetStore
 
 
 def _metadata_response(
-    metadata: DatasetStoreMetadata | None,
-    dataset: Dataset,
-    definitions: Sequence[FacetDefinition],
-    tags: Mapping[str, str] | None = None,
+    metadata: DatasetStoreMetadata | None, tags: Mapping[str, str],
 ) -> DatasetMetadataAdminResponse | None:
-    """`tags` (column -> filter key) from resolved bindings; without it, the legacy facet_columns."""
+    """`tags` (column -> filter key) from the dataset's resolved bindings."""
     if metadata is None:
         return None
-    if tags is None:
-        obs_columns = _obs_columns_response(metadata, dataset.facet_columns, definitions)
-    else:
-        obs_columns = [
-            c.model_copy(update={"facet": tags.get(c.name)})
-            for c in _obs_columns_response(metadata, {}, ())
-        ]
+    obs_columns = _obs_columns_response(metadata, tags)
     return DatasetMetadataAdminResponse(
         n_obs=metadata.n_obs,
         n_vars=metadata.n_vars,
@@ -286,10 +280,14 @@ async def _dataset_to_admin_response(
     store: DatasetStore,
     metadata: DatasetStoreMetadata | None,
     fields: Sequence[FieldDef] | None = None,
+    bindings: Bindings | None = None,
 ) -> DatasetAdminResponse:
+    """`fields` and `bindings` (the dataset's rows) are loaded when not given."""
     if fields is None:
         fields = await load_fields(db)
-    resolved = resolve_for_dataset(metadata, await load_bindings(db, dataset.id), fields)
+    if bindings is None:
+        bindings = await load_bindings(db, dataset.id)
+    resolved = resolve_for_dataset(metadata, bindings, fields)
     return DatasetAdminResponse(
         id=str(dataset.id),
         datasource_id=str(store.datasource_id),
@@ -306,7 +304,7 @@ async def _dataset_to_admin_response(
         anonymous_chat=dataset.anonymous_chat,
         mcp_enabled=dataset.mcp_enabled,
         bindings=[binding_response(r) for r in resolved.values()],
-        metadata=_metadata_response(metadata, dataset, (), column_tags(resolved, fields)),
+        metadata=_metadata_response(metadata, column_tags(resolved, fields)),
     )
 
 
@@ -408,9 +406,10 @@ async def list_datasets_admin(
     )
     rows = (await db.exec(statement)).all()
     fields = await load_fields(db)
-    return DatasetAdminListResponse(
-        datasets=[await _dataset_to_admin_response(db, d, s, m, fields) for d, s, m in rows]
-    )
+    bindings = await load_all_bindings(db, (d.id for d, _, _ in rows))
+    return DatasetAdminListResponse(datasets=[
+        await _dataset_to_admin_response(db, d, s, m, fields, bindings[d.id]) for d, s, m in rows
+    ])
 
 
 @router.post("/datasets", status_code=201)

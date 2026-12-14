@@ -9,7 +9,6 @@ from sqlmodel import select
 from cell_explorer_api.auth.admin import require_admin
 from cell_explorer_api.db import get_db
 from cell_explorer_api.db.models import Field, Filter, utcnow
-from cell_explorer_api.services.facets import load_filters
 
 router = APIRouter(prefix="/filters", tags=["filters"])
 admin_router = APIRouter(prefix="/admin/filters", tags=["admin"], dependencies=[Depends(require_admin)])
@@ -69,10 +68,10 @@ async def _all(db: AsyncSession) -> list[tuple[Filter, Field]]:
 
 @router.get("", response_model=FilterListPublic)
 async def list_public_filters(db: AsyncSession = Depends(get_db)):
-    definitions = await load_filters(db, enabled_only=True)
-    return FilterListPublic(
-        filters=[FilterPublic(key=d.key, label=d.label, order=d.order) for d in definitions]
-    )
+    return FilterListPublic(filters=[
+        FilterPublic(key=f.key, label=field.label, order=f.order)
+        for f, field in await _all(db) if f.enabled
+    ])
 
 
 @admin_router.get("", response_model=FilterListAdmin)

@@ -9,13 +9,13 @@ import uuid
 from pathlib import Path
 
 import pytest
+from sqlalchemy import text
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from cell_explorer_api.db import create_engine
-from cell_explorer_api.services.facets import load_filters, resolve_dataset_facets
 from cell_explorer_api.services.fields import (
-    ColumnFacts, column_facts, column_tags, filter_values, load_bindings, load_fields,
-    resolve_bindings,
+    ColumnFacts, column_facts, column_tags, filter_values, is_eligible, load_bindings,
+    load_fields, resolve_bindings,
 )
 
 API_ROOT = Path(__file__).resolve().parents[1]
@@ -116,11 +116,40 @@ def _old_db(tmp_path):
     return db, url, ids
 
 
+def resolve_dataset_facets(columns, facet_columns, definitions):
+    """Frozen copy of the pre-bindings resolver (services/facets.py, removed after this
+    migration): column -> filter key for (key, canonical) definitions of enabled filters."""
+    by_name = {c.name: c for c in columns}
+    overrides = facet_columns or {}
+    result, taken = {}, set()
+    held = {column for column in overrides.values() if column is not None}
+    for key, _ in definitions:
+        if key not in overrides:
+            continue
+        facts = by_name.get(overrides[key]) if overrides[key] is not None else None
+        if facts is not None and is_eligible(facts.name, facts.dtype, facts.cardinality):
+            result[facts.name] = key
+            taken.add(facts.name)
+    for key, canonical in definitions:
+        if key in overrides or canonical in taken | held:
+            continue
+        facts = by_name.get(canonical)
+        if facts is None:
+            continue
+        if facts.dtype is None or is_eligible(facts.name, facts.dtype, facts.cardinality):
+            result[facts.name] = key
+            taken.add(facts.name)
+    return result
+
+
 async def _old_tags(url):
-    """Column -> filter key per dataset, from today's resolver on the pre-upgrade data."""
+    """Column -> filter key per dataset, from the old resolver on the pre-upgrade data."""
     engine = create_engine(url)
     async with AsyncSession(engine) as session:
-        definitions = await load_filters(session, enabled_only=True)
+        definitions = (await session.exec(text(
+            'SELECT filters.key, fields.canonical FROM filters JOIN fields ON fields.key = filters.key '
+            'WHERE filters.enabled ORDER BY filters."order", filters.key'
+        ))).all()
     await engine.dispose()
     return {
         slug: resolve_dataset_facets(_facts(obs_facets, obs_columns), facet_columns, definitions)

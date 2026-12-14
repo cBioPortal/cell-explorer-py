@@ -14,7 +14,6 @@ from sqlmodel import select
 
 from cell_explorer_api.db.models import Dataset, DatasetFieldBinding, Datasource, DatasourceType
 from cell_explorer_api.main import create_app
-from cell_explorer_api.services.fields import column_facts, resolve_bindings
 from factories import make_dataset
 
 API_KEY = "test-admin-key"
@@ -216,7 +215,6 @@ def test_bindings_list_every_field_with_problem(seeded_app):
     assert _binding(body, "cell_type")["state"] == "auto"
     assert _binding(body, "cell_type")["column"] == "cell_type"
     assert _binding(body, "tissue")["column"] is None
-    assert "facet_columns" not in body
 
     async def bind():
         async with AsyncSession(seeded_app.state.db_engine) as session:
@@ -237,25 +235,17 @@ def test_unharvested_dataset_bindings(seeded_app):
 def test_constant_only_feeds_enabled_filters(seeded_app, edit_filter):
     assert _put(seeded_app, "full", "organism", "constant", constant="human").status_code == 200
     assert _put(seeded_app, "full", "tissue", "constant", constant="lung").status_code == 200
+    assert _put(seeded_app, "full", "disease", "constant", constant="healthy").status_code == 200
     edit_filter(seeded_app.state.db_engine, "tissue", enabled=False)
     body = _admin_dataset(seeded_app, "full")
     assert _binding(body, "organism")["constant"] == "human"
     assert _binding(body, "tissue")["constant"] == "lung"
-    # Only enabled filters feed filter values: organism is no filter, tissue is off.
-    from cell_explorer_api.services.fields import filter_values, load_bindings, load_fields
-
-    async def values():
-        async with AsyncSession(seeded_app.state.db_engine) as session:
-            ds = (await session.exec(select(Dataset).where(Dataset.slug == "full"))).one()
-            fields = await load_fields(session)
-            resolved = resolve_bindings(
-                column_facts(FACTS), await load_bindings(session, ds.id), fields
-            )
-            return filter_values(resolved, fields)
-
-    result = asyncio.run(values())
-    assert "organism" not in result
-    assert "tissue" not in result
+    # Only enabled filters feed the public filter values: organism is no filter, tissue is off.
+    public = TestClient(seeded_app).get("/api/datasets").json()["datasets"]
+    values = next(d for d in public if d["slug"] == "full")["filter_values"]
+    assert values["disease"] == ["healthy"], "a constant on an enabled filter is shown"
+    assert "organism" not in values
+    assert "tissue" not in values
 
 
 # --- Turned-off filters ---

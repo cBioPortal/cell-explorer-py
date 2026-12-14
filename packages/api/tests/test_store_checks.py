@@ -3,7 +3,8 @@
 from datetime import datetime, timezone
 
 from cell_explorer_api.db.models import DatasetStoreMetadata
-from cell_explorer_api.services.facets import FacetDefinition
+from cell_explorer_api.services import store_checks
+from cell_explorer_api.services.fields import FieldDef, Resolved
 from cell_explorer_api.services.store_checks import (
     default_view_warnings,
     explorable_problems,
@@ -133,9 +134,10 @@ def test_default_view_none_has_no_warnings():
 
 # --- What switching the active store would change for visitors ---
 
-FILTERS = [
-    FacetDefinition("tissue", "Tissue", 10, "tissue", ()),
-    FacetDefinition("cell_type", "Cell type", 20, "cell_type", ("celltype",)),
+FIELDS = [
+    FieldDef("tissue", "Tissue", "schema", "tissue", (), 10, True),
+    FieldDef("cell_type", "Cell type", "schema", "cell_type", ("celltype",), 20, True),
+    FieldDef("organism", "Organism", "schema", "organism", (), None, False),
 ]
 
 
@@ -160,28 +162,66 @@ def test_change_superset_is_silent():
         {"tissue": _cat(), "cell_type": _cat(), "donor": _cat(), "n_counts": {"dtype": "numeric"}},
         obsm=("X_umap", "X_pca"),
     )
-    assert store_change_warnings(ACTIVE, candidate, {}, FILTERS) == []
+    assert store_change_warnings(ACTIVE, candidate, {}, FIELDS) == []
 
 
-def test_change_warns_filter_column_missing():
+def test_change_warns_field_loses_its_column():
     candidate = _store_meta({"cell_type": _cat(), "donor": _cat(), "organ": _cat()})
-    warnings = store_change_warnings(ACTIVE, candidate, {}, FILTERS)
-    assert "filter 'tissue': column 'tissue' not in store" in warnings
+    warnings = store_change_warnings(ACTIVE, candidate, {}, FIELDS)
+    assert warnings == ["Tissue would lose its column", "obs columns not in store: tissue"]
 
 
-def test_change_warns_filter_column_not_usable():
+def test_change_warns_column_no_longer_usable():
     candidate = _store_meta({"tissue": _cat(500), "cell_type": _cat(), "donor": _cat()})
-    warnings = store_change_warnings(ACTIVE, candidate, {}, FILTERS)
-    assert warnings == ["filter 'tissue': column 'tissue' no longer usable as a filter"]
+    warnings = store_change_warnings(ACTIVE, candidate, {}, FIELDS)
+    assert warnings == ["Tissue would lose its column"]
 
 
-def test_change_warns_filter_now_uses_other_column():
-    # The mapping names `celltype`; only the candidate has it, so the active
-    # store resolves nothing for cell_type and the candidate resolves `celltype`.
-    candidate = _store_meta({"tissue": _cat(), "celltype": _cat(), "cell_type": _cat(), "donor": _cat()})
-    mapping = {"cell_type": "celltype"}
-    warnings = store_change_warnings(ACTIVE, candidate, mapping, FILTERS)
-    assert warnings == ["filter 'cell_type': now uses column 'celltype'"]
+def test_change_warns_bound_column_missing():
+    active = _store_meta({"tissue": _cat(), "author_cell_type": _cat()})
+    candidate = _store_meta({"tissue": _cat(), "cell_type": _cat()})
+    bindings = {"cell_type": ("author_cell_type", None)}
+    warnings = store_change_warnings(active, candidate, bindings, FIELDS)
+    assert warnings == [
+        "Cell type would lose its column", "obs columns not in store: author_cell_type",
+    ]
+
+
+def test_change_warns_any_field_not_only_filters():
+    active = _store_meta({"tissue": _cat(), "cell_type": _cat(), "organism": _cat()})
+    warnings = store_change_warnings(active, _store_meta({}), {}, FIELDS)
+    assert warnings[:3] == [
+        "Tissue would lose its column", "Cell type would lose its column",
+        "Organism would lose its column",
+    ]
+
+
+def test_change_constants_never_warn():
+    candidate = _store_meta({"donor": _cat()})
+    bindings = {"tissue": (None, "lung"), "cell_type": (None, None)}
+    warnings = store_change_warnings(ACTIVE, candidate, bindings, FIELDS)
+    assert warnings == ["obs columns not in store: tissue, cell_type"]
+
+
+def test_change_gaining_a_column_is_silent():
+    active = _store_meta({"donor": _cat()})
+    assert store_change_warnings(active, ACTIVE, {}, FIELDS) == []
+
+
+def test_change_warns_field_switching_column(monkeypatch):
+    # Today's resolver gives a field the same column in any store that has it;
+    # the message is for resolutions that can differ (e.g. suggested-name matching).
+    def fake(columns, bindings, fields):
+        column = "cell_type" if any(c.name == "donor" for c in columns) else "celltype"
+        return {"cell_type": Resolved("cell_type", "auto", column, None, None, None)}
+
+    monkeypatch.setattr(store_checks, "resolve_bindings", fake)
+    candidate = _store_meta({"tissue": _cat(), "cell_type": _cat(), "celltype": _cat()})
+    warnings = store_change_warnings(
+        _store_meta({"tissue": _cat(), "cell_type": _cat(), "celltype": _cat(), "donor": _cat()}),
+        candidate, {}, FIELDS,
+    )
+    assert warnings[0] == "Cell type would switch from cell_type to celltype"
 
 
 def test_change_warns_missing_obs_columns_first_ten():
@@ -201,13 +241,13 @@ def test_change_warns_missing_obsm_keys():
     candidate = _store_meta(
         {"tissue": _cat(), "cell_type": _cat(), "donor": _cat()}, obsm=("X_tsne",)
     )
-    assert store_change_warnings(ACTIVE, candidate, {}, FILTERS) == [
+    assert store_change_warnings(ACTIVE, candidate, {}, FIELDS) == [
         "obsm keys not in store: X_umap"
     ]
 
 
 def test_change_skipped_without_both_harvests():
-    assert store_change_warnings(None, ACTIVE, {}, FILTERS) == []
-    assert store_change_warnings(ACTIVE, None, {}, FILTERS) == []
+    assert store_change_warnings(None, ACTIVE, {}, FIELDS) == []
+    assert store_change_warnings(ACTIVE, None, {}, FIELDS) == []
     never = _meta(fetched_at=None, status="error", obs_columns=[], obs_facets={})
-    assert store_change_warnings(ACTIVE, never, {}, FILTERS) == []
+    assert store_change_warnings(ACTIVE, never, {}, FIELDS) == []

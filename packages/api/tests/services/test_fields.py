@@ -1,7 +1,7 @@
 """The field resolver: bindings + harvested columns -> per-field results.
 
-Ports every case of tests/services/test_facets.py (resolver and mapping rules)
-to `resolve_bindings`; bindings map field key -> (source_column, constant),
+Ports every case of the former facet resolver tests (resolver and mapping
+rules) to `resolve_bindings`; bindings map field key -> (source_column, constant),
 an absent key is auto.
 """
 
@@ -11,8 +11,8 @@ import uuid
 from cell_explorer_api.db.models import Dataset, DatasetFieldBinding, Datasource, DatasourceType
 from cell_explorer_api.db.models import Field, Filter
 from cell_explorer_api.services.fields import (
-    ColumnFacts, FieldDef, Resolved, column_tags, filter_values, is_eligible, load_bindings,
-    load_fields, resolve_bindings,
+    ColumnFacts, FieldDef, Resolved, column_tags, filter_values, is_eligible, load_all_bindings,
+    load_bindings, load_fields, resolve_bindings,
 )
 
 
@@ -133,7 +133,7 @@ def test_auto_skips_a_column_a_turned_off_filter_holds():
     assert resolved["disease"].column == "cell_type"
 
 
-# --- ported mapping rules (validate_facet_columns), as resolver behaviour ---
+# --- ported mapping rules (the former mapping validator), as resolver behaviour ---
 
 def test_binding_for_an_unknown_field_still_holds_its_column():
     # Today's rule: any mapped column is held, whatever key maps it.
@@ -270,6 +270,14 @@ async def test_load_bindings(filter_db):
         "tissue": ("organ", None), "organism": (None, "Homo sapiens"), "disease": (None, None),
     }
     assert await load_bindings(filter_db, uuid.uuid4()) == {}
+
+    missing = uuid.uuid4()
+    assert await load_all_bindings(filter_db, [ids[0], ids[1], missing]) == {
+        ids[0]: await load_bindings(filter_db, ids[0]),
+        ids[1]: {"tissue": ("x", None)},
+        missing: {},
+    }
+    assert await load_all_bindings(filter_db, []) == {}
 
 
 def test_a_problem_names_the_bound_column_but_never_feeds_a_filter():

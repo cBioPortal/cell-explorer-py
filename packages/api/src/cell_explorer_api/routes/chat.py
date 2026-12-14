@@ -45,7 +45,9 @@ from cell_explorer_api.services.chat_session import (
     assert_chat_access,
     make_chat_agent,
 )
-from cell_explorer_api.services.facets import ColumnFacts, load_filters, resolve_dataset_facets
+from cell_explorer_api.services.fields import (
+    ColumnFacts, column_tags, load_bindings, load_fields, resolve_bindings,
+)
 from cell_explorer_api.services.threads import (
     ThreadAccessDeniedError,
     ThreadNotFoundError,
@@ -337,11 +339,14 @@ async def get_chat_context(
     if user is None:
         anonymous = anonymous_chat_allowed(dataset, settings)
     ctx = agent.dataset_ctx
-    tags = resolve_dataset_facets(
+    # `facet` tags the column feeding each enabled filter, as the catalogue does.
+    fields = await load_fields(db)
+    resolved = resolve_bindings(
         [ColumnFacts(c.name, c.dtype, c.cardinality) for c in ctx.obs_columns],
-        dataset.facet_columns if dataset is not None else None,
-        await load_filters(db, enabled_only=True),
+        await load_bindings(db, dataset.id) if dataset is not None else {},
+        fields,
     )
+    tags = column_tags(resolved, fields)
     return ContextResponse(
         slug=ctx.slug,
         name=ctx.name,
