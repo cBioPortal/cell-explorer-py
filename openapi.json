@@ -5787,6 +5787,10 @@
           },
           "kind": {
             "type": "string",
+            "enum": [
+              "schema",
+              "custom"
+            ],
             "title": "Kind"
           },
           "canonical": {
@@ -6036,7 +6040,8 @@
                 "type": "null"
               }
             ],
-            "title": "Description"
+            "title": "Description",
+            "description": "Omit to keep. Send \"\" to clear; null is rejected (422)."
           }
         },
         "type": "object",

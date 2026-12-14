@@ -1,9 +1,11 @@
 """Admin fields: list every field, add custom ones, edit labels and names."""
 
 import re
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
+from pydantic import Field as SchemaField
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import select
@@ -28,7 +30,7 @@ class FieldFilterInfo(BaseModel):
 class FieldAdminResponse(BaseModel):
     key: str
     label: str
-    kind: str
+    kind: Literal["schema", "custom"]
     canonical: str
     suggested: list[str]
     description: str | None
@@ -51,7 +53,10 @@ class FieldUpdate(BaseModel):
     label: str | None = None
     canonical: str | None = None
     suggested: list[str] | None = None
-    description: str | None = None
+    description: str | None = SchemaField(
+        default=None,
+        description='Omit to keep. Send "" to clear; null is rejected (422).',
+    )
 
 
 def normalise(name: str) -> str:
