@@ -108,6 +108,8 @@ class _FakeX:
     shape = (12_000_000, 50)
     chunks = (12_000_000, 1)
 
+    default = np.ones(1)
+
     def __init__(self, columns):
         self.columns = columns
         self.reads = []
@@ -115,7 +117,7 @@ class _FakeX:
     async def getitem(self, sel):
         rows, col = sel
         self.reads.append((rows, col))
-        return np.asarray(self.columns.get(col, np.ones(1)), dtype="float32")
+        return np.asarray(self.columns.get(col, self.default), dtype="float32")
 
 
 class _FakeStore:
@@ -137,15 +139,15 @@ class _FakeAnnData:
 async def test_dense_sample_is_bounded():
     x = _FakeX({})
     await descriptors._sample_x(_FakeStore(x), _FakeAnnData())
-    assert len(x.reads) == 4
+    assert len(x.reads) == 8
     assert {r[0] for r in x.reads} == {slice(0, 100_000)}
-    assert len({r[1] for r in x.reads}) == 4
+    assert len({r[1] for r in x.reads}) == 8
 
 
 @pytest.mark.asyncio
 async def test_dense_columns_combined():
     x = _FakeX({0: [1, 2, 3]})
-    cols = {int(c) for c in descriptors._evenly_spaced(50, 4)}
+    cols = {int(c) for c in descriptors._evenly_spaced(50, 8)}
     x.columns = {c: [1, 2, 3] for c in cols}
     x.columns[min(cols)] = [-0.5, 1.5]
     result = await detect_descriptors(_FakeStore(x), _FakeAnnData())
@@ -157,3 +159,51 @@ def test_combined_stats_match_concatenated_sample():
     stats = [descriptors._value_stats(p) for p in parts]
     assert descriptors._type_from_stats(stats) == classify_values(np.concatenate(parts)) == "normalized"
     assert descriptors._type_from_stats([descriptors._value_stats(np.zeros(3))] * 2) == "unknown"
+
+
+class _NamedStore(_FakeStore):
+    """A fake store whose var/feature_name array holds gene names."""
+
+    def __init__(self, x, names):
+        super().__init__(x)
+        self.names = names
+
+    async def get_array(self, path):
+        if path == "var/feature_name":
+            names = self.names
+
+            class _Names:
+                shape = (len(names),)
+
+                async def getitem(self, _sel):
+                    return np.array(names, dtype=object)
+
+            return _Names()
+        return self.x
+
+
+class _NamedAnnData:
+    n_obs, n_vars = 12_000_000, 50
+    var_columns = ["feature_name"]
+
+
+@pytest.mark.asyncio
+async def test_housekeeping_gene_is_sampled_when_other_columns_are_zero():
+    names = [f"G{i}" for i in range(50)]
+    names[3] = "actb"
+    x = _FakeX({3: [4, 9, 0]})
+    x.default = np.zeros(2)  # every other column is all zero
+    assert 3 not in descriptors._evenly_spaced(50, 8)
+    result = await detect_descriptors(_NamedStore(x, names), _NamedAnnData())
+    assert result["x_value_type"] == "raw_counts"
+    assert 3 in {r[1] for r in x.reads}
+    assert len(x.reads) <= 8
+
+
+@pytest.mark.asyncio
+async def test_name_lookup_failure_falls_back_to_evenly_spaced():
+    x = _FakeX({})
+    x.columns = {int(c): [1, 2] for c in descriptors._evenly_spaced(50, 8)}
+    # _FakeStore has no var group, so the name read fails.
+    result = await detect_descriptors(_FakeStore(x), _FakeAnnData())
+    assert result["x_value_type"] == "raw_counts"

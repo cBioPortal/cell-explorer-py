@@ -44,7 +44,9 @@ _ENSEMBL_RE = re.compile(r"^ENS[A-Z]*G\d{11}(\.\d+)?$")
 _SYMBOL_RE = re.compile(r"^[A-Za-z][A-Za-z0-9._-]*$")
 _LOG_MAX = 30.0
 _SPARSE_SAMPLE = 100_000
-_DENSE_COLUMNS = 4
+_DENSE_COLUMNS = 8
+# Expressed in nearly every cell, so a sparse dense-X sample is rarely all zero.
+_HOUSEKEEPING_GENES = ("ACTB", "GAPDH", "B2M", "MALAT1", "TMSB4X", "RPLP0")
 _DENSE_ROWS = 100_000
 _ID_SAMPLE = 2_000
 
@@ -120,10 +122,31 @@ async def _sample_x(zarr_store: ZarrStore, anndata: AnnDataStore) -> list[np.nda
         return [np.asarray(await data.getitem(slice(0, n)))]
     arr = await zarr_store.get_array("X")
     rows = min(anndata.n_obs, int(arr.chunks[0]) if arr.chunks else anndata.n_obs, _DENSE_ROWS)
+    columns = await _dense_sample_columns(zarr_store, anndata)
     return [
-        np.asarray(await arr.getitem((slice(0, rows), int(col)))).ravel()
-        for col in _evenly_spaced(anndata.n_vars, _DENSE_COLUMNS)
+        np.asarray(await arr.getitem((slice(0, rows), col))).ravel() for col in columns
     ]
+
+
+async def _dense_sample_columns(zarr_store: ZarrStore, anndata: AnnDataStore) -> list[int]:
+    """Housekeeping genes first, then evenly spaced columns, up to _DENSE_COLUMNS."""
+    columns: list[int] = []
+    try:
+        symbol_column = pick_gene_symbol_column(anndata.var_columns)
+        path = f"var/{symbol_column or await _var_index_name(zarr_store)}"
+        names = await _read_strings(zarr_store, path, anndata.n_vars)
+        position = {}
+        for i, name in enumerate(names):
+            position.setdefault(name.upper(), i)
+        columns = [position[g] for g in _HOUSEKEEPING_GENES if g in position]
+    except Exception as exc:
+        log.info("harvest.housekeeping_lookup_failed", error=str(exc))
+    for col in _evenly_spaced(anndata.n_vars, _DENSE_COLUMNS):
+        if len(columns) >= _DENSE_COLUMNS:
+            break
+        if int(col) not in columns:
+            columns.append(int(col))
+    return columns
 
 
 async def _read_strings(zarr_store: ZarrStore, path: str, limit: int) -> list[str]:
