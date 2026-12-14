@@ -253,9 +253,34 @@ def test_binding_constraints(tmp_path):
     conn.close()
 
 
-def test_downgrade_drops_bindings(tmp_path):
+def test_facet_columns_kept_one_release(tmp_path):
+    """The old pod still reads facet_columns during a rolling deploy; it stays, unchanged."""
+    db, url, ids = _old_db(tmp_path)
+    _alembic(url, "head")
+
+    conn = sqlite3.connect(db)
+    column = {r[1]: (r[3], r[4]) for r in conn.execute("PRAGMA table_info(datasets)")}
+    facet_columns = {r[0]: json.loads(r[1]) for r in conn.execute("SELECT slug, facet_columns FROM datasets")}
+    conn.close()
+
+    assert column["facet_columns"] == (1, "'{}'")  # NOT NULL with a server default
+    assert facet_columns == {slug: fc for slug, (fc, _, _) in DATASETS.items()}
+
+
+def test_downgrade_rebuilds_facet_columns_from_bindings(tmp_path):
     db, url, ids = _old_db(tmp_path)
     _alembic(url, BINDINGS_REVISION)
+    # Binding edits the new app makes after the upgrade.
+    conn = sqlite3.connect(db)
+    insert = ("INSERT INTO dataset_field_bindings (id, dataset_id, field_key, source_column, "
+              "constant) VALUES (?, ?, ?, ?, ?)")
+    conn.execute("DELETE FROM dataset_field_bindings WHERE dataset_id = ?", (ids["organ"],))
+    conn.execute(insert, (uuid.uuid4().hex, ids["empty"], "cell_type", "author_cell_type", None))
+    conn.execute(insert, (uuid.uuid4().hex, ids["none"], "organism", None, "Homo sapiens"))
+    conn.execute(insert, (uuid.uuid4().hex, ids["edited"], "disease", None, "healthy"))
+    conn.commit()
+    conn.close()
+
     _alembic(url, FIELDS_REVISION, command="downgrade")
 
     conn = sqlite3.connect(db)
@@ -264,4 +289,15 @@ def test_downgrade_drops_bindings(tmp_path):
     conn.close()
 
     assert "dataset_field_bindings" not in tables
-    assert facet_columns == {slug: fc for slug, (fc, _, _) in DATASETS.items()}
+    # column -> its name, none -> null, auto -> absent; constants have no facet_columns
+    # form; only filter keys (the old app rejects others), so the stale `grade` goes.
+    assert facet_columns == {
+        "empty": {"cell_type": "author_cell_type"},
+        "organ": {},
+        "none": {"cell_type": None},
+        "msi": {"msi_status": "msi"},
+        "held": {"msi_status": "cell_type"},
+        "stale": {},
+        "old": {},
+        "edited": {},
+    }

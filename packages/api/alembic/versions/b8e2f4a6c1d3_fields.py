@@ -82,20 +82,25 @@ def upgrade() -> None:
                 created_at=now, updated_at=now, **values,
             ))
 
+    # Expand only: the old pod still reads label / canonical / suggested during a
+    # rolling deploy, so they stay one release (nullable, as the new model leaves
+    # them out); a later contract migration drops them.
     with op.batch_alter_table("filters") as batch_op:
-        batch_op.drop_column("label")
-        batch_op.drop_column("canonical")
-        batch_op.drop_column("suggested")
+        batch_op.alter_column("label", existing_type=sa.String(), nullable=True)
+        batch_op.alter_column("canonical", existing_type=sa.String(), nullable=True)
+        batch_op.alter_column("suggested", existing_type=sa.JSON(), nullable=True,
+                              existing_server_default="[]")
         batch_op.create_foreign_key("fk_filters_key_fields", "fields", ["key"], ["key"])
 
 
 def downgrade() -> None:
-    """Downgrade schema."""
+    """Downgrade schema.
+
+    Writes each field's current label / canonical / suggested back to its filter,
+    so edits made after the upgrade (and filters added since) survive.
+    """
     with op.batch_alter_table("filters") as batch_op:
         batch_op.drop_constraint("fk_filters_key_fields", type_="foreignkey")
-        batch_op.add_column(sa.Column("label", sa.String(), nullable=True))
-        batch_op.add_column(sa.Column("canonical", sa.String(), nullable=True))
-        batch_op.add_column(sa.Column("suggested", sa.JSON(), nullable=False, server_default="[]"))
 
     conn = op.get_bind()
     for row in conn.execute(sa.select(fields_t.c.key, fields_t.c.label,
@@ -107,5 +112,7 @@ def downgrade() -> None:
     with op.batch_alter_table("filters") as batch_op:
         batch_op.alter_column("label", existing_type=sa.String(), nullable=False)
         batch_op.alter_column("canonical", existing_type=sa.String(), nullable=False)
+        batch_op.alter_column("suggested", existing_type=sa.JSON(), nullable=False,
+                              existing_server_default="[]")
 
     op.drop_table("fields")

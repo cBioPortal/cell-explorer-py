@@ -27,6 +27,12 @@ fields_t = sa.table(
     sa.column("created_at", sa.DateTime), sa.column("updated_at", sa.DateTime),
 )
 datasets_t = sa.table("datasets", sa.column("id", sa.Uuid()), sa.column("facet_columns", sa.JSON))
+filters_t = sa.table("filters", sa.column("key", sa.String))
+bindings_t = sa.table(
+    "dataset_field_bindings",
+    sa.column("dataset_id", sa.Uuid()), sa.column("field_key", sa.String),
+    sa.column("source_column", sa.String), sa.column("constant", sa.String),
+)
 
 
 def upgrade() -> None:
@@ -50,6 +56,8 @@ def upgrade() -> None:
         ),
     )
 
+    # facet_columns itself stays one release (the old pod reads it during a rolling
+    # deploy; the new model leaves it out); a later contract migration drops it.
     # Every facet_columns entry becomes a row: a column name -> column binding,
     # null -> none. Every filter already has a field (previous migration); a key
     # that is no longer a filter gets a custom field named after it.
@@ -75,7 +83,23 @@ def upgrade() -> None:
 def downgrade() -> None:
     """Downgrade schema.
 
-    facet_columns is still in place (this migration only reads it), so dropping
-    the bindings restores the previous state. Custom fields made for stale keys stay.
+    Rebuild every dataset's facet_columns from its bindings, so edits made after
+    the upgrade survive: a column binding -> the column name, a none binding ->
+    null. A constant has no facet_columns form and is left out; auto is an absent
+    key. Only filter keys are written: the old app rejects any other key. Custom
+    fields made for stale keys stay.
     """
+    conn = op.get_bind()
+    filter_keys = {row.key for row in conn.execute(sa.select(filters_t.c.key))}
+    mappings: dict = {row.id: {} for row in conn.execute(sa.select(datasets_t.c.id))}
+    rows = conn.execute(sa.select(
+        bindings_t.c.dataset_id, bindings_t.c.field_key, bindings_t.c.source_column,
+    ).where(bindings_t.c.constant.is_(None)))
+    for dataset_id, key, column in rows:
+        if key in filter_keys:
+            mappings[dataset_id][key] = column
+    for dataset_id, mapping in mappings.items():
+        conn.execute(
+            datasets_t.update().where(datasets_t.c.id == dataset_id).values(facet_columns=mapping)
+        )
     op.drop_table("dataset_field_bindings")

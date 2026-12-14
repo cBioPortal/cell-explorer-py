@@ -19,10 +19,22 @@ target_metadata = SQLModel.metadata
 # Tables left in the database for the rolling deploy but no longer modelled;
 # the contract migration drops them. Autogenerate/check must not try to.
 RETIRED_TABLES = {"dataset_metadata"}
+# Columns kept one release for rolling deploys (the old pod still reads them);
+# a later contract migration drops them.
+RETIRED_COLUMNS = {
+    ("datasets", "facet_columns"),
+    ("filters", "label"),
+    ("filters", "canonical"),
+    ("filters", "suggested"),
+}
 
 
 def _include_object(obj, name, type_, reflected, compare_to) -> bool:
-    return not (type_ == "table" and name in RETIRED_TABLES)
+    if type_ == "table":
+        return name not in RETIRED_TABLES
+    if type_ == "column":
+        return (obj.table.name, name) not in RETIRED_COLUMNS
+    return True
 
 
 def _get_url() -> str:
