@@ -16,6 +16,14 @@ if config.config_file_name is not None:
 
 target_metadata = SQLModel.metadata
 
+# Tables left in the database for the rolling deploy but no longer modelled;
+# the contract migration drops them. Autogenerate/check must not try to.
+RETIRED_TABLES = {"dataset_metadata"}
+
+
+def _include_object(obj, name, type_, reflected, compare_to) -> bool:
+    return not (type_ == "table" and name in RETIRED_TABLES)
+
 
 def _get_url() -> str:
     """Get database URL from app settings, falling back to alembic.ini."""
@@ -29,13 +37,22 @@ def _get_url() -> str:
 def run_migrations_offline() -> None:
     """Run migrations in 'offline' mode."""
     url = _get_url()
-    context.configure(url=url, target_metadata=target_metadata, literal_binds=True)
+    context.configure(
+        url=url,
+        target_metadata=target_metadata,
+        literal_binds=True,
+        include_object=_include_object,
+    )
     with context.begin_transaction():
         context.run_migrations()
 
 
 def do_run_migrations(connection) -> None:
-    context.configure(connection=connection, target_metadata=target_metadata)
+    context.configure(
+        connection=connection,
+        target_metadata=target_metadata,
+        include_object=_include_object,
+    )
     with context.begin_transaction():
         context.run_migrations()
 
