@@ -67,7 +67,7 @@ class StoreDescriptors(BaseModel):
 
 
 class DescriptorValue(BaseModel):
-    value: Any = None
+    value: Any
 
 
 class StoreResponse(BaseModel):

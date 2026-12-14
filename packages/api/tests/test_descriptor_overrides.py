@@ -208,3 +208,13 @@ async def test_store_without_metadata_has_null_descriptors(ctx):
     app, _, _ = ctx
     stores = TestClient(app).get("/api/admin/datasets/bare/stores", headers=AUTH).json()["stores"]
     assert stores[0]["descriptors"] is None
+
+
+@pytest.mark.asyncio
+async def test_put_body_without_value_422_and_no_change(ctx):
+    app, engine, (sid, _) = ctx
+    stamp = await _updated_at(engine)
+    c = TestClient(app)
+    for body in ({}, {"vlaue": "x"}):
+        assert c.put(_url(sid, "gene_symbol_column"), json=body, headers=AUTH).status_code == 422
+    assert await _updated_at(engine) == stamp

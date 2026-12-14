@@ -5482,6 +5482,9 @@
           }
         },
         "type": "object",
+        "required": [
+          "value"
+        ],
         "title": "DescriptorValue"
       },
       "Descriptors": {
