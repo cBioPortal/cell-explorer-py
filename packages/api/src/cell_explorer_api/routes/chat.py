@@ -1,7 +1,7 @@
 """HTTP routes for the chat agent (Plan 2a)."""
 
 import asyncio
-import logging
+import time
 import uuid as _uuid
 from collections.abc import AsyncIterator
 from datetime import datetime, timezone
@@ -18,6 +18,9 @@ from cell_explorer_agent.config import AgentConfig
 from cell_explorer_agent.events import Error, ThreadOpen
 from cell_explorer_agent.messages import AssistantMessage, UserMessage
 from cell_explorer_agent.telemetry import langfuse_client
+import structlog
+
+from cell_explorer_api import request_context
 from cell_explorer_api.auth.anonymous import ANON_PREFIX, anonymous_chat_allowed, chat_user, is_anonymous
 from cell_explorer_api.auth.models import User
 from cell_explorer_api.auth.optional import optional_auth
@@ -53,7 +56,7 @@ from cell_explorer_api.services.threads import (
     load_thread,
 )
 
-logger = logging.getLogger(__name__)
+log = structlog.get_logger(__name__)
 
 router = APIRouter(tags=["chat"])
 
@@ -92,7 +95,7 @@ def _forward_feedback_to_langfuse(
             comment=comment,
         )
     except Exception:
-        logger.exception("Failed to forward feedback to Langfuse")
+        log.exception("chat.feedback_forward_failed")
 
 
 class ChatMessage(BaseModel):
@@ -201,12 +204,35 @@ async def _ndjson_event_stream(
 
     assistant_buffer: list[str] = []
     persisted = False  # Did we write the assistant message yet?
+    # One summary line per turn, written in `finally`. Counts and names only:
+    # never message text or tool arguments.
+    started = time.monotonic()
+    tools: list[str] = []
+    usage = None
+    tool_limit_hit = False
+    trace: str | None = None
+    outcome = "aborted"  # stays so if the client disconnects before Done
     try:
         async for event in agent.run(
             messages=messages,
             view_state=view_state,
             telemetry_context=telemetry_context,
         ):
+            if getattr(event, "trace_id", None):
+                # So the access record's `trace` matches the stored langfuse_trace_id.
+                ctx = request_context.current()
+                if ctx is not None:
+                    ctx.trace_id = event.trace_id
+            if event.type == "tool_progress" and event.status == "started":
+                tools.append(event.tool)
+            elif event.type == "error":
+                outcome = "error"
+            elif event.type == "done":
+                usage = event.usage
+                tool_limit_hit = event.tool_limit_hit
+                trace = event.trace_id
+                if outcome != "error":
+                    outcome = "ok"
             if event.type == "text_delta":
                 assistant_buffer.append(event.text)
             elif event.type == "done" and assistant_buffer:
@@ -230,9 +256,21 @@ async def _ndjson_event_stream(
     except asyncio.CancelledError:
         raise
     except Exception as exc:  # noqa: BLE001 — leak becomes an event
+        outcome = "error"
         err = Error(message=f"chat failed: {exc}", retryable=False)
         yield (err.model_dump_json() + "\n").encode()
     finally:
+        log.info(
+            "chat.turn",
+            tools=tools,
+            tool_calls=len(tools),
+            tool_limit_hit=tool_limit_hit,
+            input_tokens=usage.input_tokens if usage else 0,
+            output_tokens=usage.output_tokens if usage else 0,
+            ms=round((time.monotonic() - started) * 1000),
+            trace=trace or (request_context.current() or request_context.RequestCtx("")).trace_id,
+            outcome=outcome,
+        )
         # If we never persisted (mid-stream error, or agent finished without
         # `done`), write an assistant placeholder so the thread keeps its
         # user/assistant alternation invariant. Without this, the user message
@@ -352,6 +390,7 @@ async def post_chat_turn(
         user, required_role=settings.chat_required_role,
     )
     if not permission.can_chat:
+        request_context.note_denial("missing chat role")
         raise HTTPException(
             status_code=403,
             detail=f"missing chat role: {settings.chat_required_role}",
@@ -414,6 +453,9 @@ async def post_chat_turn(
 
     await db.commit()
 
+    ctx = request_context.current()
+    request_id = ctx.request_id if ctx else None
+
     return StreamingResponse(
         _ndjson_event_stream(
             agent,
@@ -430,6 +472,7 @@ async def post_chat_turn(
                 "dataset_slug": slug,
                 "is_public": dataset_is_public,
                 "environment": settings.environment,
+                "request_id": request_id,
             },
         ),
         media_type="application/x-ndjson",

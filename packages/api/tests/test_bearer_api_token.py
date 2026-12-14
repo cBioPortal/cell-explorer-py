@@ -1,6 +1,7 @@
 """API tokens (Authorization: Bearer) on the dataset routes."""
 
 import pytest
+from fastapi import Depends
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import create_async_engine
@@ -146,3 +147,16 @@ async def test_collections_hidden_from_anonymous(client):
 @pytest.mark.parametrize("app", [None], indirect=True)
 async def test_api_token_is_anonymous_when_oauth_off(client, world):
     assert await _slugs(client, _bearer(world["api"])) == []
+
+
+async def test_api_token_caller_user_id_in_request_context(app, client, world):
+    from cell_explorer_api import request_context
+    from cell_explorer_api.auth.bearer import user_or_mcp_caller
+
+    @app.get("/api/_probe")
+    async def probe(user: User | None = Depends(user_or_mcp_caller)):
+        return {"user_id": request_context.current().user_id}
+
+    got = (await client.get("/api/_probe", headers=_bearer(world["api"]))).json()["user_id"]
+    assert got and len(got) == 36
+    assert (await client.get("/api/_probe")).json()["user_id"] is None

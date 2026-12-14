@@ -9,12 +9,14 @@ from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import select
 
+from cell_explorer_api import request_context
 from cell_explorer_api.auth.models import User
 from cell_explorer_api.auth.bearer import user_or_mcp_caller
 from cell_explorer_api.db import get_db
 from cell_explorer_api.db.models import Collection, Dataset, DatasetMetadata, Datasource
 from cell_explorer_api.schemas.obs import ObsColumnInfo
 from cell_explorer_api.services.access import user_can_access
+from cell_explorer_api.services.access_report import needs_roles
 from cell_explorer_api.services.credentials import (
     CredentialError,
     cookie_domain,
@@ -261,6 +263,7 @@ async def get_dataset(
         .outerjoin(DatasetMetadata, DatasetMetadata.dataset_id == Dataset.id)
         .where(Dataset.slug == slug)
     )
+    request_context.note_dataset(slug)  # before the lookup, so a 404 says what was asked for
     result = await db.exec(statement)
     row = result.first()
     if row is None:
@@ -276,6 +279,7 @@ async def get_dataset(
         status, detail = (
             (401, "Authentication required") if user is None else (403, "Insufficient permissions")
         )
+        request_context.note_denial("not signed in" if user is None else f"private: {needs_roles(dataset)}")
         body = DatasetAccessDenied(detail=detail, slug=dataset.slug, name=dataset.name)
         return JSONResponse(status_code=status, content=body.model_dump())
     definitions = await load_filters(db, enabled_only=True)
@@ -327,6 +331,7 @@ async def access_dataset(
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Get access credentials for a dataset."""
+    request_context.note_dataset(slug)  # before the lookup, so a 404 says what was asked for
     statement = select(Dataset, Datasource).join(Datasource).where(Dataset.slug == slug)
     result = await db.exec(statement)
     row = result.first()
@@ -349,9 +354,11 @@ async def access_dataset(
         # Same rule as get_dataset: with auth disabled there is no sign-in to offer.
         if not request.app.state.settings.auth_enabled:
             raise HTTPException(status_code=404, detail="Dataset not found")
+        request_context.note_denial("not signed in")
         raise HTTPException(status_code=401, detail="Authentication required")
 
     if not user_can_access(dataset, user=user):
+        request_context.note_denial(f"private: {needs_roles(dataset)}")
         raise HTTPException(status_code=403, detail="Insufficient permissions")
 
     try:

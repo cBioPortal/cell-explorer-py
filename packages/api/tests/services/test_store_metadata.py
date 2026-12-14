@@ -3,6 +3,7 @@
 import pytest
 from zarr_access import ZarrStore
 
+from log_events import log_events
 from cell_explorer_api.services.store_metadata import extract_store_metadata
 
 # zarr_server is a session-scoped async fixture (it starts one aiohttp server
@@ -176,4 +177,7 @@ async def test_strata_read_failure_is_none(zarr_server, monkeypatch, caplog):
     md = await _extract(zarr_server, "strata_v3.zarr")
     assert md.n_obs == 12
     assert md.strata is None
-    assert "strata_v3.zarr" in caplog.text
+    assert any(
+        e["event"] == "store_metadata.strata_summary_failed" and "strata_v3.zarr" in e["source"]
+        for e in log_events(caplog)
+    )

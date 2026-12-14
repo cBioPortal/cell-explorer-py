@@ -10,7 +10,7 @@ install: ## Install all dependencies
 	uv sync
 
 dev: ## Start API dev server with hot-reload
-	uv run --project packages/api uvicorn cell_explorer_api.main:app --reload --port 8000
+	uv run --project packages/api uvicorn cell_explorer_api.main:app --reload --port 8000 --no-access-log
 
 dev-docker: ## Start API via docker-compose (serves frontend from dist)
 	GIT_SHA=$$(git rev-parse --short=7 HEAD) docker compose up

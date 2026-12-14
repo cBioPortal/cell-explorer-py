@@ -19,6 +19,7 @@ dependencies = [
     "zarr-access",
     "asyncpg>=0.30.0",
     "mcp>=2.3,<2.4",
+    "structlog>=25.1",
 ]
 
 [tool.uv.sources]

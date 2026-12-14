@@ -63,6 +63,9 @@ class Done(BaseModel):
     # feedback (PUT /feedback) can forward to Langfuse Scores. Wire-level
     # field — the frontend ignores it.
     trace_id: str | None = None
+    # True when a tool call was refused for the per-turn limit. Wire-level
+    # field for the API's turn log; the frontend ignores it.
+    tool_limit_hit: bool = False
 
 
 class ThreadOpen(BaseModel):

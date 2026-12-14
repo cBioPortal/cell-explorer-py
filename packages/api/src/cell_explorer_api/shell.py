@@ -13,15 +13,15 @@ Safety comes from escaping the injected values, which happens either way.
 from __future__ import annotations
 
 import json
-import logging
 import re
 from html import escape
 from urllib.parse import quote
 
+import structlog
+
 from cell_explorer_api.branding import DEFAULT_BRAND, Brand
 
-logger = logging.getLogger(__name__)
-
+log = structlog.get_logger(__name__)
 # `[^<]*` rather than a lazy `.*?`: a title cannot contain markup, and an
 # unclosed one must not let the match run on into the inline SPA-redirect
 # script this module promises never to touch.
@@ -49,11 +49,7 @@ def _sub_once(pattern: re.Pattern[str], repl, html: str, *, anchor: str) -> str:
         # error, not warning: this function returns early for DEFAULT_BRAND, so
         # a miss only ever happens on a branded boot, where it means the
         # operator's branding demonstrably did not apply to that element.
-        logger.error(
-            "Brand substitution found no match for %r in index.html; that element "
-            "keeps its built-in value. The shell's markup may have changed shape.",
-            anchor,
-        )
+        log.error("shell.anchor_unmatched", anchor=anchor)
     return out
 
 
@@ -120,14 +116,11 @@ def render_webmanifest(manifest_json: str, brand: Brand) -> str:
     try:
         manifest = json.loads(manifest_json)
     except ValueError:
-        logger.warning("site.webmanifest is not valid JSON; serving it unbranded")
+        log.warning("shell.manifest_invalid_json")
         return manifest_json
 
     if not isinstance(manifest, dict):
-        logger.warning(
-            "site.webmanifest is a JSON %s, not an object; serving it unbranded",
-            type(manifest).__name__,
-        )
+        log.warning("shell.manifest_not_object", json_type=type(manifest).__name__)
         return manifest_json
 
     manifest["name"] = brand.title
@@ -138,7 +131,7 @@ def render_webmanifest(manifest_json: str, brand: Brand) -> str:
     by_size = {"192x192": brand.favicon.png192, "512x512": brand.favicon.png512}
     icons = manifest.get("icons")
     if icons is not None and not isinstance(icons, list):
-        logger.warning("site.webmanifest 'icons' is not a list; leaving icons unbranded")
+        log.warning("shell.manifest_icons_not_list")
     for icon in icons if isinstance(icons, list) else []:
         if not isinstance(icon, dict):
             continue

@@ -5,19 +5,20 @@ store that is not AnnData — becomes a recorded error so the catalog write that
 triggered the harvest still succeeds.
 """
 
-import logging
+import time
 import uuid
 from dataclasses import dataclass
 
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import select
 from zarr_access import ZarrStore
+import structlog
 
 from cell_explorer_api.db.models import Dataset, DatasetMetadata, Datasource, utcnow
 from cell_explorer_api.services.credentials import credential_to_headers, mint_credentials
 from cell_explorer_api.services.store_metadata import StoreMetadata, extract_store_metadata
 
-logger = logging.getLogger(__name__)
+log = structlog.get_logger(__name__)
 
 # Truncated so a verbose upstream traceback cannot bloat the row.
 MAX_ERROR_LENGTH = 500
@@ -51,7 +52,7 @@ async def harvest_dataset_metadata(
             # HTTP_TOKEN private key file, jwt.exceptions.InvalidKeyError for bad
             # PEM contents). Every un-mintable-credential failure must become a
             # recorded error, never propagate.
-            logger.warning("credential mint failed for dataset %s: %s", dataset.slug, exc)
+            log.warning("harvest.credential_mint_failed", ds=dataset.slug, error=str(exc))
             message = f"{type(exc).__name__}: {exc}"
             return HarvestOutcome(status="error", error=message[:MAX_ERROR_LENGTH])
 
@@ -59,7 +60,7 @@ async def harvest_dataset_metadata(
         zarr_store = await ZarrStore.open(url, headers=headers)
         metadata = await extract_store_metadata(zarr_store, url)
     except Exception as exc:
-        logger.warning("metadata harvest failed for dataset %s: %s", dataset.slug, exc)
+        log.warning("harvest.open_failed", ds=dataset.slug, error=str(exc))
         message = f"{type(exc).__name__}: {exc}"
         return HarvestOutcome(status="error", error=message[:MAX_ERROR_LENGTH])
 
@@ -148,7 +149,13 @@ async def harvest_and_store(
     clear_stale_values: bool = False,
 ) -> DatasetMetadata:
     """Harvest and persist in one call. Does not commit."""
+    started = time.monotonic()
     outcome = await harvest_dataset_metadata(dataset, datasource)
+    ms = round((time.monotonic() - started) * 1000)
+    if outcome.status == "ok":
+        log.info("harvest.ok", ds=dataset.slug, ms=ms)
+    else:
+        log.warning("harvest.failed", ds=dataset.slug, error=outcome.error)
     return await store_harvest_result(
         db, dataset.id, outcome, clear_stale_values=clear_stale_values
     )

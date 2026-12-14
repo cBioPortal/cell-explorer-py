@@ -1,6 +1,5 @@
 """The role catalog: every role name Cell Explorer knows, with where it is used."""
 
-import logging
 import re
 import uuid
 from collections.abc import Iterable
@@ -8,6 +7,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Literal
 
 from pydantic import BaseModel
+import structlog
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
@@ -19,8 +19,7 @@ from cell_explorer_api.db.user_models import Role, UserAccount, UserRole
 if TYPE_CHECKING:
     from cell_explorer_api.auth.admin import AdminActor
 
-logger = logging.getLogger(__name__)
-
+log = structlog.get_logger(__name__)
 NAME_PATTERN = re.compile(r"^[A-Za-z0-9._:-]{1,100}$")
 MAX_DESCRIPTION = 500
 
@@ -79,7 +78,7 @@ async def register_roles(db: AsyncSession, names: Iterable[str], *, from_provide
                 if attempt == 2:
                     raise
     except Exception:
-        logger.warning("could not register roles %s", wanted, exc_info=True)
+        log.warning("roles.register_failed", roles=list(wanted), exc_info=True)
         try:
             await db.rollback()
         except Exception:

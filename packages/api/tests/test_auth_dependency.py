@@ -10,6 +10,7 @@ from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from fastapi import FastAPI, Depends
 from fastapi.testclient import TestClient
 
+from log_events import log_events
 from cell_explorer_api.auth.dependencies import require_auth
 from cell_explorer_api.auth.oidc import OidcClient
 from cell_explorer_api.auth.models import User
@@ -175,3 +176,41 @@ def test_expired_token_with_refresh_succeeds(keycloak, rsa_keys, tables_db_engin
 
     assert response.status_code == 200
     assert response.json()["sub"] == "user-123"
+
+
+def test_token_refresh_failure_has_user_id(keycloak, rsa_keys, tables_db_engine, caplog):
+    import asyncio
+    import logging
+
+    from cell_explorer_api.services import users
+
+    private_key, _ = rsa_keys
+    settings = _make_settings()
+    user = asyncio.run(users.resolve_person(tables_db_engine, settings, User(sub="user-123", roles=[])))
+    expired = _make_token(private_key, exp=int(time.time()) - 60)
+
+    app = _make_app_with_protected_route(keycloak, tables_db_engine)
+    with patch.object(keycloak, "refresh_token", new=AsyncMock(side_effect=RuntimeError("revoked"))), \
+         caplog.at_level(logging.WARNING):
+        client = TestClient(app)
+        client.cookies.set("cce_access", expired)
+        client.cookies.set("cce_refresh", "stale")
+        assert client.get("/protected").status_code == 401
+
+    (rec,) = [e for e in log_events(caplog) if e["event"] == "auth.token_refresh_failed"]
+    assert rec["user_id"] == str(user.id)
+    assert rec["unverified"] is True
+
+
+def test_token_refresh_failure_without_known_user_omits_user_id(keycloak, tables_db_engine, caplog):
+    import logging
+
+    app = _make_app_with_protected_route(keycloak, tables_db_engine)
+    with patch.object(keycloak, "refresh_token", new=AsyncMock(side_effect=RuntimeError("revoked"))), \
+         caplog.at_level(logging.WARNING):
+        client = TestClient(app)
+        client.cookies.set("cce_refresh", "stale")
+        assert client.get("/protected").status_code == 401
+
+    (rec,) = [e for e in log_events(caplog) if e["event"] == "auth.token_refresh_failed"]
+    assert "user_id" not in rec and "unverified" not in rec

@@ -40,3 +40,9 @@ def create_admin_users_router() -> APIRouter:
     """Import and return the admin users router."""
     from cell_explorer_api.routes.admin_users import router as admin_users_router
     return admin_users_router
+
+
+def create_admin_logs_router() -> APIRouter:
+    """Import and return the admin logs router."""
+    from cell_explorer_api.routes.admin_logs import router as admin_logs_router
+    return admin_logs_router

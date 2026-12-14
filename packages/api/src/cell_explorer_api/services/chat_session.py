@@ -15,11 +15,14 @@ from cell_explorer_agent.config import AgentConfig
 from cell_explorer_agent.llm.anthropic import AnthropicLLMClient
 from cell_explorer_agent.llm.base import LLMClient
 from cell_explorer_agent.tools import build_v1_catalog
+import structlog
 
+from cell_explorer_api import request_context
 from cell_explorer_api.auth.models import User
 from cell_explorer_api.config import Settings
 from cell_explorer_api.db.models import Dataset, Datasource
 from cell_explorer_api.services.access import user_can_access
+from cell_explorer_api.services.access_report import needs_roles
 from cell_explorer_api.services.credentials import (
     CredentialError,
     credential_to_headers,
@@ -29,6 +32,8 @@ from cell_explorer_api.services.zarr_adapter import (
     AnnDataZarrAccess,
     StrataZarrAccess,
 )
+
+log = structlog.get_logger(__name__)
 
 # Heavy imports deferred to call time (via module-level import that can be patched in tests)
 from zarr_access import AnnDataStore, StrataStore, ZarrStore
@@ -120,9 +125,11 @@ async def assert_chat_access(
     if row is None:
         raise DatasetNotFoundError(f"dataset {dataset_slug!r} not found")
     dataset, datasource = row
+    request_context.note_dataset(dataset.slug)
     dataset.datasource = datasource
 
     if not user_can_access(dataset, user=user):
+        request_context.note_denial(f"private: {needs_roles(dataset)}")
         roles = ", ".join(dataset.required_roles) if dataset.required_roles else "(none)"
         raise AccessDeniedError(
             f"insufficient permissions for {dataset_slug!r}; required roles: {roles}"
@@ -176,6 +183,10 @@ async def make_chat_agent(
         anndata = await AnnDataStore.open(zarr_store)
         strata_store = await StrataStore.open(zarr_store)
     except Exception as exc:
+        log.warning(
+            "dataset.open_failed",
+            ds=dataset.slug, path=dataset.path, error=f"{type(exc).__name__}: {exc}"[:500],
+        )
         raise ZarrUnreachableError(str(exc)) from exc
 
     adapter = AnnDataZarrAccess(anndata, zarr_store=zarr_store)

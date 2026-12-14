@@ -1,17 +1,17 @@
 """Admin authentication dependency."""
 
-import logging
 import uuid
 from dataclasses import dataclass
 
 from fastapi import Depends, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+import structlog
 
+from cell_explorer_api import request_context
 # A module import: services.users imports auth.models, so names would be circular.
 from cell_explorer_api.services import users
 
-logger = logging.getLogger(__name__)
-
+log = structlog.get_logger(__name__)
 bearer_scheme = HTTPBearer(auto_error=False)
 
 
@@ -38,6 +38,7 @@ async def require_admin(
 
     # Try bearer token from Authorization header (API key)
     if credentials and credentials.credentials == settings.admin_api_key:
+        request_context.note_user("ADMIN_API_KEY")
         return AdminActor(user_id=None, label="ADMIN_API_KEY")
 
     # Try a signed-in user whose effective roles include admin
@@ -51,13 +52,17 @@ async def require_admin(
                 oidc: OidcClient = request.app.state.oidc
                 token_user = oidc.decode_token(access_token)
             except Exception:
-                logger.debug("Admin auth: token decode failed")
+                log.debug("auth.admin_decode_failed")
             if token_user is not None:
                 try:
                     user = await users.resolve_person(request.app.state.db_engine, settings, token_user)
                 except users.AccountDisabled:
                     user = None
+                    request_context.note_denial("account disabled")
+                if user is not None:
+                    request_context.note_user(str(user.id))
                 if user is not None and "admin" in user.roles:
                     return AdminActor(user_id=user.id, label=user.email or user.sub)
 
+    request_context.note_denial("admin required")
     raise HTTPException(status_code=403, detail="Admin access required")

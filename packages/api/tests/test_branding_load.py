@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from log_events import log_events
 from cell_explorer_api.branding import (
     DEFAULT_BRAND,
     _existing_asset,
@@ -29,7 +30,10 @@ def test_missing_directory_yields_default(tmp_path: Path, caplog):
     with caplog.at_level(logging.WARNING):
         brand = load_brand(tmp_path / "nonexistent")
     assert brand == DEFAULT_BRAND
-    assert "brand" in caplog.text.lower()
+    assert any(
+        e["event"] == "branding.dir_not_directory" and e["brand_dir"].endswith("nonexistent")
+        for e in log_events(caplog)
+    )
 
 
 def test_missing_brand_json_yields_default(tmp_path: Path, caplog):
@@ -38,7 +42,10 @@ def test_missing_brand_json_yields_default(tmp_path: Path, caplog):
     with caplog.at_level(logging.WARNING):
         brand = load_brand(brand_dir)
     assert brand == DEFAULT_BRAND
-    assert "brand.json" in caplog.text
+    assert any(
+        e["event"] == "branding.config_missing" and e["brand_dir"] == str(brand_dir)
+        for e in log_events(caplog)
+    )
 
 
 def test_malformed_json_yields_default(tmp_path: Path, caplog):
@@ -48,7 +55,10 @@ def test_malformed_json_yields_default(tmp_path: Path, caplog):
     with caplog.at_level(logging.WARNING):
         brand = load_brand(brand_dir)
     assert brand == DEFAULT_BRAND
-    assert "brand.json" in caplog.text
+    assert any(
+        e["event"] == "branding.config_unreadable" and e["brand_dir"] == str(brand_dir)
+        for e in log_events(caplog)
+    )
 
 
 def test_json_that_is_not_an_object_yields_default(tmp_path: Path, caplog):
@@ -58,6 +68,10 @@ def test_json_that_is_not_an_object_yields_default(tmp_path: Path, caplog):
     with caplog.at_level(logging.WARNING):
         brand = load_brand(brand_dir)
     assert brand == DEFAULT_BRAND
+    assert any(
+        e["event"] == "branding.config_invalid" and e["brand_dir"] == str(brand_dir)
+        for e in log_events(caplog)
+    )
 
 
 def test_valid_bundle_loads(tmp_path: Path):
@@ -86,7 +100,10 @@ def test_referenced_asset_missing_from_disk_is_dropped(tmp_path: Path, caplog):
         brand = load_brand(brand_dir)
     assert brand.logo.on_dark is None
     assert brand.name == "BTC"  # the rest of the brand survives
-    assert "logo-white.svg" in caplog.text
+    assert any(
+        e["event"] == "branding.asset_missing" and e["filename"] == "logo-white.svg"
+        for e in log_events(caplog)
+    )
 
 
 def test_missing_asset_does_not_drop_present_ones(tmp_path: Path):
@@ -127,7 +144,10 @@ def test_non_utf8_brand_json_yields_default(tmp_path: Path, caplog):
     with caplog.at_level(logging.WARNING):
         brand = load_brand(brand_dir)
     assert brand == DEFAULT_BRAND
-    assert "brand.json" in caplog.text
+    assert any(
+        e["event"] == "branding.config_unreadable" and e["brand_dir"] == str(brand_dir)
+        for e in log_events(caplog)
+    )
 
 
 def test_unstattable_directory_yields_default(tmp_path: Path, monkeypatch, caplog):
@@ -137,7 +157,10 @@ def test_unstattable_directory_yields_default(tmp_path: Path, monkeypatch, caplo
     with caplog.at_level(logging.WARNING):
         brand = load_brand(tmp_path / "brand")
     assert brand == DEFAULT_BRAND
-    assert "BRAND_DIR" in caplog.text
+    assert any(
+        e["event"] == "branding.dir_stat_failed"
+        for e in log_events(caplog)
+    )
 
 
 # --- The bundle: one stat, and the exact set of servable filenames ---------
@@ -234,7 +257,11 @@ def test_overlong_asset_filename_degrades_the_field_not_the_load(
     assert bundle.brand.logo.on_dark is None
     assert bundle.brand.logo.on_light == "ok.svg"
     assert bundle.asset_filenames == frozenset({"ok.svg"})
-    assert any("onDark" in r.getMessage() for r in caplog.records)
+    assert any(
+        e["event"] == "branding.field_invalid" and e["field"] == "logo.onDark"
+        and e["reason"] == "filename_too_long"
+        for e in log_events(caplog)
+    )
 
 
 def test_existing_asset_guard_survives_a_stat_that_cannot_be_answered(
@@ -244,4 +271,7 @@ def test_existing_asset_guard_survives_a_stat_that_cannot_be_answered(
     known trigger, so this is the only way to reach the guard behind it."""
     with caplog.at_level(logging.WARNING):
         assert _existing_asset(tmp_path, "a" * 5000 + ".svg") is None
-    assert any("Could not stat brand asset" in r.getMessage() for r in caplog.records)
+    assert any(
+        e["event"] == "branding.asset_stat_failed"
+        for e in log_events(caplog)
+    )
