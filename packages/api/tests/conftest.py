@@ -173,6 +173,23 @@ def _counts_adata(sparse: bool = False) -> "ad.AnnData":
     return adata
 
 
+def _categorical_symbols_adata() -> "ad.AnnData":
+    """Dense scaled X, symbols in a categorical var column; only ACTB is non-zero."""
+    n_obs, n_vars = 12, 40
+    X = np.zeros((n_obs, n_vars), dtype="float32")
+    names = [f"G{i}" for i in range(n_vars)]
+    names[3] = "ACTB"  # not an evenly spaced column
+    X[:, 3] = np.linspace(-2, 2, n_obs)
+    return ad.AnnData(
+        X=X,
+        obs=pd.DataFrame(index=[f"cell{i}" for i in range(n_obs)]),
+        var=pd.DataFrame(
+            {"feature_name": pd.Categorical(names)},
+            index=[f"ENSG{i + 1:011d}" for i in range(n_vars)],
+        ),
+    )
+
+
 def _chat_obs_adata() -> "ad.AnnData":
     """Every obs column shape chat's column listing has to describe."""
     n_obs = 120
@@ -224,6 +241,8 @@ def zarr_fixtures(tmp_path_factory) -> Path:
 
     _counts_adata().write_zarr(str(root / "counts_v3.zarr"))
     _counts_adata(sparse=True).write_zarr(str(root / "counts_csr_v3.zarr"))
+
+    _categorical_symbols_adata().write_zarr(str(root / "categorical_symbols_v3.zarr"))
 
     _chat_obs_adata().write_zarr(str(root / "chat_obs_v3.zarr"))
     ad.settings.zarr_write_format = 2

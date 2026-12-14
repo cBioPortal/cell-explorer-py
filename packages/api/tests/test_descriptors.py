@@ -161,30 +161,15 @@ def test_combined_stats_match_concatenated_sample():
     assert descriptors._type_from_stats([descriptors._value_stats(np.zeros(3))] * 2) == "unknown"
 
 
-class _NamedStore(_FakeStore):
-    """A fake store whose var/feature_name array holds gene names."""
-
-    def __init__(self, x, names):
-        super().__init__(x)
-        self.names = names
-
-    async def get_array(self, path):
-        if path == "var/feature_name":
-            names = self.names
-
-            class _Names:
-                shape = (len(names),)
-
-                async def getitem(self, _sel):
-                    return np.array(names, dtype=object)
-
-            return _Names()
-        return self.x
-
-
 class _NamedAnnData:
     n_obs, n_vars = 12_000_000, 50
     var_columns = ["feature_name"]
+
+    def __init__(self, names):
+        self.names = names
+
+    async def var_column(self, _name):
+        return np.array(self.names, dtype=object)
 
 
 @pytest.mark.asyncio
@@ -194,7 +179,7 @@ async def test_housekeeping_gene_is_sampled_when_other_columns_are_zero():
     x = _FakeX({3: [4, 9, 0]})
     x.default = np.zeros(2)  # every other column is all zero
     assert 3 not in descriptors._evenly_spaced(50, 8)
-    result = await detect_descriptors(_NamedStore(x, names), _NamedAnnData())
+    result = await detect_descriptors(_FakeStore(x), _NamedAnnData(names))
     assert result["x_value_type"] == "raw_counts"
     assert 3 in {r[1] for r in x.reads}
     assert len(x.reads) <= 8
@@ -207,3 +192,10 @@ async def test_name_lookup_failure_falls_back_to_evenly_spaced():
     # _FakeStore has no var group, so the name read fails.
     result = await detect_descriptors(_FakeStore(x), _FakeAnnData())
     assert result["x_value_type"] == "raw_counts"
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_housekeeping_gene_found_in_categorical_symbol_column(zarr_server):
+    store, ad_store = await _open(zarr_server, "categorical_symbols_v3.zarr")
+    assert 3 not in descriptors._evenly_spaced(40, 8)
+    assert (await detect_descriptors(store, ad_store))["x_value_type"] == "scaled"

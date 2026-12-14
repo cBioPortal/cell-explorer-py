@@ -133,8 +133,11 @@ async def _dense_sample_columns(zarr_store: ZarrStore, anndata: AnnDataStore) ->
     columns: list[int] = []
     try:
         symbol_column = pick_gene_symbol_column(anndata.var_columns)
-        path = f"var/{symbol_column or await _var_index_name(zarr_store)}"
-        names = await _read_strings(zarr_store, path, anndata.n_vars)
+        if symbol_column:
+            names = await _read_var_column(anndata, symbol_column, anndata.n_vars)
+        else:
+            index = await _var_index_name(zarr_store)
+            names = await _read_strings(zarr_store, f"var/{index}", anndata.n_vars)
         position = {}
         for i, name in enumerate(names):
             position.setdefault(name.upper(), i)
@@ -163,6 +166,13 @@ async def _read_strings(zarr_store: ZarrStore, path: str, limit: int) -> list[st
     return [v.decode() if isinstance(v, bytes) else str(v) for v in np.asarray(values)]
 
 
+async def _read_var_column(anndata: AnnDataStore, column: str, limit: int) -> list[str]:
+    """Up to `limit` evenly spaced values of a var column (any encoding)."""
+    values = np.asarray(await anndata.var_column(column), dtype=object)
+    values = values[_evenly_spaced(len(values), limit)]
+    return [v.decode() if isinstance(v, bytes) else str(v) for v in values]
+
+
 async def _var_index_name(zarr_store: ZarrStore) -> str:
     var = await zarr_store.get_group("var")
     return str(dict(var.attrs)["_index"])
@@ -178,7 +188,7 @@ async def _detect_gene_id_type(zarr_store: ZarrStore, anndata: AnnDataStore) -> 
     present = set(anndata.var_columns)
     for column in GENE_ID_COLUMNS:
         if column in present:
-            if classify_gene_ids(await _read_strings(zarr_store, f"var/{column}", _ID_SAMPLE)) == "ensembl":
+            if classify_gene_ids(await _read_var_column(anndata, column, _ID_SAMPLE)) == "ensembl":
                 return "ensembl"
             break
     return result
