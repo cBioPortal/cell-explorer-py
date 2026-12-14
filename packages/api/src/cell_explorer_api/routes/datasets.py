@@ -1,5 +1,6 @@
 """Dataset discovery endpoints."""
 
+import uuid
 from collections.abc import Mapping, Sequence
 from datetime import datetime, timezone
 
@@ -245,6 +246,29 @@ async def list_datasets(
     return DatasetListResponse(datasets=datasets)
 
 
+async def _preview_store(
+    db: AsyncSession, dataset: Dataset, store_id: uuid.UUID, user: User | None
+) -> tuple[DatasetStore, Datasource, DatasetStoreMetadata | None]:
+    """An inactive store to preview, for admins only.
+
+    The admin check comes before the lookup so a non-admin cannot probe which
+    store ids exist.
+    """
+    if user is None or user.via_mcp or "admin" not in user.roles:
+        raise HTTPException(status_code=403, detail="Store preview requires admin")
+    row = (
+        await db.exec(
+            select(DatasetStore, Datasource, DatasetStoreMetadata)
+            .join(Datasource, Datasource.id == DatasetStore.datasource_id)
+            .outerjoin(DatasetStoreMetadata, DatasetStoreMetadata.store_id == DatasetStore.id)
+            .where(DatasetStore.id == store_id, DatasetStore.dataset_id == dataset.id)
+        )
+    ).first()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Store not found")
+    return row
+
+
 @router.get(
     "/datasets/{slug}",
     response_model=DatasetResponse,
@@ -253,6 +277,7 @@ async def list_datasets(
 async def get_dataset(
     slug: str,
     request: Request,
+    store: uuid.UUID | None = None,
     user: User | None = Depends(user_or_mcp_caller),
     db: AsyncSession = Depends(get_db),
 ) -> DatasetResponse | JSONResponse:
@@ -276,8 +301,10 @@ async def get_dataset(
     row = result.first()
     if row is None:
         raise HTTPException(status_code=404, detail="Dataset not found")
-    dataset, store, datasource, collection, metadata = row
+    dataset, target_store, datasource, collection, metadata = row
     dataset.collection = collection
+    if store is not None:
+        target_store, datasource, metadata = await _preview_store(db, dataset, store, user)
     if not user_can_access(dataset, user=user):
         if user is not None and user.via_mcp:
             raise HTTPException(status_code=404, detail="Dataset not found")
@@ -290,7 +317,7 @@ async def get_dataset(
         body = DatasetAccessDenied(detail=detail, slug=dataset.slug, name=dataset.name)
         return JSONResponse(status_code=status, content=body.model_dump())
     definitions = await load_filters(db, enabled_only=True)
-    return _dataset_to_response(dataset, store, datasource, metadata, definitions)
+    return _dataset_to_response(dataset, target_store, datasource, metadata, definitions)
 
 
 def _set_signed_cookies(
@@ -334,6 +361,7 @@ async def access_dataset(
     slug: str,
     request: Request,
     response: Response,
+    store: uuid.UUID | None = None,
     user: User | None = Depends(user_or_mcp_caller),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
@@ -350,11 +378,13 @@ async def access_dataset(
     if row is None:
         raise HTTPException(status_code=404, detail="Dataset not found")
 
-    dataset, store, datasource = row
+    dataset, target_store, datasource = row
+    if store is not None:
+        target_store, datasource, _ = await _preview_store(db, dataset, store, user)
 
     if dataset.is_public:
         return {
-            "url": store_url(datasource, store),
+            "url": store_url(datasource, target_store),
             "credential_type": "public",
         }
 
@@ -373,10 +403,10 @@ async def access_dataset(
         raise HTTPException(status_code=403, detail="Insufficient permissions")
 
     try:
-        credential = mint_credentials(datasource, store.path)
+        credential = mint_credentials(datasource, target_store.path)
     except CredentialError as e:
         raise HTTPException(status_code=503, detail=str(e))
 
     if credential["credential_type"] == "signed_cookies":
-        credential = _set_signed_cookies(response, credential, datasource, store.path)
+        credential = _set_signed_cookies(response, credential, datasource, target_store.path)
     return credential
