@@ -291,24 +291,11 @@ async def zarr_server(zarr_fixtures):
     await runner.cleanup()
 
 
-def _seed_filters():
-    """The migration's seed rows: the single source for tests."""
-    import importlib.util
-
-    path = Path(__file__).parents[1] / "alembic/versions/e3a9c7f1b2d4_add_filters_table.py"
-    spec = importlib.util.spec_from_file_location("filters_migration", path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module.SEED_FILTERS
-
-
 def _add_seed_filters(session) -> None:
-    """Add the migration's filter rows to a session; the caller commits."""
-    from cell_explorer_api.db.models import Filter
+    """Add the migrations' schema fields and filter rows to a session; the caller commits."""
+    from cell_explorer_api.db.seed import add_default_filters
 
-    for key, label, order, canonical, suggested in _seed_filters():
-        session.add(Filter(key=key, label=label, order=order, canonical=canonical,
-                           suggested=suggested))
+    add_default_filters(session)
 
 
 @pytest.fixture()
@@ -319,20 +306,33 @@ def seed_filters():
 
 @pytest.fixture()
 def edit_filter():
-    """Sync helper: `edit_filter(engine, key, **fields)` updates or adds a filter row."""
+    """Sync helper: `edit_filter(engine, key, **fields)` updates or adds a filter (and its field)."""
     import asyncio
 
     from sqlmodel.ext.asyncio.session import AsyncSession
 
-    from cell_explorer_api.db.models import Filter
+    from cell_explorer_api.db.models import Field, Filter
+
+    field_names = {"label", "canonical", "suggested"}
 
     def _edit(engine, key, **fields):
+        """Update or add a filter and its field: label/canonical/suggested live on the field."""
+        field_values = {k: v for k, v in fields.items() if k in field_names}
+        filter_values = {k: v for k, v in fields.items() if k not in field_names}
+
         async def run():
             async with AsyncSession(engine) as session:
+                field = await session.get(Field, key)
+                if field is None:
+                    field = Field(key=key, kind="custom", **field_values)
+                for name, value in field_values.items():
+                    setattr(field, name, value)
+                session.add(field)
+                await session.flush()
                 row = await session.get(Filter, key)
                 if row is None:
-                    row = Filter(key=key, **fields)
-                for name, value in fields.items():
+                    row = Filter(key=key, **filter_values)
+                for name, value in filter_values.items():
                     setattr(row, name, value)
                 session.add(row)
                 await session.commit()

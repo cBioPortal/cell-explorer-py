@@ -10,7 +10,7 @@ from sqlmodel import select
 
 from cell_explorer_api.auth.admin import require_admin
 from cell_explorer_api.db import get_db
-from cell_explorer_api.db.models import Filter, utcnow
+from cell_explorer_api.db.models import Field, Filter, utcnow
 from cell_explorer_api.services.facets import load_filters
 
 router = APIRouter(prefix="/filters", tags=["filters"])
@@ -72,15 +72,24 @@ def _invalid(detail: str) -> HTTPException:
     return HTTPException(status_code=422, detail=detail)
 
 
-def _to_admin(row: Filter) -> FilterAdminResponse:
+def _to_admin(row: Filter, field: Field) -> FilterAdminResponse:
     return FilterAdminResponse(
-        key=row.key, label=row.label, order=row.order, canonical=row.canonical,
-        suggested=list(row.suggested), enabled=row.enabled,
+        key=row.key, label=field.label, order=row.order, canonical=field.canonical,
+        suggested=list(field.suggested), enabled=row.enabled,
     )
 
 
-async def _all(db: AsyncSession) -> list[Filter]:
-    return list((await db.exec(select(Filter).order_by(Filter.order, Filter.key))).all())
+async def _all(db: AsyncSession) -> list[tuple[Filter, Field]]:
+    """Every filter with its field, in order."""
+    stmt = (
+        select(Filter, Field).join(Field, Field.key == Filter.key)
+        .order_by(Filter.order, Filter.key)
+    )
+    return [(f, fld) for f, fld in (await db.exec(stmt)).all()]
+
+
+async def _all_fields(db: AsyncSession) -> list[Field]:
+    return list((await db.exec(select(Field))).all())
 
 
 def _clean_label(label: str) -> str:
@@ -100,12 +109,12 @@ def _clean_names(canonical: str, suggested: list[str]) -> tuple[str, list[str]]:
 
 
 def _check_names(
-    key: str, label: str, canonical: str, suggested: list[str], others: list[Filter],
-    stored: Filter | None = None,
+    key: str, label: str, canonical: str, suggested: list[str], others: list[Field],
+    stored: Field | None = None,
 ) -> None:
-    """No name may belong to two filters, whether canonical or suggested, on or off.
+    """No name may belong to two fields, whether canonical or suggested, filter or not.
 
-    Within the filter itself a suggested name may not repeat its canonical or
+    Within the field itself a suggested name may not repeat its canonical or
     another suggestion, except names it already stores: the seeded Cell type
     filter keeps "celltype", and editing something else must not trip on that.
     """
@@ -136,7 +145,7 @@ async def list_public_filters(db: AsyncSession = Depends(get_db)):
 
 @admin_router.get("", response_model=FilterListAdmin)
 async def list_filters(db: AsyncSession = Depends(get_db)):
-    return FilterListAdmin(filters=[_to_admin(r) for r in await _all(db)])
+    return FilterListAdmin(filters=[_to_admin(f, fld) for f, fld in await _all(db)])
 
 
 @admin_router.post("", response_model=FilterAdminResponse, status_code=201)
@@ -146,15 +155,17 @@ async def add_filter(body: FilterCreate, db: AsyncSession = Depends(get_db)):
     if body.key in RESERVED_KEYS:
         raise _invalid(f"reserved key: {body.key}")
     rows = await _all(db)
-    if any(r.key == body.key for r in rows):
+    fields = await _all_fields(db)
+    if any(f.key == body.key for f in fields):
         raise _invalid(f"key already exists: {body.key}")
     label = _clean_label(body.label)
     canonical, suggested = _clean_names(body.canonical, body.suggested)
-    _check_names(body.key, label, canonical, suggested, rows)
+    _check_names(body.key, label, canonical, suggested, fields)
+    field = Field(key=body.key, label=label, kind="custom", canonical=canonical, suggested=suggested)
     row = Filter(
-        key=body.key, label=label, canonical=canonical, suggested=suggested,
-        order=max((r.order for r in rows), default=0) + ORDER_STEP, enabled=True,
+        key=body.key, order=max((f.order for f, _ in rows), default=0) + ORDER_STEP, enabled=True,
     )
+    db.add(field)
     db.add(row)
     try:
         await db.commit()
@@ -163,48 +174,54 @@ async def add_filter(body: FilterCreate, db: AsyncSession = Depends(get_db)):
         await db.rollback()
         raise _invalid(f"key already exists: {body.key}")
     await db.refresh(row)
-    return _to_admin(row)
+    await db.refresh(field)
+    return _to_admin(row, field)
 
 
 # Declared before /{key} so "order" is not read as a key.
 @admin_router.put("/order", response_model=FilterListAdmin)
 async def reorder_filters(body: FilterOrder, db: AsyncSession = Depends(get_db)):
     rows = await _all(db)
-    if len(body.keys) != len(set(body.keys)) or set(body.keys) != {r.key for r in rows}:
+    if len(body.keys) != len(set(body.keys)) or set(body.keys) != {f.key for f, _ in rows}:
         raise _invalid("order must list every filter exactly once")
-    by_key = {r.key: r for r in rows}
+    by_key = {f.key: f for f, _ in rows}
     for i, key in enumerate(body.keys, start=1):
         row = by_key[key]
         row.order = i * ORDER_STEP
         row.updated_at = utcnow()
         db.add(row)
     await db.commit()
-    return FilterListAdmin(filters=[_to_admin(r) for r in await _all(db)])
+    return FilterListAdmin(filters=[_to_admin(f, fld) for f, fld in await _all(db)])
 
 
 @admin_router.put("/{key}", response_model=FilterAdminResponse)
 async def update_filter(key: str, body: FilterUpdate, db: AsyncSession = Depends(get_db)):
     rows = await _all(db)
-    row = next((r for r in rows if r.key == key), None)
-    if row is None:
+    found = next(((f, fld) for f, fld in rows if f.key == key), None)
+    if found is None:
         raise HTTPException(status_code=404, detail=f"Filter not found: {key}")
+    row, field = found
     updates = body.model_dump(exclude_unset=True)
-    for field, value in updates.items():
+    for name, value in updates.items():
         if value is None:
-            raise _invalid(f"{field} cannot be null")
+            raise _invalid(f"{name} cannot be null")
 
-    label = _clean_label(updates["label"]) if "label" in updates else row.label
+    label = _clean_label(updates["label"]) if "label" in updates else field.label
     canonical, suggested = _clean_names(
-        updates.get("canonical", row.canonical), updates.get("suggested", list(row.suggested))
+        updates.get("canonical", field.canonical), updates.get("suggested", list(field.suggested))
     )
     enabled = updates.get("enabled", row.enabled)
-    if not enabled and not any(r.enabled for r in rows if r.key != key):
+    if not enabled and not any(f.enabled for f, _ in rows if f.key != key):
         raise _invalid("at least one filter must stay on")
-    _check_names(key, label, canonical, suggested, rows, stored=row)
+    _check_names(key, label, canonical, suggested, await _all_fields(db), stored=field)
 
-    row.label, row.canonical, row.suggested, row.enabled = label, canonical, suggested, enabled
+    field.label, field.canonical, field.suggested = label, canonical, suggested
+    field.updated_at = utcnow()
+    row.enabled = enabled
     row.updated_at = utcnow()
+    db.add(field)
     db.add(row)
     await db.commit()
     await db.refresh(row)
-    return _to_admin(row)
+    await db.refresh(field)
+    return _to_admin(row, field)

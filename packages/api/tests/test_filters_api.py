@@ -190,6 +190,13 @@ def test_canonical_clash_is_normalised(client):
     assert res.json()["detail"] == "Cell-Type is already used by Cell type"
 
 
+def test_canonical_clashes_with_schema_field_that_is_not_a_filter(client):
+    res = client.post("/api/admin/filters", headers=AUTH,
+                      json={**NEW, "key": "gender", "canonical": "sex", "suggested": []})
+    assert res.status_code == 422
+    assert res.json()["detail"] == "sex is already used by Sex"
+
+
 def test_canonical_clashes_with_other_suggested(client):
     res = client.post("/api/admin/filters", headers=AUTH,
                       json={**NEW, "canonical": "organ", "suggested": []})
@@ -264,7 +271,7 @@ def test_concurrent_add_with_same_key_is_422(client, monkeypatch):
     # commit: the primary key rejects the insert, reported like the check would.
     from sqlalchemy import insert
 
-    from cell_explorer_api.db.models import Filter
+    from cell_explorer_api.db.models import Field
     from cell_explorer_api.routes import filters as routes
 
     real_all = routes._all
@@ -272,9 +279,9 @@ def test_concurrent_add_with_same_key_is_422(client, monkeypatch):
     async def racing_all(db):
         rows = await real_all(db)
         now = utcnow()
-        await (await db.connection()).execute(insert(Filter.__table__).values(
-            key="grade", label="Other", order=99, canonical="other_grade", suggested=[],
-            enabled=True, created_at=now, updated_at=now,
+        await (await db.connection()).execute(insert(Field.__table__).values(
+            key="grade", label="Other", kind="custom", canonical="other_grade", suggested=[],
+            created_at=now, updated_at=now,
         ))
         return rows
 

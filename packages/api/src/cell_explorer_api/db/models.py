@@ -281,18 +281,31 @@ from cell_explorer_api.db import user_models  # noqa: E402,F401
 
 
 class Filter(SQLModel, table=True):
-    """A priority filter: the catalogue facet and the obs column name that feeds it."""
+    """A priority filter: a field shown on the homepage, with its order."""
 
     __tablename__ = "filters"
 
+    key: str = Field(primary_key=True, foreign_key="fields.key")
+    order: int
+    enabled: bool = Field(default=True)
+    created_at: datetime = Field(default_factory=utcnow)
+    updated_at: datetime = Field(default_factory=utcnow)
+
+
+# Defined last on purpose: this class shadows sqlmodel's `Field` in this module.
+class Field(SQLModel, table=True):
+    """A dataset-schema field: a fixed schema field or an admin-made custom one."""
+
+    __tablename__ = "fields"
+
     key: str = Field(primary_key=True)  # immutable identity, e.g. "tissue"
     label: str
-    order: int
+    kind: str  # "schema" or "custom"; immutable
     canonical: str  # the one column name auto mode matches
     suggested: list[str] = Field(
         default_factory=list,
         sa_column=Column(JSON, nullable=False, server_default="[]"),
     )
-    enabled: bool = Field(default=True)
+    description: str | None = None
     created_at: datetime = Field(default_factory=utcnow)
     updated_at: datetime = Field(default_factory=utcnow)

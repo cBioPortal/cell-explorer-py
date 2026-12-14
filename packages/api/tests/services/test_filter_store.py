@@ -1,4 +1,4 @@
-from cell_explorer_api.db.models import Filter
+from cell_explorer_api.db.models import Field, Filter
 from cell_explorer_api.services.facets import FacetDefinition, load_filters
 
 SEEDED = (
@@ -28,8 +28,11 @@ async def test_disabled_filter_hidden_when_enabled_only(filter_db):
 
 
 async def test_order_then_key(filter_db):
-    filter_db.add(Filter(key="zeta", label="Z", order=5, canonical="zeta"))
-    filter_db.add(Filter(key="alpha", label="A", order=10, canonical="alpha"))
+    filter_db.add(Field(key="zeta", label="Z", kind="custom", canonical="zeta"))
+    filter_db.add(Field(key="alpha", label="A", kind="custom", canonical="alpha"))
+    await filter_db.flush()
+    filter_db.add(Filter(key="zeta", order=5))
+    filter_db.add(Filter(key="alpha", order=10))
     await filter_db.commit()
     keys = [d.key for d in await load_filters(filter_db, enabled_only=False)]
     assert keys == ["zeta", "alpha", "tissue", "cell_type", "disease", "assay"]

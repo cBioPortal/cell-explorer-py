@@ -1,7 +1,7 @@
 """The catalogue's priority filters, and which obs column feeds each one per dataset.
 
 The filters live in the `filters` table (seeded with tissue, cell_type, disease
-and assay) and are loaded once per request; a turned-off filter is not loaded
+and assay; names come from the `fields` table) and are loaded once per request; a turned-off filter is not loaded
 for tagging, so it tags nothing, but datasets keep their mapping for it.
 
 Datasets do not share a schema, so nothing is guessed from column names. Auto
@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-from cell_explorer_api.db.models import Filter
+from cell_explorer_api.db.models import Field, Filter
 
 # Above this many distinct values a column is not a usable filter, and shipping
 # its values would dominate the catalogue response.
@@ -40,13 +40,16 @@ class FacetDefinition:
 
 async def load_filters(db: AsyncSession, *, enabled_only: bool) -> tuple[FacetDefinition, ...]:
     """Filter definitions from the database, ordered; read once per request."""
-    stmt = select(Filter).order_by(Filter.order, Filter.key)
+    stmt = (
+        select(Filter, Field).join(Field, Field.key == Filter.key)
+        .order_by(Filter.order, Filter.key)
+    )
     if enabled_only:
         stmt = stmt.where(Filter.enabled == True)  # noqa: E712
     rows = (await db.exec(stmt)).all()
     return tuple(
-        FacetDefinition(r.key, r.label, r.order, r.canonical, tuple(r.suggested), r.enabled)
-        for r in rows
+        FacetDefinition(f.key, fld.label, f.order, fld.canonical, tuple(fld.suggested), f.enabled)
+        for f, fld in rows
     )
 
 

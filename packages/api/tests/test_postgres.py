@@ -34,6 +34,7 @@ from cell_explorer_api.db.models import (
     DatasetStoreMetadata,
     Datasource,
     DatasourceType,
+    Field,
     Filter,
 )
 from cell_explorer_api.db.user_models import UserAccount, UserAudit, UserRole
@@ -280,10 +281,12 @@ async def test_copy_from_sqlite(sqlite_url, migrated_url):
             await session.flush()
             session.add(ChatFeedback(message_id=message.id, user_sub="user-1", rating="up"))
             # Admin edits to the migration-seeded filters replace the target's seed.
-            tissue = await session.get(Filter, "tissue")
+            tissue = await session.get(Field, "tissue")
             tissue.label = "Organ site"
             session.add(tissue)
-            session.add(Filter(key="sex", label="Sex", order=50, canonical="sex"))
+            session.add(Field(key="grade", label="Grade", kind="custom", canonical="grade"))
+            await session.flush()
+            session.add(Filter(key="grade", order=50))
             user = UserAccount(issuer="https://idp", provider_sub="user-1", provider_roles=["lab-a"])
             session.add(user)
             await session.flush()
@@ -298,7 +301,7 @@ async def test_copy_from_sqlite(sqlite_url, migrated_url):
         "datasources": 1, "collections": 1, "datasets": 1, "dataset_stores": 1, "dataset_store_metadata": 1,
         "chat_threads": 1, "chat_messages": 1, "chat_feedback": 1, "chat_usage": 0,
         "oauth_clients": 0, "mcp_resources": 0, "oauth_pending_authorizations": 0,
-        "oauth_grants": 0, "oauth_codes": 0, "oauth_tokens": 0, "filters": 5,
+        "oauth_grants": 0, "oauth_codes": 0, "oauth_tokens": 0, "fields": 10, "filters": 5,
         "users": 1, "user_roles": 1, "user_audit": 1, "roles": 0,
     }
 
@@ -311,8 +314,8 @@ async def test_copy_from_sqlite(sqlite_url, migrated_url):
             assert copied.created_at == dataset.created_at
             assert (await session.get(Datasource, ds.id)).type is DatasourceType.HTTP_TOKEN
             assert (await session.get(ChatMessageRow, message.id)).content == "hi ✓"
-            assert (await session.get(Filter, "tissue")).label == "Organ site"
-            assert (await session.get(Filter, "sex")).canonical == "sex"
+            assert (await session.get(Field, "tissue")).label == "Organ site"
+            assert (await session.get(Field, "grade")).canonical == "grade"
             assert (await session.get(UserAccount, user.id)).provider_roles == ["lab-a"]
             roles = (await session.exec(select(UserRole.role).where(UserRole.user_id == user.id))).all()
             assert roles == ["admin"]

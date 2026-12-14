@@ -31,7 +31,7 @@ from cell_explorer_api.db import models  # noqa: F401 — register tables
 
 BATCH_SIZE = 500
 # Tables `alembic upgrade head` fills with default rows; the source's rows replace them.
-SEEDED = {"filters"}
+SEEDED = {"fields", "filters"}
 
 
 class CopyError(Exception):
@@ -101,11 +101,14 @@ async def copy(sqlite_url: str, postgres_url: str) -> dict[str, int]:
             if orphans:
                 raise CopyError("source has orphaned rows:\n  " + "\n  ".join(orphans))
 
+            # Children first, so a seeded table's rows go before the ones they point at.
+            for table in reversed(_tables()):
+                if table.name in SEEDED:
+                    await target.execute(table.delete())
+
             counts = {}
             for table in _tables():
                 rows = await _rows(source, table)
-                if table.name in SEEDED:
-                    await target.execute(table.delete())
                 for start in range(0, len(rows), BATCH_SIZE):
                     await target.execute(insert(table), rows[start : start + BATCH_SIZE])
                 if await _rows(target, table) != rows:
