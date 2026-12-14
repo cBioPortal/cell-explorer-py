@@ -523,7 +523,7 @@
           "admin"
         ],
         "summary": "Refresh All Dataset Metadata",
-        "description": "Re-harvest metadata for every dataset, or only the stale ones.\n\nSequential by design: catalogs hold dozens of datasets, and serial\nexecution keeps the report ordered and datasource load predictable. This is\nalso the endpoint a scheduled job calls for periodic refresh.",
+        "description": "Re-harvest the active store of every dataset, or only the stale ones.\n\nSequential by design: catalogs hold dozens of datasets, and serial\nexecution keeps the report ordered and datasource load predictable. This is\nalso the endpoint a scheduled job calls for periodic refresh.",
         "operationId": "refresh_all_dataset_metadata_api_admin_datasets_metadata_refresh_post",
         "requestBody": {
           "content": {
@@ -570,7 +570,7 @@
           "admin"
         ],
         "summary": "Refresh Dataset Metadata",
-        "description": "Re-harvest metadata for one dataset.",
+        "description": "Re-harvest the active store of one dataset.",
         "operationId": "refresh_dataset_metadata_api_admin_datasets__slug__metadata_refresh_post",
         "security": [
           {
@@ -2273,6 +2273,329 @@
         }
       }
     },
+    "/api/admin/datasets/{slug}/stores": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "List Stores",
+        "operationId": "list_stores_api_admin_datasets__slug__stores_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Slug"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StoreListResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Create Store",
+        "operationId": "create_store_api_admin_datasets__slug__stores_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Slug"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StoreCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StoreResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/datasets/{slug}/stores/{store_id}/refresh": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Refresh Store",
+        "operationId": "refresh_store_api_admin_datasets__slug__stores__store_id__refresh_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Slug"
+            }
+          },
+          {
+            "name": "store_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Store Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StoreResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/datasets/{slug}/stores/{store_id}/preflight": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Preflight Store",
+        "operationId": "preflight_store_api_admin_datasets__slug__stores__store_id__preflight_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Slug"
+            }
+          },
+          {
+            "name": "store_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Store Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreflightResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/datasets/{slug}/stores/{store_id}/activate": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Activate",
+        "operationId": "activate_api_admin_datasets__slug__stores__store_id__activate_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Slug"
+            }
+          },
+          {
+            "name": "store_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Store Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatasetAdminResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/datasets/{slug}/stores/{store_id}": {
+      "delete": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Delete Store",
+        "operationId": "delete_store_api_admin_datasets__slug__stores__store_id__delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Slug"
+            }
+          },
+          {
+            "name": "store_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Store Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/health": {
       "get": {
         "tags": [
@@ -2352,6 +2675,23 @@
               "type": "string",
               "title": "Slug"
             }
+          },
+          {
+            "name": "store",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Store"
+            }
           }
         ],
         "responses": {
@@ -2414,6 +2754,23 @@
             "schema": {
               "type": "string",
               "title": "Slug"
+            }
+          },
+          {
+            "name": "store",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Store"
             }
           }
         ],
@@ -5660,6 +6017,30 @@
         "title": "ObsColumnInfo",
         "description": "One obs column as described to API callers.\n\n`name` is always the column's real name in the file. `facet` is the\nfilter this column feeds for this dataset after the per-dataset mapping\n(auto, set or none), or None \u2014 the interpretation, kept separate from the\nfact.\n\n`values` and `cardinality` are produced by two different paths with\ndifferent limits, not one shared computation: the catalogue\n(`/api/datasets`) serves values harvested and capped at\n`FACET_VALUE_CAP` (100) at store-discovery time, while chat\n(`/api/chat/{slug}/context`) derives them live from the open store under\nits own separate cap. The two routes can legitimately disagree \u2014 e.g. a\ncolumn may report values on one route and not the other, or ontology\ncolumns may appear on chat's response but never the catalogue's. Do not\nassume the two routes describe the same column identically."
       },
+      "PreflightResponse": {
+        "properties": {
+          "explorable_problems": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Explorable Problems"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Warnings"
+          }
+        },
+        "type": "object",
+        "required": [
+          "explorable_problems",
+          "warnings"
+        ],
+        "title": "PreflightResponse"
+      },
       "RefreshResult": {
         "properties": {
           "slug": {
@@ -5892,6 +6273,117 @@
           "roles"
         ],
         "title": "RolesResponse"
+      },
+      "StoreCreate": {
+        "properties": {
+          "datasource_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Datasource Id"
+          },
+          "path": {
+            "type": "string",
+            "title": "Path"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          }
+        },
+        "type": "object",
+        "required": [
+          "datasource_id",
+          "path"
+        ],
+        "title": "StoreCreate"
+      },
+      "StoreListResponse": {
+        "properties": {
+          "stores": {
+            "items": {
+              "$ref": "#/components/schemas/StoreResponse"
+            },
+            "type": "array",
+            "title": "Stores"
+          }
+        },
+        "type": "object",
+        "required": [
+          "stores"
+        ],
+        "title": "StoreListResponse"
+      },
+      "StoreResponse": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "datasource_id": {
+            "type": "string",
+            "title": "Datasource Id"
+          },
+          "path": {
+            "type": "string",
+            "title": "Path"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "is_active": {
+            "type": "boolean",
+            "title": "Is Active"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "metadata": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DatasetMetadataAdminResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "explorable_problems": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Explorable Problems"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "datasource_id",
+          "path",
+          "label",
+          "is_active",
+          "created_at",
+          "metadata",
+          "explorable_problems"
+        ],
+        "title": "StoreResponse"
       },
       "StrataSummary": {
         "properties": {
