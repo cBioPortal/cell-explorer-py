@@ -272,8 +272,11 @@ def authed(tmp_path, monkeypatch):
         db.add(src)
         db.flush()
         for slug, roles in (("priv", ["r2", "r1"]), ("adminonly", [])):
-            db.add(m.Dataset(datasource_id=src.id, name=slug, slug=slug, path=f"{slug}.zarr",
-                             is_public=False, required_roles=roles))
+            ds = m.Dataset(datasource_id=src.id, name=slug, slug=slug, path=f"{slug}.zarr",
+                           is_public=False, required_roles=roles)
+            db.add(ds)
+            db.flush()
+            db.add(m.DatasetStore(dataset_id=ds.id, datasource_id=src.id, path=ds.path, is_active=True))
         db.add(um.UserAccount(issuer=ISSUER, provider_sub="gone", name="G", email="g@example.org",
                               disabled_at=m.utcnow()))
         db.commit()

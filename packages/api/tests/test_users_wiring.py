@@ -10,10 +10,11 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 from cell_explorer_api.auth.models import User
 from cell_explorer_api.config import Settings
-from cell_explorer_api.db.models import Collection, Dataset, Datasource, DatasourceType, utcnow
+from cell_explorer_api.db.models import Collection, Datasource, DatasourceType, utcnow
 from cell_explorer_api.db.user_models import UserAccount, UserRole
 from cell_explorer_api.main import create_app
 from cell_explorer_api.services import oauth_store as store
+from factories import make_dataset
 
 BASE = "https://ce.test"
 RES = "https://mcp.test/mcp"
@@ -49,14 +50,14 @@ async def world(engine, monkeypatch):
         col = Collection(name="Study", slug="study")
         db.add(col)
         await db.flush()
-        db.add(Dataset(
-            datasource_id=src.id, collection_id=col.id, name="pub", slug="pub",
+        await make_dataset(
+            db, datasource=src, collection_id=col.id, name="pub", slug="pub",
             path="pub.zarr", is_public=True,
-        ))
-        db.add(Dataset(
-            datasource_id=src.id, collection_id=col.id, name="priv", slug="priv",
+        )
+        await make_dataset(
+            db, datasource=src, collection_id=col.id, name="priv", slug="priv",
             path="priv.zarr", is_public=False, required_roles=["r"], mcp_enabled=True,
-        ))
+        )
         await db.commit()
 
 
