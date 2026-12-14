@@ -115,10 +115,12 @@ async def load_bindings(
 class Resolved:
     field: str
     state: Literal["auto", "column", "constant", "none"]
-    column: str | None     # the column actually used
+    # The column used, or for a problem, the bound column that could not be used.
+    column: str | None
     constant: str | None
     values: list[str] | None  # the column's recorded values, or [constant]
     problem: Literal["missing", "ineligible"] | None  # the bound column cannot be used
+    # Consumers (column_tags, filter_values) only use results with problem None.
 
 
 def resolve_bindings(
@@ -148,9 +150,9 @@ def resolve_bindings(
         if column is not None:
             facts = by_name.get(column)
             if facts is None:
-                result[f.key] = Resolved(f.key, "column", None, None, None, "missing")
+                result[f.key] = Resolved(f.key, "column", column, None, None, "missing")
             elif not is_eligible(facts.name, facts.dtype, facts.cardinality):
-                result[f.key] = Resolved(f.key, "column", None, None, None, "ineligible")
+                result[f.key] = Resolved(f.key, "column", column, None, None, "ineligible")
             elif column in used:
                 # Two bindings on one column (never stored by the API): first keeps it.
                 result[f.key] = Resolved(f.key, "column", None, None, None, None)
@@ -190,7 +192,7 @@ def filter_values(
     out = {}
     for f in _enabled_filters(fields):
         r = resolved.get(f.key)
-        if r is not None and r.values:
+        if r is not None and r.problem is None and r.values:
             out[f.key] = list(r.values)
     return out
 
@@ -200,6 +202,6 @@ def column_tags(resolved: Mapping[str, Resolved], fields: Sequence[FieldDef]) ->
     out = {}
     for f in _enabled_filters(fields):
         r = resolved.get(f.key)
-        if r is not None and r.column is not None:
+        if r is not None and r.problem is None and r.column is not None:
             out[r.column] = f.key
     return out

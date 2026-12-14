@@ -84,13 +84,15 @@ def test_none_blocks_the_filter():
 def test_set_column_missing_feeds_nothing():
     assert tags([cat("cell_type")], {"cell_type": ("gone", None)}) == {}
     assert resolve([cat("cell_type")], {"cell_type": ("gone", None)})["cell_type"] == Resolved(
-        "cell_type", "column", None, None, None, "missing",
+        "cell_type", "column", "gone", None, None, "missing",
     )
 
 def test_set_column_no_longer_eligible_feeds_nothing():
     cols = [cat("author_cell_type", 500)]
     assert tags(cols, {"cell_type": ("author_cell_type", None)}) == {}
-    assert resolve(cols, {"cell_type": ("author_cell_type", None)})["cell_type"].problem == "ineligible"
+    assert resolve(cols, {"cell_type": ("author_cell_type", None)})["cell_type"] == Resolved(
+        "cell_type", "column", "author_cell_type", None, None, "ineligible",
+    )
 
 def test_set_column_wins_over_auto_for_the_same_column():
     # Tissue set to `cell_type`: Cell type's auto must not also take it.
@@ -213,7 +215,7 @@ def test_unharvested_dataset():
                 "disease": (None, "Healthy")}
     resolved = resolve([], bindings)
     assert resolved["cell_type"] == Resolved("cell_type", "auto", None, None, None, None)
-    assert resolved["tissue"] == Resolved("tissue", "column", None, None, None, "missing")
+    assert resolved["tissue"] == Resolved("tissue", "column", "organ", None, None, "missing")
     assert resolved["organism"].values == ["Homo sapiens"]
     assert filter_values(resolved, FIELDS) == {"disease": ["Healthy"]}
     assert column_tags(resolved, FIELDS) == {}
@@ -268,3 +270,21 @@ async def test_load_bindings(filter_db):
         "tissue": ("organ", None), "organism": (None, "Homo sapiens"), "disease": (None, None),
     }
     assert await load_bindings(filter_db, uuid.uuid4()) == {}
+
+
+def test_a_problem_names_the_bound_column_but_never_feeds_a_filter():
+    cols = [cat("author_cell_type", 500, values=["T"])]
+    bindings = {"cell_type": ("author_cell_type", None), "tissue": ("gone", None)}
+    resolved = resolve(cols, bindings)
+    assert (resolved["cell_type"].column, resolved["cell_type"].problem) == (
+        "author_cell_type", "ineligible",
+    )
+    assert (resolved["tissue"].column, resolved["tissue"].problem) == ("gone", "missing")
+    assert column_tags(resolved, FIELDS) == {}
+    assert filter_values(resolved, FIELDS) == {}
+    # A column with a problem is still held: no auto takes it (old harvest: auto would).
+    other = fd("other", canonical="old_col", kind="custom")
+    resolved = resolve([ColumnFacts("old_col", None, None)], {"tissue": ("old_col", None)},
+                       (*FIELDS, other))
+    assert resolved["tissue"].problem == "ineligible"
+    assert resolved["other"].column is None
