@@ -150,7 +150,7 @@ async def test_update_path_to_broken_store_is_refused(app_with_datasource):
             headers=AUTH_HEADER,
         )
         assert res.status_code == 409
-        assert res.json()["detail"]["problems"] == ["not harvested"]
+        assert res.json()["detail"]["problems"] == ["last harvest failed"]
 
         public = await client.get("/api/datasets/tiny")
     assert public.json()["metadata"]["n_obs"] == 12, "the active store is untouched"

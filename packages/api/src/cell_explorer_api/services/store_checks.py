@@ -15,10 +15,13 @@ logger = logging.getLogger(__name__)
 
 def explorable_problems(meta: DatasetStoreMetadata | None) -> list[str]:
     """Why a store cannot be explored; empty means it can. Reads metadata only."""
-    if meta is None or meta.fetched_at is None:
+    if meta is None:
         return ["not harvested"]
+    # A failed latest harvest blocks even if an earlier one succeeded.
     if meta.status != "ok":
         return ["last harvest failed"]
+    if meta.fetched_at is None:
+        return ["not harvested"]
     problems: list[str] = []
     if not meta.n_obs:
         problems.append("no cells")

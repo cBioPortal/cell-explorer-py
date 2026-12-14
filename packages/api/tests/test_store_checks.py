@@ -28,11 +28,14 @@ def test_explorable_ok():
 
 def test_explorable_not_harvested():
     assert explorable_problems(None) == ["not harvested"]
-    assert explorable_problems(_meta(fetched_at=None, status="error")) == ["not harvested"]
+    assert explorable_problems(_meta(fetched_at=None, status="ok")) == ["not harvested"]
 
 
 def test_explorable_last_harvest_failed():
+    # failed after an earlier success
     assert explorable_problems(_meta(status="error")) == ["last harvest failed"]
+    # first harvest failed
+    assert explorable_problems(_meta(fetched_at=None, status="error")) == ["last harvest failed"]
 
 
 def test_explorable_no_cells():
