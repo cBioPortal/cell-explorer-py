@@ -42,6 +42,12 @@ def create_admin_fields_router() -> APIRouter:
     return admin_router
 
 
+def create_admin_bindings_router() -> APIRouter:
+    """Import and return the admin field-bindings router."""
+    from cell_explorer_api.routes.admin_bindings import router as admin_bindings_router
+    return admin_bindings_router
+
+
 def create_admin_users_router() -> APIRouter:
     """Import and return the admin users router."""
     from cell_explorer_api.routes.admin_users import router as admin_users_router

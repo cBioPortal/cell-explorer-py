@@ -393,33 +393,6 @@
         }
       }
     },
-    "/api/admin/facets/unmapped": {
-      "get": {
-        "tags": [
-          "admin"
-        ],
-        "summary": "List Unmapped Columns",
-        "description": "Obs columns the dataset's resolver did not tag, most common first.\n\nIncludes a canonical column displaced by an override or ineligible. An\nuntagged column is a dataset possibly missing a filter it should have;\nsurfacing it turns \"set a mapping\" into a decision someone can make.",
-        "operationId": "list_unmapped_columns_api_admin_facets_unmapped_get",
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/UnmappedFacetsResponse"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ]
-      }
-    },
     "/api/admin/datasets": {
       "get": {
         "tags": [
@@ -1303,6 +1276,99 @@
             }
           }
         }
+      }
+    },
+    "/api/admin/datasets/{slug}/fields/{key}": {
+      "put": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Set Binding",
+        "operationId": "set_binding_api_admin_datasets__slug__fields__key__put",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Slug"
+            }
+          },
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BindingUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FieldBindingResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/fields/unbound-columns": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "List Unbound Columns",
+        "description": "Obs columns no field uses on a dataset, most common first.\n\nA column used by a resolved binding (explicit or auto, a turned-off filter's\nincluded) is bound; a binding that cannot be used feeds nothing, so its column\nis unbound. An unbound column is a dataset possibly missing a field value it\nshould have.",
+        "operationId": "list_unbound_columns_api_admin_fields_unbound_columns_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnboundColumnsResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
       }
     },
     "/api/admin/users": {
@@ -3657,6 +3723,47 @@
         ],
         "title": "AuditResponse"
       },
+      "BindingUpdate": {
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "column",
+              "constant",
+              "none"
+            ],
+            "title": "State"
+          },
+          "column": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Column"
+          },
+          "constant": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Constant"
+          }
+        },
+        "type": "object",
+        "required": [
+          "state"
+        ],
+        "title": "BindingUpdate"
+      },
       "BrandColorsInfo": {
         "properties": {
           "ink": {
@@ -4681,19 +4788,12 @@
             "type": "boolean",
             "title": "Mcp Enabled"
           },
-          "facet_columns": {
-            "additionalProperties": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ]
+          "bindings": {
+            "items": {
+              "$ref": "#/components/schemas/FieldBindingResponse"
             },
-            "type": "object",
-            "title": "Facet Columns"
+            "type": "array",
+            "title": "Bindings"
           },
           "metadata": {
             "anyOf": [
@@ -4722,7 +4822,7 @@
           "chat_enabled",
           "anonymous_chat",
           "mcp_enabled",
-          "facet_columns"
+          "bindings"
         ],
         "title": "DatasetAdminResponse"
       },
@@ -5374,27 +5474,6 @@
               }
             ],
             "title": "Collection Id"
-          },
-          "facet_columns": {
-            "anyOf": [
-              {
-                "additionalProperties": {
-                  "anyOf": [
-                    {
-                      "type": "string"
-                    },
-                    {
-                      "type": "null"
-                    }
-                  ]
-                },
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Facet Columns"
           }
         },
         "type": "object",
@@ -5743,6 +5822,85 @@
           "filter"
         ],
         "title": "FieldAdminResponse"
+      },
+      "FieldBindingResponse": {
+        "properties": {
+          "field": {
+            "type": "string",
+            "title": "Field"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "column",
+              "constant",
+              "none"
+            ],
+            "title": "State"
+          },
+          "column": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Column"
+          },
+          "constant": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Constant"
+          },
+          "values": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Values"
+          },
+          "problem": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "missing",
+                  "ineligible"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Problem"
+          }
+        },
+        "type": "object",
+        "required": [
+          "field",
+          "state",
+          "column",
+          "constant",
+          "values",
+          "problem"
+        ],
+        "title": "FieldBindingResponse"
       },
       "FieldCreate": {
         "properties": {
@@ -7034,7 +7192,7 @@
         ],
         "title": "TurnRequest"
       },
-      "UnmappedColumn": {
+      "UnboundColumn": {
         "properties": {
           "name": {
             "type": "string",
@@ -7050,13 +7208,13 @@
           "name",
           "dataset_count"
         ],
-        "title": "UnmappedColumn"
+        "title": "UnboundColumn"
       },
-      "UnmappedFacetsResponse": {
+      "UnboundColumnsResponse": {
         "properties": {
           "columns": {
             "items": {
-              "$ref": "#/components/schemas/UnmappedColumn"
+              "$ref": "#/components/schemas/UnboundColumn"
             },
             "type": "array",
             "title": "Columns"
@@ -7066,7 +7224,7 @@
         "required": [
           "columns"
         ],
-        "title": "UnmappedFacetsResponse"
+        "title": "UnboundColumnsResponse"
       },
       "User": {
         "properties": {

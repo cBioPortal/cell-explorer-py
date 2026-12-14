@@ -317,8 +317,7 @@ async def activate(
         await db.refresh(store)
         if metadata is not None:
             await db.refresh(metadata)
-    definitions = await load_filters(db, enabled_only=True)
-    return _dataset_to_admin_response(dataset, store, metadata, definitions)
+    return await _dataset_to_admin_response(db, dataset, store, metadata)
 
 
 @router.delete("/{store_id}", status_code=204)
