@@ -214,6 +214,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.router.lifespan_context = lifespan
 
     from cell_explorer_api.routes import (
+        create_admin_bindings_router,
+        create_admin_fields_router,
         create_admin_filters_router,
         create_admin_logs_router,
         create_admin_router,
@@ -225,6 +227,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(create_auth_router(), prefix="/api")
     app.include_router(create_admin_router(), prefix="/api")
     app.include_router(create_admin_filters_router(), prefix="/api")
+    app.include_router(create_admin_fields_router(), prefix="/api")
+    app.include_router(create_admin_bindings_router(), prefix="/api")
     app.include_router(create_admin_users_router(), prefix="/api")
     app.include_router(create_admin_logs_router(), prefix="/api")
     app.include_router(create_admin_stores_router(), prefix="/api")

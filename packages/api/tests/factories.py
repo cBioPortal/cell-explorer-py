@@ -1,6 +1,14 @@
 """Test data builders shared across the suite."""
 
-from cell_explorer_api.db.models import Dataset, DatasetStore, DatasetStoreMetadata, Datasource
+from collections.abc import Mapping
+
+from cell_explorer_api.db.models import (
+    Dataset,
+    DatasetFieldBinding,
+    DatasetStore,
+    DatasetStoreMetadata,
+    Datasource,
+)
 
 
 async def make_dataset(
@@ -10,11 +18,14 @@ async def make_dataset(
     slug: str,
     path: str | None = None,
     metadata: dict | None = None,
+    bindings: Mapping[str, tuple[str | None, str | None]] | None = None,
     **fields,
 ) -> Dataset:
     """A dataset with its active store and, if `metadata` is given, that store's metadata row.
 
-    `path` defaults to "<slug>.zarr" and `name` to the slug. Flushed, not committed.
+    `bindings` maps field key -> (source_column, constant): one binding row each
+    ((None, None) = none). The fields must exist. `path` defaults to
+    "<slug>.zarr" and `name` to the slug. Flushed, not committed.
     """
     path = path if path is not None else f"{slug}.zarr"
     fields.setdefault("name", slug)
@@ -28,5 +39,11 @@ async def make_dataset(
     await session.flush()
     if metadata is not None:
         session.add(DatasetStoreMetadata(store_id=store.id, **metadata))
+        await session.flush()
+    for key, (column, constant) in (bindings or {}).items():
+        session.add(DatasetFieldBinding(
+            dataset_id=dataset.id, field_key=key, source_column=column, constant=constant,
+        ))
+    if bindings:
         await session.flush()
     return dataset

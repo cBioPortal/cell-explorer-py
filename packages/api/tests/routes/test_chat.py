@@ -136,30 +136,32 @@ def test_get_context_resolves_facet_for_a_known_column(seeded_app):
     assert cols["tissue"]["facet"] == "tissue"
 
 
-def test_get_context_follows_facet_columns(seeded_app):
-    """A dataset whose tissue filter is set to none must not tag `tissue`."""
+def _bind(app, key, column=None, constant=None):
+    """Give public-atlas one binding row (column, constant; both None = none)."""
     import asyncio
 
     from sqlmodel import select
     from sqlmodel.ext.asyncio.session import AsyncSession
 
-    from cell_explorer_api.db.models import Dataset
+    from cell_explorer_api.db.models import Dataset, DatasetFieldBinding
 
     async def _set():
-        async with AsyncSession(seeded_app.state.db_engine) as session:
+        async with AsyncSession(app.state.db_engine) as session:
             d = (await session.exec(
                 select(Dataset).where(Dataset.slug == "public-atlas")
             )).first()
-            d.facet_columns = {"tissue": None}
-            session.add(d)
+            session.add(DatasetFieldBinding(
+                dataset_id=d.id, field_key=key, source_column=column, constant=constant,
+            ))
             await session.commit()
 
     asyncio.run(_set())
-    client = TestClient(seeded_app)
-    _set_auth_cookie(client, seeded_app)
-    fake = _FakeChatAgent(ctx=_FakeDatasetCtx(
-        obs_columns=[_FakeObsCol(name="tissue", values=["lung", "liver"])],
-    ))
+
+
+def _context_facets(app, columns):
+    client = TestClient(app)
+    _set_auth_cookie(client, app)
+    fake = _FakeChatAgent(ctx=_FakeDatasetCtx(obs_columns=columns))
 
     async def _make_agent(**_):
         return fake
@@ -168,8 +170,28 @@ def test_get_context_follows_facet_columns(seeded_app):
         response = client.get("/api/chat/public-atlas/context")
 
     assert response.status_code == 200, response.text
-    cols = {c["name"]: c for c in response.json()["obs_columns"]}
-    assert cols["tissue"]["facet"] is None
+    return {c["name"]: c["facet"] for c in response.json()["obs_columns"]}
+
+
+def test_get_context_follows_a_none_binding(seeded_app):
+    """A dataset whose tissue filter is set to none must not tag `tissue`."""
+    _bind(seeded_app, "tissue")
+    facets = _context_facets(
+        seeded_app, [_FakeObsCol(name="tissue", values=["lung", "liver"])],
+    )
+    assert facets["tissue"] is None
+
+
+def test_get_context_follows_a_column_binding(seeded_app):
+    """An override moves the tag; a constant tags no column."""
+    _bind(seeded_app, "cell_type", column="author_cell_type")
+    _bind(seeded_app, "disease", constant="healthy")
+    facets = _context_facets(seeded_app, [
+        _FakeObsCol(name="cell_type", values=["T"]),
+        _FakeObsCol(name="author_cell_type", values=["T cell"]),
+        _FakeObsCol(name="disease", values=["flu"]),
+    ])
+    assert facets == {"cell_type": None, "author_cell_type": "cell_type", "disease": None}
 
 
 def test_get_context_turned_off_filter_tags_nothing(seeded_app, edit_filter):

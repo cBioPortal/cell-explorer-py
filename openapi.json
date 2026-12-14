@@ -393,60 +393,6 @@
         }
       }
     },
-    "/api/admin/facets/unmapped": {
-      "get": {
-        "tags": [
-          "admin"
-        ],
-        "summary": "List Unmapped Columns",
-        "description": "Obs columns the dataset's resolver did not tag, most common first.\n\nIncludes a canonical column displaced by an override or ineligible. An\nuntagged column is a dataset possibly missing a filter it should have;\nsurfacing it turns \"set a mapping\" into a decision someone can make.",
-        "operationId": "list_unmapped_columns_api_admin_facets_unmapped_get",
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/UnmappedFacetsResponse"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ]
-      }
-    },
-    "/api/admin/facets/definitions": {
-      "get": {
-        "tags": [
-          "admin"
-        ],
-        "summary": "List Facet Definitions",
-        "description": "The enabled filters, in sidebar order.",
-        "operationId": "list_facet_definitions_api_admin_facets_definitions_get",
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/FacetDefinitionListResponse"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ]
-      }
-    },
     "/api/admin/datasets": {
       "get": {
         "tags": [
@@ -1067,7 +1013,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/FilterCreate"
+                "$ref": "#/components/schemas/FilterAdd"
               }
             }
           },
@@ -1203,6 +1149,226 @@
             }
           }
         }
+      }
+    },
+    "/api/admin/fields": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "List Fields",
+        "operationId": "list_fields_api_admin_fields_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FieldListAdmin"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Create Field",
+        "operationId": "create_field_api_admin_fields_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FieldCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FieldAdminResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/admin/fields/{key}": {
+      "put": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Update Field",
+        "operationId": "update_field_api_admin_fields__key__put",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FieldUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FieldAdminResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/datasets/{slug}/fields/{key}": {
+      "put": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Set Binding",
+        "operationId": "set_binding_api_admin_datasets__slug__fields__key__put",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Slug"
+            }
+          },
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BindingUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FieldBindingResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/fields/unbound-columns": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "List Unbound Columns",
+        "description": "Obs columns no field uses on a dataset, most common first.\n\nA column used by a resolved binding (explicit or auto, a turned-off filter's\nincluded) is bound; a binding that cannot be used feeds nothing, so its column\nis unbound. An unbound column is a dataset possibly missing a field value it\nshould have.",
+        "operationId": "list_unbound_columns_api_admin_fields_unbound_columns_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnboundColumnsResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
       }
     },
     "/api/admin/users": {
@@ -3557,6 +3723,47 @@
         ],
         "title": "AuditResponse"
       },
+      "BindingUpdate": {
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "column",
+              "constant",
+              "none"
+            ],
+            "title": "State"
+          },
+          "column": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Column"
+          },
+          "constant": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Constant"
+          }
+        },
+        "type": "object",
+        "required": [
+          "state"
+        ],
+        "title": "BindingUpdate"
+      },
       "BrandColorsInfo": {
         "properties": {
           "ink": {
@@ -4581,19 +4788,12 @@
             "type": "boolean",
             "title": "Mcp Enabled"
           },
-          "facet_columns": {
-            "additionalProperties": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ]
+          "bindings": {
+            "items": {
+              "$ref": "#/components/schemas/FieldBindingResponse"
             },
-            "type": "object",
-            "title": "Facet Columns"
+            "type": "array",
+            "title": "Bindings"
           },
           "metadata": {
             "anyOf": [
@@ -4622,7 +4822,7 @@
           "chat_enabled",
           "anonymous_chat",
           "mcp_enabled",
-          "facet_columns"
+          "bindings"
         ],
         "title": "DatasetAdminResponse"
       },
@@ -5135,6 +5335,16 @@
                 "type": "null"
               }
             ]
+          },
+          "filter_values": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": "object",
+            "title": "Filter Values"
           }
         },
         "type": "object",
@@ -5144,7 +5354,8 @@
           "description",
           "is_public",
           "url",
-          "chat_enabled"
+          "chat_enabled",
+          "filter_values"
         ],
         "title": "DatasetResponse"
       },
@@ -5274,27 +5485,6 @@
               }
             ],
             "title": "Collection Id"
-          },
-          "facet_columns": {
-            "anyOf": [
-              {
-                "additionalProperties": {
-                  "anyOf": [
-                    {
-                      "type": "string"
-                    },
-                    {
-                      "type": "null"
-                    }
-                  ]
-                },
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Facet Columns"
           }
         },
         "type": "object",
@@ -5522,58 +5712,6 @@
         ],
         "title": "Descriptors"
       },
-      "FacetDefinitionListResponse": {
-        "properties": {
-          "facets": {
-            "items": {
-              "$ref": "#/components/schemas/FacetDefinitionResponse"
-            },
-            "type": "array",
-            "title": "Facets"
-          }
-        },
-        "type": "object",
-        "required": [
-          "facets"
-        ],
-        "title": "FacetDefinitionListResponse"
-      },
-      "FacetDefinitionResponse": {
-        "properties": {
-          "key": {
-            "type": "string",
-            "title": "Key"
-          },
-          "label": {
-            "type": "string",
-            "title": "Label"
-          },
-          "order": {
-            "type": "integer",
-            "title": "Order"
-          },
-          "canonical": {
-            "type": "string",
-            "title": "Canonical"
-          },
-          "suggested": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Suggested"
-          }
-        },
-        "type": "object",
-        "required": [
-          "key",
-          "label",
-          "order",
-          "canonical",
-          "suggested"
-        ],
-        "title": "FacetDefinitionResponse"
-      },
       "FeedbackRequest": {
         "properties": {
           "rating": {
@@ -5637,7 +5775,7 @@
         ],
         "title": "FeedbackResponse"
       },
-      "FilterAdminResponse": {
+      "FieldAdminResponse": {
         "properties": {
           "key": {
             "type": "string",
@@ -5647,9 +5785,13 @@
             "type": "string",
             "title": "Label"
           },
-          "order": {
-            "type": "integer",
-            "title": "Order"
+          "kind": {
+            "type": "string",
+            "enum": [
+              "schema",
+              "custom"
+            ],
+            "title": "Kind"
           },
           "canonical": {
             "type": "string",
@@ -5662,23 +5804,120 @@
             "type": "array",
             "title": "Suggested"
           },
-          "enabled": {
-            "type": "boolean",
-            "title": "Enabled"
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "filter": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FieldFilterInfo"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
         "required": [
           "key",
           "label",
-          "order",
+          "kind",
           "canonical",
           "suggested",
-          "enabled"
+          "description",
+          "filter"
         ],
-        "title": "FilterAdminResponse"
+        "title": "FieldAdminResponse"
       },
-      "FilterCreate": {
+      "FieldBindingResponse": {
+        "properties": {
+          "field": {
+            "type": "string",
+            "title": "Field"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "column",
+              "constant",
+              "none"
+            ],
+            "title": "State"
+          },
+          "column": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Column"
+          },
+          "constant": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Constant"
+          },
+          "values": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Values"
+          },
+          "problem": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "missing",
+                  "ineligible"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Problem"
+          }
+        },
+        "type": "object",
+        "required": [
+          "field",
+          "state",
+          "column",
+          "constant",
+          "values",
+          "problem"
+        ],
+        "title": "FieldBindingResponse"
+      },
+      "FieldCreate": {
         "properties": {
           "key": {
             "type": "string",
@@ -5699,6 +5938,17 @@
             "type": "array",
             "title": "Suggested",
             "default": []
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
           }
         },
         "type": "object",
@@ -5707,7 +5957,136 @@
           "label",
           "canonical"
         ],
-        "title": "FilterCreate"
+        "title": "FieldCreate"
+      },
+      "FieldFilterInfo": {
+        "properties": {
+          "order": {
+            "type": "integer",
+            "title": "Order"
+          },
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled"
+          }
+        },
+        "type": "object",
+        "required": [
+          "order",
+          "enabled"
+        ],
+        "title": "FieldFilterInfo"
+      },
+      "FieldListAdmin": {
+        "properties": {
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/FieldAdminResponse"
+            },
+            "type": "array",
+            "title": "Fields"
+          }
+        },
+        "type": "object",
+        "required": [
+          "fields"
+        ],
+        "title": "FieldListAdmin"
+      },
+      "FieldUpdate": {
+        "properties": {
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "canonical": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Canonical"
+          },
+          "suggested": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Suggested"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description",
+            "description": "Omit to keep. Send \"\" to clear; null is rejected (422)."
+          }
+        },
+        "type": "object",
+        "title": "FieldUpdate"
+      },
+      "FilterAdd": {
+        "properties": {
+          "field": {
+            "type": "string",
+            "title": "Field"
+          }
+        },
+        "type": "object",
+        "required": [
+          "field"
+        ],
+        "title": "FilterAdd"
+      },
+      "FilterAdminResponse": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "order": {
+            "type": "integer",
+            "title": "Order"
+          },
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "label",
+          "order",
+          "enabled"
+        ],
+        "title": "FilterAdminResponse"
       },
       "FilterListAdmin": {
         "properties": {
@@ -5782,55 +6161,15 @@
       },
       "FilterUpdate": {
         "properties": {
-          "label": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Label"
-          },
-          "canonical": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Canonical"
-          },
-          "suggested": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Suggested"
-          },
           "enabled": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "type": "boolean",
             "title": "Enabled"
           }
         },
         "type": "object",
+        "required": [
+          "enabled"
+        ],
         "title": "FilterUpdate"
       },
       "GrantsRevokedResponse": {
@@ -6869,7 +7208,7 @@
         ],
         "title": "TurnRequest"
       },
-      "UnmappedColumn": {
+      "UnboundColumn": {
         "properties": {
           "name": {
             "type": "string",
@@ -6885,13 +7224,13 @@
           "name",
           "dataset_count"
         ],
-        "title": "UnmappedColumn"
+        "title": "UnboundColumn"
       },
-      "UnmappedFacetsResponse": {
+      "UnboundColumnsResponse": {
         "properties": {
           "columns": {
             "items": {
-              "$ref": "#/components/schemas/UnmappedColumn"
+              "$ref": "#/components/schemas/UnboundColumn"
             },
             "type": "array",
             "title": "Columns"
@@ -6901,7 +7240,7 @@
         "required": [
           "columns"
         ],
-        "title": "UnmappedFacetsResponse"
+        "title": "UnboundColumnsResponse"
       },
       "User": {
         "properties": {

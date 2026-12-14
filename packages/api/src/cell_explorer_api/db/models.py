@@ -4,8 +4,8 @@ import enum
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import Index, Text, UniqueConstraint, text
-from sqlmodel import Field, JSON, Relationship, SQLModel, Column
+from sqlalchemy import CheckConstraint, Index, Text, UniqueConstraint, text
+from sqlmodel import Field as SQLField, JSON, Relationship, SQLModel, Column
 
 
 def utcnow() -> datetime:
@@ -36,7 +36,7 @@ class Datasource(SQLModel, table=True):
 
     __tablename__ = "datasources"
 
-    id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
+    id: uuid.UUID = SQLField(default_factory=uuid.uuid4, primary_key=True)
     name: str
     type: DatasourceType
     base_url: str
@@ -47,8 +47,8 @@ class Datasource(SQLModel, table=True):
     # Falls back to base_url when None.
     internal_base_url: str | None = None
     credential_ref: str | None = None
-    created_at: datetime = Field(default_factory=utcnow)
-    updated_at: datetime = Field(default_factory=utcnow)
+    created_at: datetime = SQLField(default_factory=utcnow)
+    updated_at: datetime = SQLField(default_factory=utcnow)
 
     datasets: list["Dataset"] = Relationship(back_populates="datasource")
 
@@ -63,9 +63,9 @@ class Collection(SQLModel, table=True):
 
     __tablename__ = "collections"
 
-    id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
+    id: uuid.UUID = SQLField(default_factory=uuid.uuid4, primary_key=True)
     name: str
-    slug: str = Field(unique=True, index=True)
+    slug: str = SQLField(unique=True, index=True)
     description: str | None = None
     publication_url: str | None = None
     publication_citation: str | None = None
@@ -73,8 +73,8 @@ class Collection(SQLModel, table=True):
     license_url: str | None = None
     source_url: str | None = None
     attribution_note: str | None = None
-    created_at: datetime = Field(default_factory=utcnow)
-    updated_at: datetime = Field(default_factory=utcnow)
+    created_at: datetime = SQLField(default_factory=utcnow)
+    updated_at: datetime = SQLField(default_factory=utcnow)
 
     datasets: list["Dataset"] = Relationship(back_populates="collection")
 
@@ -94,19 +94,19 @@ class DatasetStore(SQLModel, table=True):
         ),
     )
 
-    id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
-    dataset_id: uuid.UUID = Field(foreign_key="datasets.id", index=True, ondelete="CASCADE")
-    datasource_id: uuid.UUID = Field(foreign_key="datasources.id")
+    id: uuid.UUID = SQLField(default_factory=uuid.uuid4, primary_key=True)
+    dataset_id: uuid.UUID = SQLField(foreign_key="datasets.id", index=True, ondelete="CASCADE")
+    datasource_id: uuid.UUID = SQLField(foreign_key="datasources.id")
     path: str
     label: str | None = None
-    is_active: bool = Field(default=False)
+    is_active: bool = SQLField(default=False)
     # Unused until a later phase.
-    descriptor_overrides: dict = Field(
+    descriptor_overrides: dict = SQLField(
         default_factory=dict,
         sa_column=Column(JSON, nullable=False, server_default="{}"),
     )
-    created_at: datetime = Field(default_factory=utcnow)
-    updated_at: datetime = Field(default_factory=utcnow)
+    created_at: datetime = SQLField(default_factory=utcnow)
+    updated_at: datetime = SQLField(default_factory=utcnow)
 
 
 class Dataset(SQLModel, table=True):
@@ -114,35 +114,29 @@ class Dataset(SQLModel, table=True):
 
     __tablename__ = "datasets"
 
-    id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
-    datasource_id: uuid.UUID = Field(foreign_key="datasources.id")
+    id: uuid.UUID = SQLField(default_factory=uuid.uuid4, primary_key=True)
+    datasource_id: uuid.UUID = SQLField(foreign_key="datasources.id")
     # Nullable: datasets predating collections stay valid, and deleting a
     # collection orphans its datasets rather than deleting them.
-    collection_id: uuid.UUID | None = Field(
+    collection_id: uuid.UUID | None = SQLField(
         default=None, foreign_key="collections.id", index=True, ondelete="SET NULL"
     )
     name: str
-    slug: str = Field(unique=True, index=True)
+    slug: str = SQLField(unique=True, index=True)
     path: str
     description: str | None = None
-    is_public: bool = Field(default=False)
-    required_roles: list[str] = Field(default_factory=list, sa_column=Column(JSON))
-    prompt_addendum: str | None = Field(default=None, sa_type=Text)
-    default_view: dict | None = Field(default=None, sa_column=Column(JSON, nullable=True))
-    chat_enabled: bool = Field(default=False)
+    is_public: bool = SQLField(default=False)
+    required_roles: list[str] = SQLField(default_factory=list, sa_column=Column(JSON))
+    prompt_addendum: str | None = SQLField(default=None, sa_type=Text)
+    default_view: dict | None = SQLField(default=None, sa_column=Column(JSON, nullable=True))
+    chat_enabled: bool = SQLField(default=False)
     # Signed-out visitors may chat on this dataset (only with chat_enabled
     # and is_public too). Switched on per event, e.g. a conference.
-    anonymous_chat: bool = Field(default=False)
+    anonymous_chat: bool = SQLField(default=False)
     # MCP clients may read this dataset when it is private (roles still apply).
-    mcp_enabled: bool = Field(default=False)
-    # Per-dataset catalogue filter column choices: key absent = auto, string =
-    # that obs column, null = none (filter blocked).
-    facet_columns: dict = Field(
-        default_factory=dict,
-        sa_column=Column(JSON, nullable=False, server_default="{}"),
-    )
-    created_at: datetime = Field(default_factory=utcnow)
-    updated_at: datetime = Field(default_factory=utcnow)
+    mcp_enabled: bool = SQLField(default=False)
+    created_at: datetime = SQLField(default_factory=utcnow)
+    updated_at: datetime = SQLField(default_factory=utcnow)
 
     datasource: Datasource | None = Relationship(back_populates="datasets")
     collection: Collection | None = Relationship(back_populates="datasets")
@@ -158,42 +152,42 @@ class DatasetStoreMetadata(SQLModel, table=True):
 
     __tablename__ = "dataset_store_metadata"
 
-    store_id: uuid.UUID = Field(
+    store_id: uuid.UUID = SQLField(
         foreign_key="dataset_stores.id", primary_key=True, ondelete="CASCADE"
     )
 
     # --- last successful harvest ---
-    n_obs: int | None = Field(default=None)
-    n_vars: int | None = Field(default=None)
-    zarr_version: int | None = Field(default=None)
-    obsm_keys: list[str] = Field(default_factory=list, sa_column=Column(JSON))
+    n_obs: int | None = SQLField(default=None)
+    n_vars: int | None = SQLField(default=None)
+    zarr_version: int | None = SQLField(default=None)
+    obsm_keys: list[str] = SQLField(default_factory=list, sa_column=Column(JSON))
     # obsm key -> number of columns in that embedding.
-    obsm_ncols: dict = Field(
+    obsm_ncols: dict = SQLField(
         default_factory=dict,
         sa_column=Column(JSON, nullable=False, server_default="{}"),
     )
-    obs_columns: list[str] = Field(default_factory=list, sa_column=Column(JSON))
-    var_columns: list[str] = Field(default_factory=list, sa_column=Column(JSON))
+    obs_columns: list[str] = SQLField(default_factory=list, sa_column=Column(JSON))
+    var_columns: list[str] = SQLField(default_factory=list, sa_column=Column(JSON))
     # Facet-relevant facts per obs column, keyed by the column's REAL name.
     # Deliberately uninterpreted: canonical facet identity is resolved when the
     # response is built, so a mapping correction never requires a re-harvest.
-    obs_facets: dict = Field(default_factory=dict, sa_column=Column(JSON))
-    layers: list[str] = Field(default_factory=list, sa_column=Column(JSON))
-    x_dtype: str | None = Field(default=None)
-    x_encoding: str | None = Field(default=None)
+    obs_facets: dict = SQLField(default_factory=dict, sa_column=Column(JSON))
+    layers: list[str] = SQLField(default_factory=list, sa_column=Column(JSON))
+    x_dtype: str | None = SQLField(default=None)
+    x_encoding: str | None = SQLField(default=None)
     # Strata summary. NULL = unknown (never harvested with this column, or the
     # strata read failed); {"schema_version": None, "atomic": None, "coarse": []}
     # = harvested, no strata.
-    strata: dict | None = Field(default=None, sa_column=Column(JSON, nullable=True))
+    strata: dict | None = SQLField(default=None, sa_column=Column(JSON, nullable=True))
     # Detected descriptors (x_value_type, gene_symbol_column, gene_id_type,
     # gene_reference). NULL = harvested before descriptors existed.
-    descriptors: dict | None = Field(default=None, sa_column=Column(JSON, nullable=True))
-    fetched_at: datetime | None = Field(default=None)
+    descriptors: dict | None = SQLField(default=None, sa_column=Column(JSON, nullable=True))
+    fetched_at: datetime | None = SQLField(default=None)
 
     # --- last attempt ---
-    last_attempt_at: datetime = Field(default_factory=utcnow)
-    status: str = Field(default="error")  # "ok" | "error"
-    error: str | None = Field(default=None)
+    last_attempt_at: datetime = SQLField(default_factory=utcnow)
+    status: str = SQLField(default="error")  # "ok" | "error"
+    error: str | None = SQLField(default=None)
 
 
 class ChatThread(SQLModel, table=True):
@@ -201,12 +195,12 @@ class ChatThread(SQLModel, table=True):
 
     __tablename__ = "chat_threads"
 
-    id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
-    user_sub: str = Field(index=True)  # Keycloak `sub` claim
-    dataset_id: uuid.UUID = Field(foreign_key="datasets.id", index=True, ondelete="CASCADE")
+    id: uuid.UUID = SQLField(default_factory=uuid.uuid4, primary_key=True)
+    user_sub: str = SQLField(index=True)  # Keycloak `sub` claim
+    dataset_id: uuid.UUID = SQLField(foreign_key="datasets.id", index=True, ondelete="CASCADE")
     title: str
-    created_at: datetime = Field(default_factory=utcnow)
-    updated_at: datetime = Field(default_factory=utcnow)
+    created_at: datetime = SQLField(default_factory=utcnow)
+    updated_at: datetime = SQLField(default_factory=utcnow)
 
 
 # Thread list query: one user's threads on one dataset, newest first.
@@ -226,14 +220,14 @@ class ChatMessageRow(SQLModel, table=True):
         Index("idx_chat_messages_thread_created", "thread_id", "created_at"),
     )
 
-    id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
-    thread_id: uuid.UUID = Field(foreign_key="chat_threads.id", index=True, ondelete="CASCADE")
+    id: uuid.UUID = SQLField(default_factory=uuid.uuid4, primary_key=True)
+    thread_id: uuid.UUID = SQLField(foreign_key="chat_threads.id", index=True, ondelete="CASCADE")
     role: str  # "user" | "assistant"
     content: str
-    created_at: datetime = Field(default_factory=utcnow)
+    created_at: datetime = SQLField(default_factory=utcnow)
     # Set on assistant rows when Langfuse tracing is enabled. Used by the
     # feedback PUT route to forward thumbs ratings to Langfuse Scores.
-    langfuse_trace_id: str | None = Field(default=None, index=True)
+    langfuse_trace_id: str | None = SQLField(default=None, index=True)
 
 
 class ChatUsage(SQLModel, table=True):
@@ -249,7 +243,7 @@ class ChatUsage(SQLModel, table=True):
         UniqueConstraint("kind", "key", "window_start", name="uq_chat_usage_kind_key_window"),
     )
 
-    id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
+    id: uuid.UUID = SQLField(default_factory=uuid.uuid4, primary_key=True)
     kind: str
     key: str
     window_start: datetime
@@ -264,15 +258,15 @@ class ChatFeedback(SQLModel, table=True):
         UniqueConstraint("message_id", "user_sub", name="uq_chat_feedback_message_user"),
     )
 
-    id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
-    message_id: uuid.UUID = Field(
+    id: uuid.UUID = SQLField(default_factory=uuid.uuid4, primary_key=True)
+    message_id: uuid.UUID = SQLField(
         foreign_key="chat_messages.id", index=True, ondelete="CASCADE"
     )
-    user_sub: str = Field(index=True)
+    user_sub: str = SQLField(index=True)
     rating: str  # "up" | "down"; validated by Pydantic at the route layer
     comment: str | None = None
-    created_at: datetime = Field(default_factory=utcnow)
-    updated_at: datetime = Field(default_factory=utcnow)
+    created_at: datetime = SQLField(default_factory=utcnow)
+    updated_at: datetime = SQLField(default_factory=utcnow)
 
 
 # Register the OAuth tables on the same metadata, so create_all sees them.
@@ -281,18 +275,54 @@ from cell_explorer_api.db import user_models  # noqa: E402,F401
 
 
 class Filter(SQLModel, table=True):
-    """A priority filter: the catalogue facet and the obs column name that feeds it."""
+    """A priority filter: a field shown on the homepage, with its order."""
 
     __tablename__ = "filters"
 
-    key: str = Field(primary_key=True)  # immutable identity, e.g. "tissue"
-    label: str
+    key: str = SQLField(primary_key=True, foreign_key="fields.key")
     order: int
+    enabled: bool = SQLField(default=True)
+    created_at: datetime = SQLField(default_factory=utcnow)
+    updated_at: datetime = SQLField(default_factory=utcnow)
+
+
+# sqlmodel's `Field` is imported as `SQLField`, so this model can keep the name.
+class Field(SQLModel, table=True):
+    """A dataset-schema field: a fixed schema field or an admin-made custom one."""
+
+    __tablename__ = "fields"
+
+    key: str = SQLField(primary_key=True)  # immutable identity, e.g. "tissue"
+    label: str
+    kind: str  # "schema" or "custom"; immutable
     canonical: str  # the one column name auto mode matches
-    suggested: list[str] = Field(
+    suggested: list[str] = SQLField(
         default_factory=list,
         sa_column=Column(JSON, nullable=False, server_default="[]"),
     )
-    enabled: bool = Field(default=True)
-    created_at: datetime = Field(default_factory=utcnow)
-    updated_at: datetime = Field(default_factory=utcnow)
+    description: str | None = None
+    created_at: datetime = SQLField(default_factory=utcnow)
+    updated_at: datetime = SQLField(default_factory=utcnow)
+
+
+class DatasetFieldBinding(SQLModel, table=True):
+    """What feeds one field on one dataset; no row = auto.
+
+    `source_column` set = that obs column, `constant` set = one value for every
+    cell, both null = none (the field is blocked on this dataset).
+    """
+
+    __tablename__ = "dataset_field_bindings"
+    __table_args__ = (
+        UniqueConstraint("dataset_id", "field_key", name="uq_dataset_field_bindings_dataset_field"),
+        CheckConstraint(
+            "source_column IS NULL OR constant IS NULL",
+            name="ck_dataset_field_bindings_one_source",
+        ),
+    )
+
+    id: uuid.UUID = SQLField(default_factory=uuid.uuid4, primary_key=True)
+    dataset_id: uuid.UUID = SQLField(foreign_key="datasets.id", ondelete="CASCADE")
+    field_key: str = SQLField(foreign_key="fields.key")
+    source_column: str | None = None
+    constant: str | None = None

@@ -8,7 +8,9 @@ from sqlmodel import SQLModel
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from cell_explorer_api.config import Settings
-from cell_explorer_api.db.models import DATASOURCE_TYPE_DESCRIPTIONS, Datasource, DatasourceType
+from cell_explorer_api.db.models import (
+    DATASOURCE_TYPE_DESCRIPTIONS, Dataset, DatasetFieldBinding, Datasource, DatasourceType,
+)
 from cell_explorer_api.main import create_app
 
 API_KEY = "test-admin-key"
@@ -549,7 +551,7 @@ def test_admin_put_sets_anonymous_chat(seeded_app):
     assert response.json()["anonymous_chat"] is True
 
 
-def test_admin_dataset_includes_facet_columns(seeded_app):
+def test_admin_dataset_includes_bindings(seeded_app):
     import asyncio
     from datetime import datetime, timezone
 
@@ -563,7 +565,7 @@ def test_admin_dataset_includes_facet_columns(seeded_app):
             facts = {"dtype": "categorical", "cardinality": 3, "values": ["a"]}
             await make_dataset(
                 session, datasource=ds, name="M", slug="m",
-                is_public=True, facet_columns={"cell_type": "author_cell_type"},
+                is_public=True,
                 metadata=dict(
                     status="ok", n_obs=1, n_vars=1, zarr_version=3,
                     obsm_keys=[], obs_columns=[], var_columns=[], layers=[],
@@ -571,13 +573,17 @@ def test_admin_dataset_includes_facet_columns(seeded_app):
                     obs_facets={"cell_type": facts, "author_cell_type": facts},
                 ),
             )
+            session.add(DatasetFieldBinding(
+                dataset_id=(await session.exec(select(Dataset).where(Dataset.slug == "m"))).one().id,
+                field_key="cell_type", source_column="author_cell_type"))
             await session.commit()
 
     asyncio.run(_seed())
     res = TestClient(seeded_app).get("/api/admin/datasets", headers=AUTH_HEADER)
     assert res.status_code == 200
     body = res.json()["datasets"][0]
-    assert body["facet_columns"] == {"cell_type": "author_cell_type"}
+    binding = next(b for b in body["bindings"] if b["field"] == "cell_type")
+    assert (binding["state"], binding["column"]) == ("column", "author_cell_type")
     cols = {c["name"]: c for c in body["metadata"]["obs_columns"]}
     assert cols["author_cell_type"]["facet"] == "cell_type"
     assert cols["cell_type"]["facet"] is None

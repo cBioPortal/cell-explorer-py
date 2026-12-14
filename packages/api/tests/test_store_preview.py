@@ -29,18 +29,22 @@ from cell_explorer_api.services.dataset_stores import add_store
 from factories import make_dataset
 
 
-def _metadata(n_obs: int) -> dict:
+def _metadata(n_obs: int, cell_types: list[str] | None = None) -> dict:
+    facets = {}
+    if cell_types is not None:
+        facets = {"cell_type": {"dtype": "categorical", "cardinality": len(cell_types),
+                                "values": cell_types}}
     return dict(
         n_obs=n_obs, n_vars=5, zarr_version=3,
         obsm_keys=[], obs_columns=["cell_type"], var_columns=[], layers=[],
         x_dtype="float32", x_encoding="array",
         fetched_at=datetime.now(timezone.utc).replace(tzinfo=None), status="ok",
-        obs_facets={},
+        obs_facets=facets,
     )
 
 
 @pytest_asyncio.fixture()
-async def preview_app(monkeypatch, tmp_path):
+async def preview_app(monkeypatch, tmp_path, seed_filters):
     ds_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     key_file = tmp_path / "test_cdn_private.pem"
     key_file.write_bytes(ds_key.private_bytes(Encoding.PEM, PrivateFormat.PKCS8, NoEncryption()))
@@ -79,11 +83,12 @@ async def preview_app(monkeypatch, tmp_path):
             base_url="https://cdn.example.com", credential_ref="TEST_CDN",
         )
         session.add(ds)
+        seed_filters(session)
         await session.flush()
 
         pub = await make_dataset(
             session, datasource=ds, slug="pub", is_public=True, path="pub/v1.zarr",
-            metadata=_metadata(100),
+            metadata=_metadata(100, ["T"]), bindings={"disease": (None, "healthy")},
         )
         priv = await make_dataset(
             session, datasource=ds, slug="priv", is_public=False, path="priv/v1.zarr",
@@ -97,7 +102,7 @@ async def preview_app(monkeypatch, tmp_path):
             stores[key] = await add_store(
                 session, dataset, datasource_id=ds.id, path=f"{key}/v2.zarr"
             )
-        session.add(DatasetStoreMetadata(store_id=stores["pub"].id, **_metadata(999)))
+        session.add(DatasetStoreMetadata(store_id=stores["pub"].id, **_metadata(999, ["B", "NK"])))
         await session.commit()
         app.state.store_ids = {k: s.id for k, s in stores.items()}
 
@@ -138,6 +143,15 @@ def test_get_preview_uses_store_url_and_metadata(preview_app):
     body = res.json()
     assert body["url"] == "https://cdn.example.com/pub/v2.zarr"
     assert body["metadata"]["n_obs"] == 999
+
+
+def test_preview_filter_values_follow_the_previewed_store(preview_app):
+    client = _client(preview_app, ["admin"])
+    sid = preview_app.state.store_ids["pub"]
+    preview = client.get(f"/api/datasets/pub?store={sid}").json()
+    assert preview["filter_values"] == {"cell_type": ["B", "NK"], "disease": ["healthy"]}
+    active = client.get("/api/datasets/pub").json()
+    assert active["filter_values"] == {"cell_type": ["T"], "disease": ["healthy"]}
 
 
 def test_preview_requires_admin(preview_app):

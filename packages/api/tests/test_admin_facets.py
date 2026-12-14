@@ -1,4 +1,4 @@
-"""Admin visibility into columns that matched no facet definition."""
+"""Admin visibility into columns no field is bound to."""
 
 import pytest
 import pytest_asyncio
@@ -8,7 +8,7 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 from cell_explorer_api.config import Settings
 from cell_explorer_api.db import create_engine
-from cell_explorer_api.db.models import Dataset, Datasource, DatasourceType
+from cell_explorer_api.db.models import Dataset, DatasetFieldBinding, Datasource, DatasourceType
 from cell_explorer_api.main import create_app
 from factories import make_dataset
 
@@ -45,21 +45,21 @@ async def seeded_app(app, seed_filters):
     return app
 
 
-def test_lists_only_columns_matching_no_definition(seeded_app):
-    res = TestClient(seeded_app).get("/api/admin/facets/unmapped", headers=AUTH_HEADER)
+def test_lists_only_columns_no_field_uses(seeded_app):
+    res = TestClient(seeded_app).get("/api/admin/fields/unbound-columns", headers=AUTH_HEADER)
     assert res.status_code == 200
     names = {r["name"]: r["dataset_count"] for r in res.json()["columns"]}
     assert "seurat_clusters" in names
-    assert "tissue" not in names, "a mapped column is not unmapped"
+    assert "tissue" not in names, "a bound column is not unbound"
 
 
 def test_counts_datasets_carrying_each_column(seeded_app):
-    res = TestClient(seeded_app).get("/api/admin/facets/unmapped", headers=AUTH_HEADER)
+    res = TestClient(seeded_app).get("/api/admin/fields/unbound-columns", headers=AUTH_HEADER)
     names = {r["name"]: r["dataset_count"] for r in res.json()["columns"]}
     assert names["seurat_clusters"] == 2
 
 
-def test_unmapped_respects_facet_columns(seeded_app):
+def test_unbound_respects_bindings(seeded_app):
     import asyncio
 
     from sqlmodel import select
@@ -67,62 +67,48 @@ def test_unmapped_respects_facet_columns(seeded_app):
     async def _set():
         async with AsyncSession(seeded_app.state.db_engine) as session:
             for d in (await session.exec(select(Dataset))).all():
-                d.facet_columns = {"disease": "seurat_clusters"}
-                session.add(d)
+                session.add(DatasetFieldBinding(
+                    dataset_id=d.id, field_key="disease", source_column="seurat_clusters"))
             await session.commit()
 
     asyncio.run(_set())
-    res = TestClient(seeded_app).get("/api/admin/facets/unmapped", headers=AUTH_HEADER)
+    res = TestClient(seeded_app).get("/api/admin/fields/unbound-columns", headers=AUTH_HEADER)
     names = {r["name"] for r in res.json()["columns"]}
     assert "seurat_clusters" not in names
 
 
 def test_requires_admin_auth(seeded_app):
     # require_admin returns 403 for a missing credential in this codebase.
-    assert TestClient(seeded_app).get("/api/admin/facets/unmapped").status_code == 403
+    assert TestClient(seeded_app).get("/api/admin/fields/unbound-columns").status_code == 403
 
 
-def test_facet_definitions_lists_all(seeded_app):
-    res = TestClient(seeded_app).get("/api/admin/facets/definitions", headers=AUTH_HEADER)
-    assert res.status_code == 200
-    facets = res.json()["facets"]
-    assert facets == [
-        {"key": "tissue", "label": "Tissue", "order": 10,
-         "canonical": "tissue", "suggested": ["organ", "tissue_site"]},
-        {"key": "cell_type", "label": "Cell type", "order": 20,
-         "canonical": "cell_type", "suggested": ["celltype", "author_cell_type"]},
-        {"key": "disease", "label": "Disease", "order": 30,
-         "canonical": "disease", "suggested": ["condition"]},
-        {"key": "assay", "label": "Assay", "order": 40,
-         "canonical": "assay", "suggested": []},
-    ]
-
-
-def test_facet_definitions_follow_the_filters_table(seeded_app, edit_filter):
-    engine = seeded_app.state.db_engine
-    edit_filter(engine, "disease", enabled=False)
-    edit_filter(engine, "grade", label="Grade", order=5, canonical="grade", suggested=["tumor_grade"])
-    res = TestClient(seeded_app).get("/api/admin/facets/definitions", headers=AUTH_HEADER)
-    facets = res.json()["facets"]
-    assert [f["key"] for f in facets] == ["grade", "tissue", "cell_type", "assay"]
-    assert facets[0] == {"key": "grade", "label": "Grade", "order": 5,
-                         "canonical": "grade", "suggested": ["tumor_grade"]}
-
-
-def test_unmapped_counts_columns_of_turned_off_filters(seeded_app, edit_filter):
+def test_unbound_excludes_columns_of_turned_off_filters(seeded_app, edit_filter):
     edit_filter(seeded_app.state.db_engine, "tissue", enabled=False)
-    res = TestClient(seeded_app).get("/api/admin/facets/unmapped", headers=AUTH_HEADER)
+    res = TestClient(seeded_app).get("/api/admin/fields/unbound-columns", headers=AUTH_HEADER)
     names = {r["name"] for r in res.json()["columns"]}
-    assert "tissue" in names, "a turned-off filter tags nothing"
+    assert "tissue" not in names, "a turned-off filter still holds its column"
 
 
-def test_unmapped_follows_added_filter(seeded_app, edit_filter):
+def test_unbound_counts_column_with_a_problem_binding(seeded_app):
+    import asyncio
+
+    from sqlmodel import select
+
+    async def _set():
+        async with AsyncSession(seeded_app.state.db_engine) as session:
+            for d in (await session.exec(select(Dataset))).all():
+                session.add(DatasetFieldBinding(dataset_id=d.id, field_key="tissue", source_column="gone"))
+            await session.commit()
+
+    asyncio.run(_set())
+    res = TestClient(seeded_app).get("/api/admin/fields/unbound-columns", headers=AUTH_HEADER)
+    names = {r["name"] for r in res.json()["columns"]}
+    assert "tissue" in names, "a binding that cannot be used feeds nothing, so tissue is free"
+
+
+def test_unbound_follows_added_filter(seeded_app, edit_filter):
     edit_filter(seeded_app.state.db_engine, "cluster", label="Cluster", order=50,
                 canonical="seurat_clusters", suggested=[])
-    res = TestClient(seeded_app).get("/api/admin/facets/unmapped", headers=AUTH_HEADER)
+    res = TestClient(seeded_app).get("/api/admin/fields/unbound-columns", headers=AUTH_HEADER)
     names = {r["name"] for r in res.json()["columns"]}
     assert "seurat_clusters" not in names
-
-
-def test_facet_definitions_requires_admin(seeded_app):
-    assert TestClient(seeded_app).get("/api/admin/facets/definitions").status_code == 403
