@@ -8,6 +8,7 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 from cell_explorer_api.db import create_engine
 from cell_explorer_api.db.models import Collection, Dataset, Datasource, DatasourceType
+from factories import make_dataset
 
 
 @pytest_asyncio.fixture()
@@ -42,8 +43,7 @@ async def _datasource(session) -> Datasource:
 @pytest.mark.asyncio
 async def test_dataset_collection_id_defaults_to_none(session):
     ds = await _datasource(session)
-    dataset = Dataset(datasource_id=ds.id, name="Solo", slug="solo", path="a.zarr")
-    session.add(dataset)
+    dataset = await make_dataset(session, datasource=ds, name="Solo", slug="solo", path="a.zarr")
     await session.commit()
     await session.refresh(dataset)
     assert dataset.collection_id is None
@@ -57,14 +57,14 @@ async def test_dataset_can_join_a_collection(session):
     await session.commit()
     await session.refresh(collection)
 
-    dataset = Dataset(
-        datasource_id=ds.id,
+    dataset = await make_dataset(
+        session,
+        datasource=ds,
         name="Sample 1",
         slug="a-study-sample-1",
         path="a.zarr",
         collection_id=collection.id,
     )
-    session.add(dataset)
     await session.commit()
     await session.refresh(dataset)
 
@@ -90,14 +90,14 @@ async def test_deleting_collection_nulls_dataset_collection_id(session):
     await session.commit()
     await session.refresh(collection)
 
-    dataset = Dataset(
-        datasource_id=ds.id,
+    await make_dataset(
+        session,
+        datasource=ds,
         name="Survivor",
         slug="survivor",
         path="a.zarr",
         collection_id=collection.id,
     )
-    session.add(dataset)
     await session.commit()
 
     await session.delete(collection)

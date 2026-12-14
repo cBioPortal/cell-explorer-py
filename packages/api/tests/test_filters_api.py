@@ -8,8 +8,9 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 from cell_explorer_api.config import Settings
 from cell_explorer_api.db import create_engine
-from cell_explorer_api.db.models import Dataset, DatasetMetadata, Datasource, DatasourceType, utcnow
+from cell_explorer_api.db.models import Datasource, DatasourceType, utcnow
 from cell_explorer_api.main import create_app
+from factories import make_dataset
 
 API_KEY = "test-admin-key"
 AUTH = {"Authorization": f"Bearer {API_KEY}"}
@@ -32,11 +33,8 @@ async def app(seed_filters):
         session.add(ds)
         seed_filters(session)
         await session.flush()
-        d = Dataset(datasource_id=ds.id, name="d", slug="d", path="d.zarr", is_public=True)
-        session.add(d)
-        await session.flush()
-        session.add(DatasetMetadata(
-            dataset_id=d.id, n_obs=8, n_vars=3, zarr_version=3, obsm_keys=[],
+        await make_dataset(session, datasource=ds, slug="d", is_public=True, metadata=dict(
+            n_obs=8, n_vars=3, zarr_version=3, obsm_keys=[],
             obs_columns=list(FACTS), var_columns=[], layers=[], x_dtype="float32",
             x_encoding="array", fetched_at=utcnow(), status="ok", obs_facets=FACTS,
         ))

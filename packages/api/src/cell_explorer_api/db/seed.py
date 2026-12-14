@@ -10,6 +10,7 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 from cell_explorer_api.config import Settings
 from cell_explorer_api.db.models import Dataset, Datasource, DatasourceType, Filter
+from cell_explorer_api.services.dataset_stores import activate_store, add_store
 
 
 def _seed_filters():
@@ -77,6 +78,10 @@ async def seed(database_url: str) -> None:
         ]
         for ds in datasets:
             session.add(ds)
+        await session.flush()
+        for ds in datasets:
+            store = await add_store(session, ds, datasource_id=ds.datasource_id, path=ds.path)
+            await activate_store(session, ds, store)
 
         await session.commit()
 

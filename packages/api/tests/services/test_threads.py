@@ -9,7 +9,6 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 from cell_explorer_api.db.models import (
     ChatMessageRow,
     ChatThread,
-    Dataset,
     Datasource,
     DatasourceType,
 )
@@ -23,6 +22,7 @@ from cell_explorer_api.services.threads import (
     list_threads,
     load_thread,
 )
+from factories import make_dataset
 
 
 @dataclass
@@ -54,15 +54,15 @@ async def seeded_dataset(session):
     )
     session.add(ds)
     await session.flush()
-    dataset = Dataset(
-        datasource_id=ds.id,
+    dataset = await make_dataset(
+        session,
+        datasource=ds,
         name="Demo",
         slug="demo",
         path="demo.zarr",
         is_public=True,
         chat_enabled=True,
     )
-    session.add(dataset)
     await session.commit()
     await session.refresh(dataset)
     return dataset

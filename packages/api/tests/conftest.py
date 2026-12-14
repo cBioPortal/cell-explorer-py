@@ -11,7 +11,7 @@ import zarr
 from aiohttp import web
 from fastapi.testclient import TestClient
 
-# importlib import mode adds no path; test helpers (log_events) sit beside the tests.
+# importlib import mode adds no path; test helpers (log_events, factories) sit beside the tests.
 sys.path.insert(0, str(Path(__file__).parent))
 
 

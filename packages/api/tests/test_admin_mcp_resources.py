@@ -9,9 +9,10 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 from cell_explorer_api.auth.models import User
 from cell_explorer_api.config import Settings
-from cell_explorer_api.db.models import Collection, Dataset, Datasource, DatasourceType
+from cell_explorer_api.db.models import Collection, Datasource, DatasourceType
 from cell_explorer_api.main import create_app
 from cell_explorer_api.services import oauth_store as store
+from factories import make_dataset
 
 BASE = "https://ce.test"
 RES = "https://mcp.test/mcp"
@@ -126,10 +127,10 @@ async def test_admin_revoke_invalidates_issued_tokens(client, engine):
         col = Collection(name="Study", slug="study")
         db.add(col)
         await db.flush()
-        db.add(Dataset(
-            datasource_id=src.id, collection_id=col.id, name="exposed", slug="exposed",
-            path="exposed.zarr", is_public=False, required_roles=["r"], mcp_enabled=True,
-        ))
+        await make_dataset(
+            db, datasource=src, collection_id=col.id, slug="exposed",
+            is_public=False, required_roles=["r"], mcp_enabled=True,
+        )
         await db.commit()
         grant = await store.create_grant(
             db, user=User(sub="u1", email="u@x.org", name="U", roles=["r"]), client_id="c1", resource=RES

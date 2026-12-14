@@ -143,7 +143,7 @@ def test_delete_datasource(seeded_app):
 
 @pytest.mark.parametrize(
     ("slugs", "detail"),
-    [(("one",), "Datasource still has 1 dataset"), (("one", "two"), "Datasource still has 2 datasets")],
+    [(("one",), "Datasource still has 1 store"), (("one", "two"), "Datasource still has 2 stores")],
 )
 def test_delete_datasource_in_use_is_refused(seeded_app, slugs, detail):
     ds_id = seeded_app.state.test_datasource_id
@@ -555,24 +555,22 @@ def test_admin_dataset_includes_facet_columns(seeded_app):
 
     from sqlmodel import select
 
-    from cell_explorer_api.db.models import Dataset, DatasetMetadata
+    from factories import make_dataset
 
     async def _seed():
         async with AsyncSession(seeded_app.state.db_engine) as session:
             ds = (await session.exec(select(Datasource))).first()
-            d = Dataset(
-                datasource_id=ds.id, name="M", slug="m", path="m.zarr",
-                is_public=True, facet_columns={"cell_type": "author_cell_type"},
-            )
-            session.add(d)
-            await session.flush()
             facts = {"dtype": "categorical", "cardinality": 3, "values": ["a"]}
-            session.add(DatasetMetadata(
-                dataset_id=d.id, status="ok", n_obs=1, n_vars=1, zarr_version=3,
-                obsm_keys=[], obs_columns=[], var_columns=[], layers=[],
-                fetched_at=datetime.now(timezone.utc).replace(tzinfo=None),
-                obs_facets={"cell_type": facts, "author_cell_type": facts},
-            ))
+            await make_dataset(
+                session, datasource=ds, name="M", slug="m",
+                is_public=True, facet_columns={"cell_type": "author_cell_type"},
+                metadata=dict(
+                    status="ok", n_obs=1, n_vars=1, zarr_version=3,
+                    obsm_keys=[], obs_columns=[], var_columns=[], layers=[],
+                    fetched_at=datetime.now(timezone.utc).replace(tzinfo=None),
+                    obs_facets={"cell_type": facts, "author_cell_type": facts},
+                ),
+            )
             await session.commit()
 
     asyncio.run(_seed())

@@ -5,6 +5,7 @@ import json
 import logging
 import random
 import re
+import uuid
 
 import httpx
 import pytest
@@ -272,8 +273,11 @@ def authed(tmp_path, monkeypatch):
         db.add(src)
         db.flush()
         for slug, roles in (("priv", ["r2", "r1"]), ("adminonly", [])):
-            db.add(m.Dataset(datasource_id=src.id, name=slug, slug=slug, path=f"{slug}.zarr",
-                             is_public=False, required_roles=roles))
+            ds = m.Dataset(datasource_id=src.id, name=slug, slug=slug, path=f"{slug}.zarr",
+                           is_public=False, required_roles=roles)
+            db.add(ds)
+            db.flush()
+            db.add(m.DatasetStore(dataset_id=ds.id, datasource_id=src.id, path=ds.path, is_active=True))
         db.add(um.UserAccount(issuer=ISSUER, provider_sub="gone", name="G", email="g@example.org",
                               disabled_at=m.utcnow()))
         db.commit()
@@ -320,6 +324,14 @@ def test_dataset_and_denial_reason(authed):
     assert (anon["status"], anon["reason"]) == (401, "not signed in")
     assert (disabled_ds["status"], disabled_ds["reason"]) == (401, "account disabled")
     assert (disabled["status"], disabled["reason"]) == (403, "account disabled")
+
+
+def test_store_preview_denial_reason(authed):
+    client, settings, _ = authed
+    r = client.get(f"/api/datasets/priv?store={uuid.uuid4()}")
+    assert r.status_code == 403
+    (rec,) = _access(settings)
+    assert (rec["status"], rec["reason"]) == (403, "store preview requires admin")
 
 
 def test_unknown_dataset_records_requested_name(authed):

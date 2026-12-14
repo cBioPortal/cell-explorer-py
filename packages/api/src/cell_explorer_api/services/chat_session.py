@@ -20,9 +20,10 @@ import structlog
 from cell_explorer_api import request_context
 from cell_explorer_api.auth.models import User
 from cell_explorer_api.config import Settings
-from cell_explorer_api.db.models import Dataset, Datasource
+from cell_explorer_api.db.models import Dataset, DatasetStore, Datasource
 from cell_explorer_api.services.access import user_can_access
 from cell_explorer_api.services.access_report import needs_roles
+from cell_explorer_api.services.dataset_stores import ACTIVE_STORE_JOIN, store_fetch_url
 from cell_explorer_api.services.credentials import (
     CredentialError,
     credential_to_headers,
@@ -101,6 +102,22 @@ class ChatDisabledError(ChatSessionError):
     """Raised when chat is not enabled for the requested dataset."""
 
 
+async def _resolve_chat_target(
+    dataset_slug: str, db: AsyncSession
+) -> tuple[Dataset, DatasetStore, Datasource]:
+    """The dataset with its active store and that store's datasource."""
+    stmt = (
+        select(Dataset, DatasetStore, Datasource)
+        .join(DatasetStore, ACTIVE_STORE_JOIN)
+        .join(Datasource, Datasource.id == DatasetStore.datasource_id)
+        .where(Dataset.slug == dataset_slug)
+    )
+    row = (await db.exec(stmt)).first()
+    if row is None:
+        raise DatasetNotFoundError(f"dataset {dataset_slug!r} not found")
+    return row
+
+
 async def assert_chat_access(
     *,
     user: User,
@@ -116,18 +133,19 @@ async def assert_chat_access(
     Used by the cheap endpoints (/threads, /threads/{id}, DELETE) that
     need the same authorization but don't need a working LLM session.
 
-    Returns the resolved Dataset (with datasource attached) for use as
-    an FK target.
+    Returns the resolved Dataset for use as an FK target.
     """
-    stmt = select(Dataset, Datasource).join(Datasource).where(Dataset.slug == dataset_slug)
-    result = await db.exec(stmt)
-    row = result.first()
-    if row is None:
-        raise DatasetNotFoundError(f"dataset {dataset_slug!r} not found")
-    dataset, datasource = row
-    request_context.note_dataset(dataset.slug)
-    dataset.datasource = datasource
+    dataset, _store, _datasource = await _gated_chat_target(
+        user=user, dataset_slug=dataset_slug, db=db
+    )
+    return dataset
 
+
+async def _gated_chat_target(
+    *, user: User, dataset_slug: str, db: AsyncSession
+) -> tuple[Dataset, DatasetStore, Datasource]:
+    dataset, store, datasource = await _resolve_chat_target(dataset_slug, db)
+    request_context.note_dataset(dataset.slug)
     if not user_can_access(dataset, user=user):
         request_context.note_denial(f"private: {needs_roles(dataset)}")
         roles = ", ".join(dataset.required_roles) if dataset.required_roles else "(none)"
@@ -140,7 +158,7 @@ async def assert_chat_access(
             f"chat is not enabled for dataset {dataset_slug!r}"
         )
 
-    return dataset
+    return dataset, store, datasource
 
 
 async def make_chat_agent(
@@ -156,26 +174,26 @@ async def make_chat_agent(
     agent_config = agent_config or AgentConfig()
 
     # 1, 2, 2.5: dataset lookup + access check + chat-enabled gate
-    dataset = await assert_chat_access(user=user, dataset_slug=dataset_slug, db=db)
-    datasource = dataset.datasource
-    assert datasource is not None  # assert_chat_access attaches it
+    dataset, store, datasource = await _gated_chat_target(
+        user=user, dataset_slug=dataset_slug, db=db
+    )
 
     # 3. Mint credentials (private only) and compute URL + headers.
     # Server-side fetches must use fetch_base_url (internal_base_url || base_url)
     # because the API and the client may have different network views of the
     # datasource (docker-compose: container-network hostname vs host-port URL).
-    # The credential token (if any) is signed for the dataset path, not the URL,
+    # The credential token (if any) is signed for the store path, not the URL,
     # so the same token works regardless of which URL fetches it.
     if dataset.is_public:
-        url = f"{datasource.fetch_base_url}/{dataset.path}"
+        url = store_fetch_url(datasource, store)
         headers: dict[str, str] = {}
     else:
         try:
-            credential = mint_credentials(datasource, dataset.path)
+            credential = mint_credentials(datasource, store.path)
             headers = credential_to_headers(credential)
         except CredentialError as exc:
             raise CredentialMintError(str(exc)) from exc
-        url = f"{datasource.fetch_base_url}/{dataset.path}"
+        url = store_fetch_url(datasource, store)
 
     # 4. Open the zarr stack
     try:
@@ -185,7 +203,7 @@ async def make_chat_agent(
     except Exception as exc:
         log.warning(
             "dataset.open_failed",
-            ds=dataset.slug, path=dataset.path, error=f"{type(exc).__name__}: {exc}"[:500],
+            ds=dataset.slug, path=store.path, error=f"{type(exc).__name__}: {exc}"[:500],
         )
         raise ZarrUnreachableError(str(exc)) from exc
 

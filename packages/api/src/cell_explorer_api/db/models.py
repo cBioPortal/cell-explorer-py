@@ -4,7 +4,7 @@ import enum
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import Index, Text, UniqueConstraint
+from sqlalchemy import Index, Text, UniqueConstraint, text
 from sqlmodel import Field, JSON, Relationship, SQLModel, Column
 
 
@@ -79,6 +79,36 @@ class Collection(SQLModel, table=True):
     datasets: list["Dataset"] = Relationship(back_populates="collection")
 
 
+class DatasetStore(SQLModel, table=True):
+    """One converted copy of a dataset; exactly one per dataset is active."""
+
+    __tablename__ = "dataset_stores"
+    __table_args__ = (
+        UniqueConstraint("dataset_id", "datasource_id", "path", name="uq_dataset_stores_location"),
+        Index(
+            "uq_dataset_stores_one_active",
+            "dataset_id",
+            unique=True,
+            sqlite_where=text("is_active"),
+            postgresql_where=text("is_active"),
+        ),
+    )
+
+    id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
+    dataset_id: uuid.UUID = Field(foreign_key="datasets.id", index=True, ondelete="CASCADE")
+    datasource_id: uuid.UUID = Field(foreign_key="datasources.id")
+    path: str
+    label: str | None = None
+    is_active: bool = Field(default=False)
+    # Unused until a later phase.
+    descriptor_overrides: dict = Field(
+        default_factory=dict,
+        sa_column=Column(JSON, nullable=False, server_default="{}"),
+    )
+    created_at: datetime = Field(default_factory=utcnow)
+    updated_at: datetime = Field(default_factory=utcnow)
+
+
 class Dataset(SQLModel, table=True):
     """A single zarr dataset within a datasource."""
 
@@ -117,26 +147,19 @@ class Dataset(SQLModel, table=True):
     datasource: Datasource | None = Relationship(back_populates="datasets")
     collection: Collection | None = Relationship(back_populates="datasets")
 
-    @property
-    def url(self) -> str | None:
-        """Construct the full dataset URL from datasource base_url + path."""
-        if self.datasource is None:
-            return None
-        return f"{self.datasource.base_url}/{self.path}"
 
-
-class DatasetMetadata(SQLModel, table=True):
-    """Harvested zarr store facts for one dataset.
+class DatasetStoreMetadata(SQLModel, table=True):
+    """Harvested zarr store facts for one dataset store.
 
     Value columns hold the last *successful* harvest; the bookkeeping columns
     describe the last *attempt*. A failed harvest therefore records the failure
     without blanking counts already shown in the catalog.
     """
 
-    __tablename__ = "dataset_metadata"
+    __tablename__ = "dataset_store_metadata"
 
-    dataset_id: uuid.UUID = Field(
-        foreign_key="datasets.id", primary_key=True, ondelete="CASCADE"
+    store_id: uuid.UUID = Field(
+        foreign_key="dataset_stores.id", primary_key=True, ondelete="CASCADE"
     )
 
     # --- last successful harvest ---
@@ -144,6 +167,11 @@ class DatasetMetadata(SQLModel, table=True):
     n_vars: int | None = Field(default=None)
     zarr_version: int | None = Field(default=None)
     obsm_keys: list[str] = Field(default_factory=list, sa_column=Column(JSON))
+    # obsm key -> number of columns in that embedding.
+    obsm_ncols: dict = Field(
+        default_factory=dict,
+        sa_column=Column(JSON, nullable=False, server_default="{}"),
+    )
     obs_columns: list[str] = Field(default_factory=list, sa_column=Column(JSON))
     var_columns: list[str] = Field(default_factory=list, sa_column=Column(JSON))
     # Facet-relevant facts per obs column, keyed by the column's REAL name.

@@ -12,9 +12,10 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 from cell_explorer_api.auth.models import User
 from cell_explorer_api.auth.optional import optional_auth
 from cell_explorer_api.config import Settings
-from cell_explorer_api.db.models import Collection, Dataset, Datasource, DatasourceType
+from cell_explorer_api.db.models import Collection, Datasource, DatasourceType
 from cell_explorer_api.main import create_app
 from cell_explorer_api.services import oauth_store as store
+from factories import make_dataset
 
 BASE = "https://ce.test"
 RES = "https://mcp.test/mcp"
@@ -49,10 +50,10 @@ async def world(engine, monkeypatch):
             col = Collection(name=f"{slug} study", slug=f"{slug}-study")
             db.add(col)
             await db.flush()
-            db.add(Dataset(
-                datasource_id=src.id, collection_id=col.id, name=slug, slug=slug,
-                path=f"{slug}.zarr", is_public=False, required_roles=["r"], mcp_enabled=flag,
-            ))
+            await make_dataset(
+                db, datasource=src, collection_id=col.id, slug=slug,
+                is_public=False, required_roles=["r"], mcp_enabled=flag,
+            )
         await db.commit()
         user = User(sub="u1", email="u@example.org", name="U", roles=["r", "admin"])
         grant = await store.create_grant(db, user=user, client_id="c1", resource=RES)

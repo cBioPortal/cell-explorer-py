@@ -8,8 +8,9 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 from cell_explorer_api.config import Settings
 from cell_explorer_api.db import create_engine
-from cell_explorer_api.db.models import Dataset, DatasetMetadata, Datasource, DatasourceType
+from cell_explorer_api.db.models import Dataset, Datasource, DatasourceType
 from cell_explorer_api.main import create_app
+from factories import make_dataset
 
 API_KEY = "test-admin-key"
 AUTH_HEADER = {"Authorization": f"Bearer {API_KEY}"}
@@ -32,12 +33,8 @@ async def seeded_app(app, seed_filters):
         seed_filters(session)
         await session.flush()
         for slug in ("a", "b"):
-            d = Dataset(datasource_id=ds.id, name=slug, slug=slug,
-                        path=f"{slug}.zarr", is_public=True)
-            session.add(d)
-            await session.flush()
-            session.add(DatasetMetadata(
-                dataset_id=d.id, status="ok",
+            await make_dataset(session, datasource=ds, slug=slug, is_public=True, metadata=dict(
+                status="ok",
                 obs_facets={
                     "tissue": {"dtype": "categorical", "cardinality": 3, "values": []},
                     "seurat_clusters": {"dtype": "categorical", "cardinality": 9, "values": []},
