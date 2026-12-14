@@ -1,7 +1,7 @@
 """add dataset stores
 
 Revision ID: f4a8c2d6b1e9
-Revises: e3a9c7f1b2d4
+Revises: a7c3e5d9b1f2
 Create Date: 2026-12-13 10:00:00.000000
 
 """
@@ -15,7 +15,7 @@ import sqlalchemy as sa
 
 # revision identifiers, used by Alembic.
 revision: str = 'f4a8c2d6b1e9'
-down_revision: Union[str, Sequence[str], None] = 'e3a9c7f1b2d4'
+down_revision: Union[str, Sequence[str], None] = 'a7c3e5d9b1f2'
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

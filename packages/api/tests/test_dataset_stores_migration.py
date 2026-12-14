@@ -8,7 +8,7 @@ import uuid
 from pathlib import Path
 
 API_ROOT = Path(__file__).resolve().parents[1]
-PREVIOUS_HEAD = "e3a9c7f1b2d4"
+PREVIOUS_HEAD = "a7c3e5d9b1f2"
 STORES_REVISION = "f4a8c2d6b1e9"
 
 
