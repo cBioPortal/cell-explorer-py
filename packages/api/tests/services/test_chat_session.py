@@ -439,10 +439,11 @@ async def test_dataset_open_failure_logged(caplog):
 
     from cell_explorer_api.services.chat_session import ZarrUnreachableError
 
+    # The dataset's path is a stale mirror; the log names the active store's.
     dataset = MagicMock(slug="pbmc3k", is_public=True, required_roles=[],
-                        chat_enabled=True, path="pbmc3k.zarr")
+                        chat_enabled=True, path="stale-mirror.zarr")
     datasource = MagicMock(fetch_base_url="https://example.com")
-    db = await _mk_db_session(_make_db_row(dataset, datasource))
+    db = await _mk_db_session((dataset, MagicMock(path="pbmc3k.zarr"), datasource))
 
     with patch("cell_explorer_api.services.chat_session.ZarrStore") as MockZS, \
          caplog.at_level(logging.WARNING):

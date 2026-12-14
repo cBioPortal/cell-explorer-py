@@ -142,7 +142,7 @@ async def harvest_and_store(
     outcome = await harvest_store_metadata(dataset, store, datasource)
     ms = round((time.monotonic() - started) * 1000)
     if outcome.status == "ok":
-        log.info("harvest.ok", ds=dataset.slug, ms=ms)
+        log.info("harvest.ok", ds=dataset.slug, store=store.path, ms=ms)
     else:
-        log.warning("harvest.failed", ds=dataset.slug, error=outcome.error)
+        log.warning("harvest.failed", ds=dataset.slug, store=store.path, error=outcome.error)
     return await store_harvest_result(db, store.id, outcome)

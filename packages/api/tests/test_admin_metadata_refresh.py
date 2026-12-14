@@ -183,6 +183,8 @@ async def test_harvest_result_logged(seeded_app, caplog):
     ok = [e for e in log_events(caplog) if e["event"] == "harvest.ok"]
     failed = [e for e in log_events(caplog) if e["event"] == "harvest.failed"]
     assert [e["ds"] for e in ok] == ["good"]
+    assert [e["store"] for e in ok] == ["tiny_v3.zarr"]
+    assert [e["store"] for e in failed] == ["does_not_exist.zarr"]
     assert isinstance(ok[0]["ms"], int)
     assert ok[0]["level"] == "info"
     assert [e["ds"] for e in failed] == ["broken"]
