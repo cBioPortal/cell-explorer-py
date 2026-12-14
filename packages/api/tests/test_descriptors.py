@@ -102,3 +102,58 @@ async def test_detect_zero_genes(zarr_server, monkeypatch):
     result = await detect_descriptors(store, ad_store)
     assert result["x_value_type"] == "unknown"
     assert result["gene_id_type"] == "unknown"
+
+
+class _FakeX:
+    shape = (12_000_000, 50)
+    chunks = (12_000_000, 1)
+
+    def __init__(self, columns):
+        self.columns = columns
+        self.reads = []
+
+    async def getitem(self, sel):
+        rows, col = sel
+        self.reads.append((rows, col))
+        return np.asarray(self.columns.get(col, np.ones(1)), dtype="float32")
+
+
+class _FakeStore:
+    def __init__(self, x):
+        self.x = x
+
+    async def get_group(self, path):
+        raise KeyError(path)
+
+    async def get_array(self, path):
+        return self.x
+
+
+class _FakeAnnData:
+    n_obs, n_vars = 12_000_000, 50
+
+
+@pytest.mark.asyncio
+async def test_dense_sample_is_bounded():
+    x = _FakeX({})
+    await descriptors._sample_x(_FakeStore(x), _FakeAnnData())
+    assert len(x.reads) == 4
+    assert {r[0] for r in x.reads} == {slice(0, 100_000)}
+    assert len({r[1] for r in x.reads}) == 4
+
+
+@pytest.mark.asyncio
+async def test_dense_columns_combined():
+    x = _FakeX({0: [1, 2, 3]})
+    cols = {int(c) for c in descriptors._evenly_spaced(50, 4)}
+    x.columns = {c: [1, 2, 3] for c in cols}
+    x.columns[min(cols)] = [-0.5, 1.5]
+    result = await detect_descriptors(_FakeStore(x), _FakeAnnData())
+    assert result["x_value_type"] == "scaled"
+
+
+def test_combined_stats_match_concatenated_sample():
+    parts = [np.array([0, 3.0]), np.array([0, 0.5]), np.array([0, 40.0])]
+    stats = [descriptors._value_stats(p) for p in parts]
+    assert descriptors._type_from_stats(stats) == classify_values(np.concatenate(parts)) == "normalized"
+    assert descriptors._type_from_stats([descriptors._value_stats(np.zeros(3))] * 2) == "unknown"

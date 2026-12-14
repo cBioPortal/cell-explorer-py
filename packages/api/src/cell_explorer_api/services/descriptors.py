@@ -44,23 +44,41 @@ _ENSEMBL_RE = re.compile(r"^ENS[A-Z]*G\d{11}(\.\d+)?$")
 _SYMBOL_RE = re.compile(r"^[A-Za-z][A-Za-z0-9._-]*$")
 _LOG_MAX = 30.0
 _SPARSE_SAMPLE = 100_000
-_DENSE_COLUMNS = 8
+_DENSE_COLUMNS = 4
+_DENSE_ROWS = 100_000
 _ID_SAMPLE = 2_000
+
+
+def _value_stats(values: np.ndarray) -> tuple[bool, bool, bool, float]:
+    """(any_nonzero, has_negative, all_integral, max) of a sample, NaN ignored."""
+    v = np.asarray(values).ravel()
+    v = v[~np.isnan(v)]
+    if v.size == 0:
+        return False, False, True, float("-inf")
+    return (
+        bool(np.any(v != 0)),
+        bool(np.any(v < 0)),
+        bool(np.all(v == np.floor(v))),
+        float(v.max()),
+    )
+
+
+def _type_from_stats(stats: Sequence[tuple[bool, bool, bool, float]]) -> str:
+    """The value-type rule over per-sample stats; same as one concatenated sample."""
+    if not any(s[0] for s in stats):
+        return "unknown"
+    if any(s[1] for s in stats):
+        return "scaled"
+    if all(s[2] for s in stats):
+        return "raw_counts"
+    if max(s[3] for s in stats) <= _LOG_MAX:
+        return "log_normalized"
+    return "normalized"
 
 
 def classify_values(values: np.ndarray) -> str:
     """Value type of a 1-D sample of X values. NaN is ignored."""
-    v = np.asarray(values, dtype="float64").ravel()
-    v = v[~np.isnan(v)]
-    if v.size == 0 or not np.any(v != 0):
-        return "unknown"
-    if np.any(v < 0):
-        return "scaled"
-    if np.all(v == np.floor(v)):
-        return "raw_counts"
-    if v.max() <= _LOG_MAX:
-        return "log_normalized"
-    return "normalized"
+    return _type_from_stats([_value_stats(values)])
 
 
 def pick_gene_symbol_column(var_columns: Sequence[str]) -> str | None:
@@ -87,10 +105,10 @@ def _evenly_spaced(n: int, limit: int) -> np.ndarray:
     return np.unique(np.linspace(0, n - 1, limit).astype(int))
 
 
-async def _sample_x(zarr_store: ZarrStore, anndata: AnnDataStore) -> np.ndarray:
-    """A bounded 1-D sample of X values (sparse data array or a few dense columns)."""
+async def _sample_x(zarr_store: ZarrStore, anndata: AnnDataStore) -> list[np.ndarray]:
+    """Bounded 1-D samples of X values: the sparse data array, or a few dense columns."""
     if anndata.n_vars == 0 or anndata.n_obs == 0:
-        return np.empty(0)
+        return []
     try:
         x_group = await zarr_store.get_group("X")
         encoding = dict(x_group.attrs).get("encoding-type")
@@ -99,14 +117,13 @@ async def _sample_x(zarr_store: ZarrStore, anndata: AnnDataStore) -> np.ndarray:
     if encoding in ("csr_matrix", "csc_matrix"):
         data = await zarr_store.get_array("X/data")
         n = min(int(data.shape[0]), _SPARSE_SAMPLE)
-        return np.asarray(await data.getitem(slice(0, n)))
+        return [np.asarray(await data.getitem(slice(0, n)))]
     arr = await zarr_store.get_array("X")
-    rows = min(anndata.n_obs, int(arr.chunks[0]) if arr.chunks else anndata.n_obs)
-    parts = [
+    rows = min(anndata.n_obs, int(arr.chunks[0]) if arr.chunks else anndata.n_obs, _DENSE_ROWS)
+    return [
         np.asarray(await arr.getitem((slice(0, rows), int(col)))).ravel()
         for col in _evenly_spaced(anndata.n_vars, _DENSE_COLUMNS)
     ]
-    return np.concatenate(parts)
 
 
 async def _read_strings(zarr_store: ZarrStore, path: str, limit: int) -> list[str]:
@@ -164,7 +181,8 @@ async def detect_descriptors(
     """All four descriptors; a failed read yields that descriptor's unknown/None."""
 
     async def x_value_type() -> str:
-        return classify_values(await _sample_x(zarr_store, anndata))
+        samples = await _sample_x(zarr_store, anndata)
+        return _type_from_stats([_value_stats(sample) for sample in samples])
 
     async def gene_symbol_column() -> str | None:
         return pick_gene_symbol_column(anndata.var_columns)
