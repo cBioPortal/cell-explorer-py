@@ -142,6 +142,7 @@ async def dataset_info(ds: OpenDataset, entry: dict[str, Any]) -> dict[str, Any]
         "n_cells": ds.n_obs,
         "n_genes": ds.n_vars,
         "gene_symbol_column": await ds.symbol_column(),
+        "x_value_type": (metadata.get("descriptors") or {}).get("x_value_type", "unknown"),
         "obs_columns": obs_columns,
         "var_columns": ds.anndata.var_columns,
         "embeddings": ds.anndata.obsm_keys,

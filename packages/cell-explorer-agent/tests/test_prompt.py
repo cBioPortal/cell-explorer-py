@@ -182,3 +182,25 @@ def test_format_view_state_block_is_compact():
     assert block is not None
     # Compact JSON has no newlines inside the object literal
     assert '{"a":' in block or '{"a": ' not in block
+
+
+async def test_system_prompt_states_expression_value_type(fake_zarr):
+    for value, gloss in [
+        ("raw_counts", "integer counts"),
+        ("log_normalized", "log-normalised"),
+        ("normalized", "not log-transformed"),
+        ("scaled", "z-scores"),
+    ]:
+        ctx = await build_dataset_context(
+            fake_zarr, slug="demo", name="Demo", description="", x_value_type=value
+        )
+        assert ctx.x_value_type == value
+        sys = build_system_prompt(ctx)
+        assert f"Expression values: {value}" in sys
+        assert gloss in sys
+
+
+async def test_system_prompt_omits_unknown_value_type(fake_zarr):
+    ctx = await build_dataset_context(fake_zarr, slug="demo", name="Demo", description="")
+    assert ctx.x_value_type == "unknown"
+    assert "Expression values" not in build_system_prompt(ctx)

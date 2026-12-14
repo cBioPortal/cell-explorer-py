@@ -24,7 +24,7 @@ def _make_db_row(dataset=None, datasource=None):
     """Produce a (dataset, active store, datasource) tuple."""
     if dataset is None:
         return None
-    return (dataset, MagicMock(path=dataset.path), datasource)
+    return (dataset, MagicMock(id=dataset.slug, path=dataset.path, descriptor_overrides={}), datasource)
 
 
 async def _mk_db_session(row):
@@ -33,6 +33,7 @@ async def _mk_db_session(row):
     result.first.return_value = row
     db = MagicMock()
     db.exec = AsyncMock(return_value=result)
+    db.get = AsyncMock(return_value=None)  # no harvested metadata row
     return db
 
 

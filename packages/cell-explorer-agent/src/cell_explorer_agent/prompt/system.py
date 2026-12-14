@@ -11,6 +11,13 @@ from typing import Any
 
 from cell_explorer_agent.prompt.dataset_context import DatasetContext
 
+_X_VALUE_GLOSS = {
+    "raw_counts": "integer counts, not normalised",
+    "log_normalized": "log-normalised",
+    "normalized": "normalised, not log-transformed",
+    "scaled": "scaled (z-scores; negative values are below the gene's mean)",
+}
+
 
 def build_system_prompt(ctx: DatasetContext, max_tool_calls: int | None = None) -> str:
     lines: list[str] = []
@@ -31,6 +38,8 @@ def build_system_prompt(ctx: DatasetContext, max_tool_calls: int | None = None) 
         lines.append("=== end curator notes ===")
         lines.append("")
     lines.append(f"Shape: {ctx.n_obs} cells × {ctx.n_var} genes.")
+    if ctx.x_value_type in _X_VALUE_GLOSS:
+        lines.append(f"Expression values: {ctx.x_value_type} ({_X_VALUE_GLOSS[ctx.x_value_type]}).")
     lines.append("")
     lines.append("Obs columns:")
     for c in ctx.obs_columns:

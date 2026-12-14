@@ -15,7 +15,7 @@ from cell_explorer_api.services.facets import (
     column_facts,
     resolve_dataset_facets,
 )
-from cell_explorer_api.services.zarr_adapter import GENE_SYMBOL_COLUMNS
+from cell_explorer_api.services.descriptors import pick_gene_symbol_column
 
 logger = logging.getLogger(__name__)
 
@@ -169,10 +169,9 @@ async def load_gene_names(
         anndata = await AnnDataStore.open(zarr_store)
         var = await anndata.var()
         names = {str(v) for v in var.index}
-        for column in GENE_SYMBOL_COLUMNS:
-            if column in var.columns:
-                names.update(str(v) for v in var[column].values)
-                break
+        column = pick_gene_symbol_column(list(var.columns))
+        if column is not None:
+            names.update(str(v) for v in var[column].values)
         return names
     except Exception as exc:
         logger.warning("could not load gene names for %s: %s", dataset.slug, exc)

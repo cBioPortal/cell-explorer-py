@@ -102,7 +102,9 @@ async def pbmc(fixture_server):
 @pytest_asyncio.fixture(loop_scope="session")
 async def generated(fixture_server):
     """Opened fresh per test so its obs-column cache starts empty."""
-    return await open_dataset("generated", f"{fixture_server}/generated/generated.zarr")
+    ds = await open_dataset("generated", f"{fixture_server}/generated/generated.zarr")
+    ds.use_symbol_column("feature_name")  # as the catalog's descriptors would say
+    return ds
 
 
 @pytest.fixture(scope="session")

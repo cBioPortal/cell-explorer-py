@@ -148,3 +148,26 @@ async def test_tool_descriptions_point_to_the_page_url(client):
     tools = {t.name: " ".join(t.description.split()) for t in await client.list_tools()}
     for name in ("list_datasets", "get_dataset_info", "list_collections"):
         assert "Cell Explorer page (url)" in tools[name], name
+
+
+@pytest.mark.parametrize(
+    "metadata, column",
+    [
+        ({"descriptors": {"gene_symbol_column": "feature_name"}}, "feature_name"),
+        ({"descriptors": {"gene_symbol_column": None}}, None),
+        ({}, None),
+        (None, None),
+    ],
+)
+async def test_open_names_genes_by_the_catalogs_descriptor(generated, monkeypatch, metadata, column):
+    async def entry(slug):
+        return {"url": "unused", "is_public": True, "metadata": metadata}
+
+    class _Cache:
+        async def get(self, slug, url, **kwargs):
+            return generated
+
+    monkeypatch.setattr(server, "_dataset_entry", entry)
+    monkeypatch.setattr(server, "cache", _Cache())
+    ds, _ = await server._open("generated")
+    assert await ds.symbol_column() == column

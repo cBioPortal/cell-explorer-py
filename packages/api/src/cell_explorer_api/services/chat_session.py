@@ -20,9 +20,10 @@ import structlog
 from cell_explorer_api import request_context
 from cell_explorer_api.auth.models import User
 from cell_explorer_api.config import Settings
-from cell_explorer_api.db.models import Dataset, DatasetStore, Datasource
+from cell_explorer_api.db.models import Dataset, DatasetStore, DatasetStoreMetadata, Datasource
 from cell_explorer_api.services.access import user_can_access
 from cell_explorer_api.services.access_report import needs_roles
+from cell_explorer_api.services.descriptors import effective_descriptors
 from cell_explorer_api.services.dataset_stores import ACTIVE_STORE_JOIN, store_fetch_url
 from cell_explorer_api.services.credentials import (
     CredentialError,
@@ -49,14 +50,20 @@ from zarr_access import AnnDataStore, StrataStore, ZarrStore
 # dev). Stale entries accumulate on edits but the leak is bounded by edit
 # frequency and dataset count.
 #
+# A metadata refresh changes the stored descriptors without bumping
+# updated_at, so the key also carries the store id and the effective
+# x_value_type (the only descriptor that reaches the context).
+#
 # See issue #101.
-_dataset_ctx_cache: dict[tuple[str, datetime], DatasetContext] = {}
+_dataset_ctx_cache: dict[tuple, DatasetContext] = {}
 
 
 async def _build_dataset_context_cached(
     adapter: AnnDataZarrAccess,
     *,
     dataset: Dataset,
+    store_id: object = None,
+    x_value_type: str = "unknown",
 ) -> DatasetContext:
     """Cached wrapper around build_dataset_context.
 
@@ -66,7 +73,7 @@ async def _build_dataset_context_cached(
     DatasetContext means subsequent requests for the same Dataset row pay
     only the cost of opening the zarr store, not the per-column reads.
     """
-    key = (dataset.slug, dataset.updated_at)
+    key = (dataset.slug, dataset.updated_at, store_id, x_value_type)
     if key not in _dataset_ctx_cache:
         _dataset_ctx_cache[key] = await build_dataset_context(
             adapter,
@@ -74,6 +81,7 @@ async def _build_dataset_context_cached(
             name=dataset.name,
             description=dataset.description or "",
             prompt_addendum=dataset.prompt_addendum,
+            x_value_type=x_value_type,
         )
     return _dataset_ctx_cache[key]
 
@@ -207,11 +215,24 @@ async def make_chat_agent(
         )
         raise ZarrUnreachableError(str(exc)) from exc
 
-    adapter = AnnDataZarrAccess(anndata, zarr_store=zarr_store)
+    meta = await db.get(DatasetStoreMetadata, store.id)
+    descriptors = effective_descriptors(
+        meta.descriptors if meta else None, store.descriptor_overrides or {}
+    )
+    adapter = AnnDataZarrAccess(
+        anndata,
+        zarr_store=zarr_store,
+        gene_symbol_column=descriptors["gene_symbol_column"],
+    )
     strata_adapter = StrataZarrAccess(strata_store)
 
-    # 5. Build DatasetContext + tool catalog (ctx is cached per (slug, updated_at))
-    ctx = await _build_dataset_context_cached(adapter, dataset=dataset)
+    # 5. Build DatasetContext + tool catalog (ctx is cached per slug, updated_at, store, value type)
+    ctx = await _build_dataset_context_cached(
+        adapter,
+        dataset=dataset,
+        store_id=store.id,
+        x_value_type=descriptors["x_value_type"],
+    )
     # Only register the strata-powered tool if the dataset has coarse tables.
     # Empty -> pass None so the LLM only sees the X-scan compare_groups.
     strata_for_catalog = strata_adapter if strata_adapter.coarse_slugs() else None

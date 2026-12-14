@@ -24,6 +24,7 @@ class DatasetContext:
     obs_columns: list[ObsColumnInfo]
     embedding_keys: list[str]
     prompt_addendum: str | None = None
+    x_value_type: str = "unknown"
 
 
 async def build_dataset_context(
@@ -33,6 +34,7 @@ async def build_dataset_context(
     name: str,
     description: str,
     prompt_addendum: str | None = None,
+    x_value_type: str = "unknown",
 ) -> DatasetContext:
     n_obs, n_var = await z.shape()
     obs = await z.obs_columns()
@@ -54,4 +56,5 @@ async def build_dataset_context(
         ],
         embedding_keys=list(emb),
         prompt_addendum=prompt_addendum,
+        x_value_type=x_value_type,
     )

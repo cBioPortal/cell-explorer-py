@@ -12,22 +12,6 @@ import zarr
 from zarr_access import AnnDataStore, StrataStore, ZarrStore
 from zarr_access.strata_store import CoarseStrataTable
 
-# Var columns that hold human-readable gene symbols, in priority order. Matches
-# the API's chat adapter and the frontend, so all three name genes the same way
-# (e.g. SPECTRUM indexes var by Ensembl ID and keeps symbols in feature_name).
-GENE_SYMBOL_COLUMNS: tuple[str, ...] = (
-    "feature_name",
-    "gene_symbol",
-    "GeneSymbol",
-    "gene_symbols",
-    "var_name",
-    "gene_name",
-    "gene_short_name",
-    "symbol",
-    "name",
-    "gene",
-)
-
 DEFAULT_MAX_DATASETS = 8
 
 
@@ -41,6 +25,8 @@ class OpenDataset:
     anndata: AnnDataStore
     strata: StrataStore
     _lock: asyncio.Lock = field(default_factory=asyncio.Lock, init=False)
+    # Var column holding gene symbols (from the catalog's descriptors); None = the var index.
+    _configured_symbol_column: str | None = field(default=None, init=False)
     _symbols: list[str] | None = field(default=None, init=False)
     _var_ids: list[str] | None = field(default=None, init=False)
     _symbol_column: str | None = field(default=None, init=False)
@@ -57,12 +43,22 @@ class OpenDataset:
     def n_vars(self) -> int:
         return self.anndata.n_vars
 
+    def use_symbol_column(self, column: str | None) -> None:
+        """Name genes by this var column (None = var index), rebuilding the lookup on change."""
+        if column == self._configured_symbol_column:
+            return
+        self._configured_symbol_column = column
+        self._symbols = None
+        self._symbol_column = None
+        self._gene_lookup = None
+        self._shared_symbols = {}
+
     async def _ensure_genes(self) -> None:
         async with self._lock:
             if self._gene_lookup is not None:
                 return
             var_df = await self.anndata.var()
-            symbol_column = next((c for c in GENE_SYMBOL_COLUMNS if c in var_df.columns), None)
+            symbol_column = self._configured_symbol_column
             ids = [str(v) for v in var_df.index]
             symbols = [str(v) for v in var_df[symbol_column].values] if symbol_column else ids
             # Exact symbol, then exact ID, then case-insensitive forms; the
