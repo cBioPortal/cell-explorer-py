@@ -103,15 +103,83 @@ def test_migration_moves_metadata_to_active_store(tmp_path):
     rows = conn.execute(
         "SELECT store_id, n_obs, obsm_keys, obsm_ncols FROM dataset_store_metadata"
     ).fetchall()
-    tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    old_rows = conn.execute("SELECT dataset_id, n_obs FROM dataset_metadata").fetchall()
     conn.close()
     assert rows == [(store_id, 42, '["X_umap"]', "{}")]
-    assert "dataset_metadata" not in tables
+    # Expand/contract: the old table stays for replicas still on the previous image.
+    assert old_rows == [(dataset_id, 42)]
+
+
+def test_downgrade_refreshes_old_metadata_from_active_stores(tmp_path):
+    db = tmp_path / "d.db"
+    url = f"sqlite+aiosqlite:///{db}"
+    _alembic(url, PREVIOUS_HEAD)
+
+    datasource_id = uuid.uuid4().hex
+    kept, created_after = uuid.uuid4().hex, uuid.uuid4().hex
+    conn = sqlite3.connect(db)
+    conn.execute(
+        "INSERT INTO datasources (id, name, type, base_url, created_at, updated_at) "
+        "VALUES (?, 'CDN', 's3_cloudfront', 'https://x.test', datetime('now'), datetime('now'))",
+        (datasource_id,),
+    )
+    conn.execute(
+        "INSERT INTO datasets (id, datasource_id, name, slug, path, is_public, "
+        "required_roles, chat_enabled, anonymous_chat, mcp_enabled, facet_columns, "
+        "created_at, updated_at) VALUES (?, ?, 'k', 'k', 'k.zarr', 0, '[]', 0, 0, 0, '{}', "
+        "datetime('now'), datetime('now'))",
+        (kept, datasource_id),
+    )
+    conn.execute(
+        "INSERT INTO dataset_metadata (dataset_id, n_obs, obsm_keys, obs_columns, "
+        "var_columns, obs_facets, layers, last_attempt_at, status) "
+        "VALUES (?, 42, '[]', '[]', '[]', '{}', '[]', datetime('now'), 'ok')",
+        (kept,),
+    )
+    conn.commit()
+    conn.close()
+
+    _alembic(url, "head")
+    # After the upgrade: the kept dataset switches to a new store with new
+    # metadata, and a dataset is created that the old table never saw.
+    conn = sqlite3.connect(db)
+    conn.execute("PRAGMA foreign_keys = ON")
+    conn.execute("UPDATE dataset_stores SET is_active = 0 WHERE dataset_id = ?", (kept,))
+    for dataset_id, n_obs in ((kept, 52), (created_after, 7)):
+        if dataset_id == created_after:
+            conn.execute(
+                "INSERT INTO datasets (id, datasource_id, name, slug, path, is_public, "
+                "required_roles, chat_enabled, anonymous_chat, mcp_enabled, facet_columns, "
+                "created_at, updated_at) VALUES (?, ?, 'n', 'n', 'n.zarr', 0, '[]', 0, 0, 0, "
+                "'{}', datetime('now'), datetime('now'))",
+                (created_after, datasource_id),
+            )
+        store_id = uuid.uuid4().hex
+        conn.execute(
+            "INSERT INTO dataset_stores (id, dataset_id, datasource_id, path, is_active, "
+            "descriptor_overrides, created_at, updated_at) "
+            "VALUES (?, ?, ?, ?, 1, '{}', datetime('now'), datetime('now'))",
+            (store_id, dataset_id, datasource_id, f"{dataset_id}-v2.zarr"),
+        )
+        conn.execute(
+            "INSERT INTO dataset_store_metadata (store_id, n_obs, last_attempt_at, status) "
+            "VALUES (?, ?, datetime('now'), 'ok')",
+            (store_id, n_obs),
+        )
+    conn.commit()
+    conn.close()
 
     _alembic(url, STORES_REVISION, command="downgrade")
     conn = sqlite3.connect(db)
-    rows = conn.execute("SELECT dataset_id, n_obs FROM dataset_metadata").fetchall()
+    rows = dict(conn.execute("SELECT dataset_id, n_obs FROM dataset_metadata").fetchall())
     tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
     conn.close()
-    assert rows == [(dataset_id, 42)]
+    assert rows == {kept: 52, created_after: 7}
     assert "dataset_store_metadata" not in tables
+
+    # And back up again.
+    _alembic(url, "head")
+    conn = sqlite3.connect(db)
+    (count,) = conn.execute("SELECT COUNT(*) FROM dataset_store_metadata").fetchone()
+    conn.close()
+    assert count == 2

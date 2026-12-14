@@ -48,7 +48,12 @@ def _metadata_columns() -> list[sa.Column]:
 
 
 def upgrade() -> None:
-    """Upgrade schema."""
+    """Upgrade schema.
+
+    Expand only: dataset_metadata stays (out of the models) so a replica still
+    on the previous image keeps serving during a rolling deploy. It is dropped
+    with the datasets.path/datasource_id mirror in the later contract migration.
+    """
     op.create_table(
         "dataset_store_metadata",
         sa.Column("store_id", sa.Uuid(), nullable=False),
@@ -64,19 +69,15 @@ def upgrade() -> None:
         "FROM dataset_metadata m "
         "JOIN dataset_stores s ON s.dataset_id = m.dataset_id AND s.is_active"
     )
-    op.drop_table("dataset_metadata")
 
 
 def downgrade() -> None:
-    """Downgrade schema."""
-    op.create_table(
-        "dataset_metadata",
-        sa.Column("dataset_id", sa.Uuid(), nullable=False),
-        *_metadata_columns(),
-        sa.ForeignKeyConstraint(["dataset_id"], ["datasets.id"], ondelete="CASCADE"),
-        sa.PrimaryKeyConstraint("dataset_id"),
-    )
-    # Only the active store's row survives: the old table holds one per dataset.
+    """Downgrade schema.
+
+    dataset_metadata was kept, but it went stale while the new image ran:
+    replace its rows with each dataset's active store metadata.
+    """
+    op.execute("DELETE FROM dataset_metadata")
     op.execute(
         f"INSERT INTO dataset_metadata (dataset_id, {COLUMN_LIST}) "
         f"SELECT s.dataset_id, {SELECT_LIST} "
