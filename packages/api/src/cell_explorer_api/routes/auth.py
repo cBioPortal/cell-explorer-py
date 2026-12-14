@@ -14,6 +14,7 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 from cell_explorer_api.auth.anonymous import ANON_COOKIE, anon_id_from_cookie
 from cell_explorer_api.auth.dependencies import require_auth
 from cell_explorer_api.db import get_db
+from cell_explorer_api.services import users
 from cell_explorer_api.services.threads import claim_anonymous
 from cell_explorer_api.auth.oidc import OidcClient
 from cell_explorer_api.auth.models import User
@@ -342,12 +343,16 @@ async def token_exchange(request: Request):
     if not access_token:
         return Response(status_code=400, content="accessToken required")
     try:
-        user = oidc.decode_token(access_token)
+        token_user = oidc.decode_token(access_token)
     except Exception:
         return Response(status_code=401, content="Invalid token")
+    settings = request.app.state.settings
+    try:
+        user = await users.resolve_person(request.app.state.db_engine, settings, token_user)
+    except users.AccountDisabled:
+        raise HTTPException(status_code=403, detail="account_disabled")
     response = Response(status_code=200)
     defaults = _cookie_defaults(request)
-    settings = request.app.state.settings
     response.set_cookie("cce_access", access_token, max_age=settings.access_cookie_max_age, **defaults)
     response.body = user.model_dump_json().encode()
     response.media_type = "application/json"

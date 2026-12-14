@@ -6,12 +6,26 @@ from fastapi import HTTPException, Request
 
 from cell_explorer_api.auth.oidc import OidcClient
 from cell_explorer_api.auth.models import User
+# A module import: services.users imports auth.models, so names would be circular.
+from cell_explorer_api.services import users
 
 logger = logging.getLogger(__name__)
 
 
 async def require_auth(request: Request) -> User:
-    """Validate session cookie and return User. Raises 401 if not authenticated."""
+    """Validate the session cookie and return the resolved User.
+
+    Raises 401 if not authenticated, 403 ``account_disabled`` if an admin disabled the account.
+    """
+    token_user = await _decode_or_refresh(request)
+    try:
+        return await users.resolve_person(request.app.state.db_engine, request.app.state.settings, token_user)
+    except users.AccountDisabled:
+        raise HTTPException(status_code=403, detail="account_disabled")
+
+
+async def _decode_or_refresh(request: Request) -> User:
+    """The token's user from the access cookie, refreshing it if needed."""
     access_token = request.cookies.get("cce_access")
     refresh_token = request.cookies.get("cce_refresh")
 

@@ -19,10 +19,13 @@ from sqlmodel import SQLModel, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from cell_explorer_api.config import Settings
-from cell_explorer_api.db.oauth_models import OAuthCode, OAuthPendingAuthorization
+from cell_explorer_api.db.models import utcnow
+from cell_explorer_api.db.oauth_models import OAuthCode, OAuthGrant, OAuthPendingAuthorization
+from cell_explorer_api.db.user_models import UserAccount
 from cell_explorer_api.main import create_app
 from cell_explorer_api.routes.auth import _safe_next_path
 from cell_explorer_api.services import oauth_store as store
+from cell_explorer_api.services import users
 
 BASE = "https://ce.test"
 ISSUER = f"{BASE}/api/oauth"
@@ -328,6 +331,57 @@ async def test_consent_deny_redirects_with_access_denied(client, engine, signing
     assert parse_qs(location.query) == {"error": ["access_denied"], "state": ["st-1"]}
     assert await _count(engine, OAuthCode) == 0
     assert await _count(engine, OAuthPendingAuthorization) == 0
+
+
+async def _disable_user(engine, sub="user-1"):
+    async with AsyncSession(engine) as db:
+        account = (await db.exec(select(UserAccount).where(UserAccount.provider_sub == sub))).first()
+        if account is None:
+            account = UserAccount(issuer=KC_ISSUER, provider_sub=sub)
+        account.disabled_at = utcnow()
+        db.add(account)
+        await db.commit()
+    users.invalidate(KC_ISSUER, sub)  # as disabling through the admin API will
+
+
+def _assert_disabled_page(resp):
+    assert resp.status_code == 403
+    assert "location" not in resp.headers
+    assert resp.headers["content-type"].startswith("text/html")
+    assert "Your account has been disabled" in resp.text
+
+
+async def test_consent_page_tells_a_disabled_user_instead_of_redirecting(client, engine, signing_key):
+    client_id = await _register(client)
+    request_id = await _authorize(client, client_id, _pkce()[1])
+    await _disable_user(engine)
+    resp = await client.get("/api/oauth/consent", params={"request": request_id}, headers=_session_cookie(signing_key))
+    _assert_disabled_page(resp)
+
+    # Anonymous is still sent to sign in.
+    resp = await client.get("/api/oauth/consent", params={"request": request_id})
+    assert resp.status_code == 302
+    assert resp.headers["location"].startswith("/api/auth/login?")
+
+
+async def test_consent_approve_by_a_disabled_user_is_refused(client, engine, signing_key):
+    cookie = _session_cookie(signing_key)
+    client_id = await _register(client)
+    request_id = await _authorize(client, client_id, _pkce()[1])
+    csrf = await _consent_csrf(client, request_id, cookie)
+    await _disable_user(engine)
+
+    form = {"request": request_id, "csrf": csrf, "decision": "approve"}
+    resp = await client.post("/api/oauth/consent", data=form, headers={**cookie, "Origin": BASE})
+    _assert_disabled_page(resp)
+    assert await _count(engine, OAuthCode) == 0
+    assert await _count(engine, OAuthGrant) == 0
+
+    # Anonymous is still sent to sign in.
+    resp = await client.post("/api/oauth/consent", data=form, headers={"Origin": BASE})
+    assert resp.status_code == 302
+    assert resp.headers["location"].startswith("/api/auth/login?")
+    assert await _count(engine, OAuthCode) == 0
 
 
 # Registration limit

@@ -79,10 +79,12 @@ def keycloak(rsa_keys):
     return client
 
 
-def _app_with_middleware(keycloak: OidcClient) -> FastAPI:
+def _app_with_middleware(keycloak: OidcClient, db_engine=None) -> FastAPI:
     app = FastAPI()
     app.state.settings = _make_settings()
     app.state.oidc = keycloak
+    if db_engine is not None:
+        app.state.db_engine = db_engine
     app.add_middleware(TokenRefreshMiddleware)
 
     @app.get("/json")
@@ -114,13 +116,13 @@ def _set_cookie_names(response) -> set[str]:
     return names
 
 
-def test_middleware_sets_cookies_on_json_response_after_refresh(keycloak, rsa_keys):
+def test_middleware_sets_cookies_on_json_response_after_refresh(keycloak, rsa_keys, tables_db_engine):
     """JSON endpoint — baseline behavior (also worked with the old impl)."""
     private_key, _ = rsa_keys
     fresh_access = _make_token(private_key)
     expired_access = _make_token(private_key, exp=int(time.time()) - 60)
 
-    app = _app_with_middleware(keycloak)
+    app = _app_with_middleware(keycloak, tables_db_engine)
     with patch.object(
         keycloak,
         "refresh_token",
@@ -137,7 +139,7 @@ def test_middleware_sets_cookies_on_json_response_after_refresh(keycloak, rsa_ke
     assert "cce_refresh" in names
 
 
-def test_middleware_sets_cookies_on_streaming_response_after_refresh(keycloak, rsa_keys):
+def test_middleware_sets_cookies_on_streaming_response_after_refresh(keycloak, rsa_keys, tables_db_engine):
     """StreamingResponse endpoint — the regression we are fixing.
 
     The old BaseHTTPMiddleware silently dropped Set-Cookie headers on
@@ -147,7 +149,7 @@ def test_middleware_sets_cookies_on_streaming_response_after_refresh(keycloak, r
     fresh_access = _make_token(private_key)
     expired_access = _make_token(private_key, exp=int(time.time()) - 60)
 
-    app = _app_with_middleware(keycloak)
+    app = _app_with_middleware(keycloak, tables_db_engine)
     with patch.object(
         keycloak,
         "refresh_token",
@@ -166,12 +168,12 @@ def test_middleware_sets_cookies_on_streaming_response_after_refresh(keycloak, r
     assert "cce_refresh" in names
 
 
-def test_middleware_does_nothing_when_no_refresh_happened(keycloak, rsa_keys):
+def test_middleware_does_nothing_when_no_refresh_happened(keycloak, rsa_keys, tables_db_engine):
     """When the access token is still valid, no Set-Cookie should be emitted."""
     private_key, _ = rsa_keys
     valid_access = _make_token(private_key)
 
-    app = _app_with_middleware(keycloak)
+    app = _app_with_middleware(keycloak, tables_db_engine)
     client = TestClient(app)
     client.cookies.set("cce_access", valid_access)
     response = client.get("/json")

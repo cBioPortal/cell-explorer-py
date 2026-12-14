@@ -1,8 +1,9 @@
 """OAuth 2.1 authorization server for MCP clients, backed by the catalog DB.
 
 The MCP SDK's auth routes call this provider. Sign-in itself happens on the
-consent page (``approve``); refresh never calls the identity provider, and the
-roles copied onto the grant at approval are the only roles tokens carry.
+consent page (``approve``); refresh never calls the identity provider. MCP calls
+resolve live roles from the users table (provider roles as last seen, plus app
+grants); the roles copied onto the grant at approval only seed a missing user row.
 """
 
 import math
