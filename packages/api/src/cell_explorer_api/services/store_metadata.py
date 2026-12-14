@@ -19,7 +19,7 @@ import structlog
 from zarr_access import AnnDataStore, StrataStore, ZarrStore
 
 from cell_explorer_api.services.descriptors import detect_descriptors
-from cell_explorer_api.services.facets import is_eligible
+from cell_explorer_api.services.fields import is_eligible
 
 log = structlog.get_logger(__name__)
 

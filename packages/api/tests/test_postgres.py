@@ -30,6 +30,7 @@ from cell_explorer_api.db.models import (
     ChatThread,
     Collection,
     Dataset,
+    DatasetFieldBinding,
     DatasetStore,
     DatasetStoreMetadata,
     Datasource,
@@ -287,6 +288,8 @@ async def test_copy_from_sqlite(sqlite_url, migrated_url):
             session.add(Field(key="grade", label="Grade", kind="custom", canonical="grade"))
             await session.flush()
             session.add(Filter(key="grade", order=50))
+            binding = DatasetFieldBinding(dataset_id=dataset.id, field_key="grade", constant="G1")
+            session.add(binding)
             user = UserAccount(issuer="https://idp", provider_sub="user-1", provider_roles=["lab-a"])
             session.add(user)
             await session.flush()
@@ -302,6 +305,7 @@ async def test_copy_from_sqlite(sqlite_url, migrated_url):
         "chat_threads": 1, "chat_messages": 1, "chat_feedback": 1, "chat_usage": 0,
         "oauth_clients": 0, "mcp_resources": 0, "oauth_pending_authorizations": 0,
         "oauth_grants": 0, "oauth_codes": 0, "oauth_tokens": 0, "fields": 10, "filters": 5,
+        "dataset_field_bindings": 1,
         "users": 1, "user_roles": 1, "user_audit": 1, "roles": 0,
     }
 
@@ -316,6 +320,7 @@ async def test_copy_from_sqlite(sqlite_url, migrated_url):
             assert (await session.get(ChatMessageRow, message.id)).content == "hi ✓"
             assert (await session.get(Field, "tissue")).label == "Organ site"
             assert (await session.get(Field, "grade")).canonical == "grade"
+            assert (await session.get(DatasetFieldBinding, binding.id)).constant == "G1"
             assert (await session.get(UserAccount, user.id)).provider_roles == ["lab-a"]
             roles = (await session.exec(select(UserRole.role).where(UserRole.user_id == user.id))).all()
             assert roles == ["admin"]

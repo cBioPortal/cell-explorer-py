@@ -22,10 +22,10 @@ from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from cell_explorer_api.db.models import Field, Filter
-
-# Above this many distinct values a column is not a usable filter, and shipping
-# its values would dominate the catalogue response.
-FACET_VALUE_CAP = 100
+# One definition, in services/fields.py; re-exported for this module's callers.
+from cell_explorer_api.services.fields import (  # noqa: F401
+    FACET_VALUE_CAP, ColumnFacts, column_facts, is_eligible,
+)
 
 
 @dataclass(frozen=True)
@@ -50,24 +50,6 @@ async def load_filters(db: AsyncSession, *, enabled_only: bool) -> tuple[FacetDe
     return tuple(
         FacetDefinition(f.key, fld.label, f.order, fld.canonical, tuple(fld.suggested), f.enabled)
         for f, fld in rows
-    )
-
-
-@dataclass(frozen=True)
-class ColumnFacts:
-    name: str
-    dtype: str | None  # None: no per-column facts (pre-facts harvest)
-    cardinality: int | None
-
-
-def is_eligible(name: str, dtype: str | None, cardinality: int | None) -> bool:
-    """Whether a column can feed a filter. Shared by harvest and the resolver."""
-    return (
-        dtype == "categorical"
-        and cardinality is not None
-        and cardinality <= FACET_VALUE_CAP
-        # Ontology ids duplicate a readable column and are never useful labels.
-        and not name.endswith("_ontology_term_id")
     )
 
 
@@ -108,14 +90,6 @@ def resolve_dataset_facets(
             taken.add(facts.name)
 
     return result
-
-
-def column_facts(obs_facets: Mapping[str, Mapping] | None) -> list[ColumnFacts]:
-    """ColumnFacts for each column of a harvested `DatasetStoreMetadata.obs_facets`."""
-    return [
-        ColumnFacts(name, f.get("dtype"), f.get("cardinality"))
-        for name, f in (obs_facets or {}).items()
-    ]
 
 
 class FacetMappingError(ValueError):
