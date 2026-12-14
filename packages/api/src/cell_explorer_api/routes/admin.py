@@ -251,18 +251,6 @@ class UnmappedFacetsResponse(BaseModel):
     columns: list[UnmappedColumn]
 
 
-class FacetDefinitionResponse(BaseModel):
-    key: str
-    label: str
-    order: int
-    canonical: str
-    suggested: list[str]
-
-
-class FacetDefinitionListResponse(BaseModel):
-    facets: list[FacetDefinitionResponse]
-
-
 DEFAULT_STALE_HOURS = 24
 
 
@@ -440,25 +428,6 @@ async def list_unmapped_columns(
                 counts[name] += 1
     return UnmappedFacetsResponse(
         columns=[UnmappedColumn(name=n, dataset_count=c) for n, c in counts.most_common()]
-    )
-
-
-@router.get("/facets/definitions")
-async def list_facet_definitions(
-    db: AsyncSession = Depends(get_db),
-) -> FacetDefinitionListResponse:
-    """The enabled filters, in sidebar order."""
-    return FacetDefinitionListResponse(
-        facets=[
-            FacetDefinitionResponse(
-                key=f.key,
-                label=f.label,
-                order=f.order,
-                canonical=f.canonical,
-                suggested=list(f.suggested),
-            )
-            for f in await load_filters(db, enabled_only=True)
-        ]
     )
 
 

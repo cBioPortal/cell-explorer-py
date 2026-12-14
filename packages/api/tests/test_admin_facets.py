@@ -82,33 +82,6 @@ def test_requires_admin_auth(seeded_app):
     assert TestClient(seeded_app).get("/api/admin/facets/unmapped").status_code == 403
 
 
-def test_facet_definitions_lists_all(seeded_app):
-    res = TestClient(seeded_app).get("/api/admin/facets/definitions", headers=AUTH_HEADER)
-    assert res.status_code == 200
-    facets = res.json()["facets"]
-    assert facets == [
-        {"key": "tissue", "label": "Tissue", "order": 10,
-         "canonical": "tissue", "suggested": ["organ", "tissue_site"]},
-        {"key": "cell_type", "label": "Cell type", "order": 20,
-         "canonical": "cell_type", "suggested": ["celltype", "author_cell_type"]},
-        {"key": "disease", "label": "Disease", "order": 30,
-         "canonical": "disease", "suggested": ["condition"]},
-        {"key": "assay", "label": "Assay", "order": 40,
-         "canonical": "assay", "suggested": []},
-    ]
-
-
-def test_facet_definitions_follow_the_filters_table(seeded_app, edit_filter):
-    engine = seeded_app.state.db_engine
-    edit_filter(engine, "disease", enabled=False)
-    edit_filter(engine, "grade", label="Grade", order=5, canonical="grade", suggested=["tumor_grade"])
-    res = TestClient(seeded_app).get("/api/admin/facets/definitions", headers=AUTH_HEADER)
-    facets = res.json()["facets"]
-    assert [f["key"] for f in facets] == ["grade", "tissue", "cell_type", "assay"]
-    assert facets[0] == {"key": "grade", "label": "Grade", "order": 5,
-                         "canonical": "grade", "suggested": ["tumor_grade"]}
-
-
 def test_unmapped_counts_columns_of_turned_off_filters(seeded_app, edit_filter):
     edit_filter(seeded_app.state.db_engine, "tissue", enabled=False)
     res = TestClient(seeded_app).get("/api/admin/facets/unmapped", headers=AUTH_HEADER)
@@ -122,7 +95,3 @@ def test_unmapped_follows_added_filter(seeded_app, edit_filter):
     res = TestClient(seeded_app).get("/api/admin/facets/unmapped", headers=AUTH_HEADER)
     names = {r["name"] for r in res.json()["columns"]}
     assert "seurat_clusters" not in names
-
-
-def test_facet_definitions_requires_admin(seeded_app):
-    assert TestClient(seeded_app).get("/api/admin/facets/definitions").status_code == 403
