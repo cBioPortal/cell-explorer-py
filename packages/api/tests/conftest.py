@@ -154,6 +154,42 @@ def _tiny_adata() -> "ad.AnnData":
     return adata
 
 
+def _counts_adata(sparse: bool = False) -> "ad.AnnData":
+    """Integer counts, Ensembl var index, symbols in feature_name, cellxgene schema."""
+    import scipy.sparse as sp
+
+    n_obs, n_vars = 12, 5
+    X = np.random.default_rng(0).integers(0, 9, size=(n_obs, n_vars)).astype("float32")
+    X[0, 0] = 3  # never an all-zero sample
+    adata = ad.AnnData(
+        X=sp.csr_matrix(X) if sparse else X,
+        obs=pd.DataFrame(index=[f"cell{i}" for i in range(n_obs)]),
+        var=pd.DataFrame(
+            {"feature_name": ["CD3E", "MS4A1", "HLA-DRA", "MT-CO1", "TP53"]},
+            index=[f"ENSG{i + 1:011d}" for i in range(n_vars)],
+        ),
+    )
+    adata.uns["schema_version"] = "5.2.0"
+    return adata
+
+
+def _categorical_symbols_adata() -> "ad.AnnData":
+    """Dense scaled X, symbols in a categorical var column; only ACTB is non-zero."""
+    n_obs, n_vars = 12, 40
+    X = np.zeros((n_obs, n_vars), dtype="float32")
+    names = [f"G{i}" for i in range(n_vars)]
+    names[3] = "ACTB"  # not an evenly spaced column
+    X[:, 3] = np.linspace(-2, 2, n_obs)
+    return ad.AnnData(
+        X=X,
+        obs=pd.DataFrame(index=[f"cell{i}" for i in range(n_obs)]),
+        var=pd.DataFrame(
+            {"feature_name": pd.Categorical(names)},
+            index=[f"ENSG{i + 1:011d}" for i in range(n_vars)],
+        ),
+    )
+
+
 def _chat_obs_adata() -> "ad.AnnData":
     """Every obs column shape chat's column listing has to describe."""
     n_obs = 120
@@ -202,6 +238,11 @@ def zarr_fixtures(tmp_path_factory) -> Path:
     # The store is served with consolidated metadata; refresh it so the new
     # groups are visible, as cell2zarr does after writing strata.
     zarr.consolidate_metadata(str(root / "strata_v3.zarr"))
+
+    _counts_adata().write_zarr(str(root / "counts_v3.zarr"))
+    _counts_adata(sparse=True).write_zarr(str(root / "counts_csr_v3.zarr"))
+
+    _categorical_symbols_adata().write_zarr(str(root / "categorical_symbols_v3.zarr"))
 
     _chat_obs_adata().write_zarr(str(root / "chat_obs_v3.zarr"))
     ad.settings.zarr_write_format = 2

@@ -5,6 +5,7 @@ import uuid
 from datetime import datetime, timezone
 
 import jwt
+import pytest
 import pytest_asyncio
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.hazmat.primitives.serialization import (
@@ -15,7 +16,7 @@ from cryptography.hazmat.primitives.serialization import (
 )
 from fastapi.testclient import TestClient
 from sqlalchemy.ext.asyncio import create_async_engine
-from sqlmodel import SQLModel
+from sqlmodel import SQLModel, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from cell_explorer_api.auth.models import User
@@ -209,3 +210,21 @@ def test_preview_hidden_dataset_404_for_mcp(preview_app):
         assert res.json() == {"detail": "Dataset not found"}
         assert client.post(f"/api/datasets/priv/access?store={store}").status_code == 404
     assert client.get("/api/datasets/no-such?store=" + str(uuid.uuid4())).status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_preview_descriptors_follow_selected_store(preview_app):
+    sid = preview_app.state.store_ids["pub"]
+    async with AsyncSession(preview_app.state.db_engine) as s:
+        row = (
+            await s.exec(select(DatasetStoreMetadata).where(DatasetStoreMetadata.store_id == sid))
+        ).one()
+        row.descriptors = {
+            "x_value_type": "scaled", "gene_symbol_column": None,
+            "gene_id_type": "symbol", "gene_reference": "unknown",
+        }
+        await s.commit()
+    preview = _client(preview_app, ["admin"]).get(f"/api/datasets/pub?store={sid}").json()
+    assert preview["metadata"]["descriptors"]["x_value_type"] == "scaled"
+    active = _client(preview_app).get("/api/datasets/pub").json()
+    assert active["metadata"]["descriptors"]["x_value_type"] == "unknown"

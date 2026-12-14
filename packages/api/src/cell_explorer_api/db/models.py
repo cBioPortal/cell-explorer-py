@@ -185,6 +185,9 @@ class DatasetStoreMetadata(SQLModel, table=True):
     # strata read failed); {"schema_version": None, "atomic": None, "coarse": []}
     # = harvested, no strata.
     strata: dict | None = Field(default=None, sa_column=Column(JSON, nullable=True))
+    # Detected descriptors (x_value_type, gene_symbol_column, gene_id_type,
+    # gene_reference). NULL = harvested before descriptors existed.
+    descriptors: dict | None = Field(default=None, sa_column=Column(JSON, nullable=True))
     fetched_at: datetime | None = Field(default=None)
 
     # --- last attempt ---

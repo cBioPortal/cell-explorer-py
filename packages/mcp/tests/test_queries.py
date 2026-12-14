@@ -273,3 +273,44 @@ async def test_dataset_info(strata_tiny):
     cell_type = next(c for c in info["obs_columns"] if c["name"] == "cell_type")
     # Counts only; obs_column_values lists the values on demand.
     assert cell_type == {"name": "cell_type", "dtype": "categorical", "n_categories": 3}
+
+
+async def test_dataset_info_reports_descriptors_from_the_entry(generated):
+    generated.use_symbol_column("feature_name")
+    entry = {"metadata": {"descriptors": {"x_value_type": "log_normalized", "gene_symbol_column": "feature_name"}}}
+    info = await queries.dataset_info(generated, entry)
+    assert info["x_value_type"] == "log_normalized"
+    assert info["gene_symbol_column"] == "feature_name"
+
+
+async def test_dataset_info_without_descriptors(generated):
+    for entry in ({}, {"metadata": None}, {"metadata": {}}):
+        generated.use_symbol_column(None)
+        info = await queries.dataset_info(generated, entry)
+        assert info["x_value_type"] == "unknown"
+        assert info["gene_symbol_column"] is None
+
+
+async def test_use_symbol_column_change_rebuilds_the_gene_lookup(generated):
+    # Without a column, genes are named by var index (Ensembl IDs).
+    generated.use_symbol_column(None)
+    ids = [m["symbol"] for m in (await queries.search_genes(generated, "ENSG00000198851"))["matches"]]
+    assert ids == ["ENSG00000198851"]
+    assert (await queries.search_genes(generated, "CD3E"))["matches"] == []
+
+    generated.use_symbol_column("feature_name")
+    assert [m["symbol"] for m in (await queries.search_genes(generated, "CD3E"))["matches"]] == ["CD3E"]
+    assert await generated.symbol_column() == "feature_name"
+    assert await generated.genes_sharing_symbol(0) == [1]  # HERC3 shared by two IDs
+
+    generated.use_symbol_column(None)
+    assert await generated.genes_sharing_symbol(0) == []
+    assert await generated.symbol_column() is None
+
+
+async def test_use_symbol_column_same_value_keeps_the_lookup(generated):
+    generated.use_symbol_column("feature_name")
+    await generated.gene_symbols()
+    lookup = generated._gene_lookup
+    generated.use_symbol_column("feature_name")
+    assert generated._gene_lookup is lookup

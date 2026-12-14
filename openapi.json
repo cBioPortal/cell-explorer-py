@@ -2432,6 +2432,146 @@
         }
       }
     },
+    "/api/admin/datasets/{slug}/stores/{store_id}/descriptors/{name}": {
+      "put": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Put Descriptor",
+        "operationId": "put_descriptor_api_admin_datasets__slug__stores__store_id__descriptors__name__put",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Slug"
+            }
+          },
+          {
+            "name": "store_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Store Id"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DescriptorValue"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StoreResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Delete Descriptor",
+        "operationId": "delete_descriptor_api_admin_datasets__slug__stores__store_id__descriptors__name__delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Slug"
+            }
+          },
+          {
+            "name": "store_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Store Id"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StoreResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/admin/datasets/{slug}/stores/{store_id}/preflight": {
       "get": {
         "tags": [
@@ -4898,6 +5038,9 @@
             ],
             "title": "X Encoding"
           },
+          "descriptors": {
+            "$ref": "#/components/schemas/Descriptors"
+          },
           "fetched_at": {
             "type": "string",
             "format": "date-time",
@@ -4915,6 +5058,7 @@
           "layers",
           "x_dtype",
           "x_encoding",
+          "descriptors",
           "fetched_at"
         ],
         "title": "DatasetMetadataResponse",
@@ -5330,6 +5474,53 @@
         },
         "type": "object",
         "title": "DatasourceUpdate"
+      },
+      "DescriptorValue": {
+        "properties": {
+          "value": {
+            "title": "Value"
+          }
+        },
+        "type": "object",
+        "required": [
+          "value"
+        ],
+        "title": "DescriptorValue"
+      },
+      "Descriptors": {
+        "properties": {
+          "x_value_type": {
+            "type": "string",
+            "title": "X Value Type"
+          },
+          "gene_symbol_column": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gene Symbol Column"
+          },
+          "gene_id_type": {
+            "type": "string",
+            "title": "Gene Id Type"
+          },
+          "gene_reference": {
+            "type": "string",
+            "title": "Gene Reference"
+          }
+        },
+        "type": "object",
+        "required": [
+          "x_value_type",
+          "gene_symbol_column",
+          "gene_id_type",
+          "gene_reference"
+        ],
+        "title": "Descriptors"
       },
       "FacetDefinitionListResponse": {
         "properties": {
@@ -6304,6 +6495,35 @@
         ],
         "title": "StoreCreate"
       },
+      "StoreDescriptors": {
+        "properties": {
+          "detected": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Descriptors"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "overrides": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Overrides"
+          },
+          "effective": {
+            "$ref": "#/components/schemas/Descriptors"
+          }
+        },
+        "type": "object",
+        "required": [
+          "detected",
+          "overrides",
+          "effective"
+        ],
+        "title": "StoreDescriptors"
+      },
       "StoreListResponse": {
         "properties": {
           "stores": {
@@ -6370,6 +6590,16 @@
             },
             "type": "array",
             "title": "Explorable Problems"
+          },
+          "descriptors": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StoreDescriptors"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -6381,7 +6611,8 @@
           "is_active",
           "created_at",
           "metadata",
-          "explorable_problems"
+          "explorable_problems",
+          "descriptors"
         ],
         "title": "StoreResponse"
       },

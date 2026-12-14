@@ -123,6 +123,10 @@ async def _open_private(slug: str, api_token: str) -> OpenDataset:
     )
 
 
+def _descriptors(entry: dict[str, Any]) -> dict[str, Any]:
+    return (entry.get("metadata") or {}).get("descriptors") or {}
+
+
 async def _open(slug: str) -> tuple[OpenDataset, dict[str, Any]]:
     entry = await _dataset_entry(slug)
     api_token = _api_token()
@@ -136,6 +140,7 @@ async def _open(slug: str) -> tuple[OpenDataset, dict[str, Any]]:
     except Exception as exc:
         logger.exception("failed to open dataset %s", slug)
         raise ToolError(f"Could not open dataset {slug!r}: {exc}") from exc
+    ds.use_symbol_column(_descriptors(entry).get("gene_symbol_column"))
     return ds, entry
 
 

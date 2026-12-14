@@ -28,39 +28,15 @@ OBS_CATEGORY_NAMES_CAP = 50
 OBS_CATEGORIES_READ_CONCURRENCY = 16
 
 
-# Candidate var columns (in priority order) that hold human-readable gene symbols.
-# Mirrors the frontend's GENE_SYMBOL_COLUMNS so the CLI and browser agree on how
-# genes are named. The first column present in a given dataset wins.
-#
-# `gene` is the most ambiguous candidate (a future dataset could in theory store
-# something else under that name) so it sits at the end — a dataset that has
-# both `feature_name` and `gene` still picks `feature_name`. Per-dataset
-# overrides via a Dataset.gene_label_column field are tracked separately for
-# the rare cases where this heuristic is wrong.
-GENE_SYMBOL_COLUMNS: tuple[str, ...] = (
-    "feature_name",
-    "gene_symbol",
-    "GeneSymbol",
-    "gene_symbols",
-    "var_name",
-    "gene_name",
-    "gene_short_name",
-    "symbol",
-    "name",
-    "gene",
-)
-
-
 @dataclass
 class AnnDataZarrAccess:
     """Wraps a zarr_access.AnnDataStore to satisfy the ZarrAccess Protocol.
 
     Pure translation — no business logic. Caches per-session where it helps.
 
-    Gene name resolution prefers a well-known symbol column (see
-    GENE_SYMBOL_COLUMNS) over the raw var index, because datasets like MSK
-    SPECTRUM use Ensembl IDs as the index and store human symbols in
-    `feature_name`. Falls back to the index if none of those columns exist.
+    Gene names come from `gene_symbol_column` (the dataset's recorded
+    descriptor), or from the var index when it is None. Datasets like MSK
+    SPECTRUM use Ensembl IDs as the index and keep symbols in `feature_name`.
 
     Gene column reads use zarr column-wise slicing directly on the X array to
     avoid AnnDataStore.gene_expression's full-matrix load, which would OOM on
@@ -71,6 +47,8 @@ class AnnDataZarrAccess:
     # The open zarr_access.ZarrStore behind `store`. With its consolidated
     # metadata, obs_columns() describes columns without reading cell data.
     zarr_store: Any = None
+    # Var column holding gene symbols; None = the var index.
+    gene_symbol_column: str | None = None
     _obs_columns_cache: list[ObsColumnSpec] | None = field(default=None, init=False)
     _var_names_cache: list[str] | None = field(default=None, init=False)
     _gene_col_name_cache: str | None = field(default=None, init=False)
@@ -87,15 +65,11 @@ class AnnDataZarrAccess:
         return list(self.store.obsm_keys)
 
     async def _ensure_gene_map(self) -> None:
-        """Build the gene-name → row-index map, using a symbol column if present."""
+        """Build the gene-name → row-index map, from the recorded symbol column."""
         if self._gene_to_row_cache is not None:
             return
         var_df = await self.store.var()
-        gene_col = None
-        for candidate in GENE_SYMBOL_COLUMNS:
-            if candidate in var_df.columns:
-                gene_col = candidate
-                break
+        gene_col = self.gene_symbol_column
         if gene_col is not None:
             names = [str(v) for v in var_df[gene_col].values]
         else:
