@@ -29,8 +29,14 @@ def explorable_problems(meta: DatasetStoreMetadata | None) -> list[str]:
         problems.append("no genes")
     if meta.x_encoding is None:
         problems.append("no expression matrix (X)")
-    if not any(n >= 2 for n in (meta.obsm_ncols or {}).values()):
-        problems.append("no 2-D embedding in obsm")
+    ncols = meta.obsm_ncols or {}
+    if not any(n >= 2 for n in ncols.values()):
+        # A key without a count was never measured (e.g. copied in by the
+        # metadata-per-store migration), so its absence proves nothing.
+        if any(key not in ncols for key in meta.obsm_keys or []):
+            problems.append("embedding sizes unknown — refresh metadata")
+        else:
+            problems.append("no 2-D embedding in obsm")
     return problems
 
 

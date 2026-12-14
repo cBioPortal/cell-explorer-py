@@ -4,7 +4,7 @@ import pytest
 from zarr_access import ZarrStore
 
 from log_events import log_events
-from cell_explorer_api.services.store_metadata import extract_store_metadata
+from cell_explorer_api.services.store_metadata import extract_store_metadata, obsm_ncols
 
 # zarr_server is a session-scoped async fixture (it starts one aiohttp server
 # for the whole test session). The root pyproject.toml defaults async test
@@ -132,6 +132,41 @@ async def test_no_consolidated_metadata_yields_empty_obs_facets(zarr_server):
     assert md.obs_facets == {}
     assert md.n_obs == 12
     assert md.n_vars == 5
+
+
+@pytest.mark.parametrize("name", ["tiny_v3.zarr", "tiny_v2.zarr"])
+async def test_obsm_ncols_without_consolidated_metadata(zarr_server, name):
+    # Without a consolidated document the shape comes from the array itself.
+    store = await ZarrStore.open(f"{zarr_server}/{name}")
+    store._consolidated_metadata = None
+    md = await extract_store_metadata(store)
+    assert md.obsm_ncols == {"X_umap": 2}
+
+
+class _Array:
+    def __init__(self, shape):
+        self.shape = shape
+
+
+class _StubStore:
+    """No consolidated metadata; arrays by path, anything else unreadable."""
+
+    zarr_version = 3
+    consolidated_metadata = None
+
+    def __init__(self, arrays):
+        self._arrays = arrays
+
+    async def get_array(self, path):
+        if path not in self._arrays:
+            raise KeyError(path)
+        return self._arrays[path]
+
+
+async def test_obsm_ncols_records_1d_as_one_and_skips_unreadable():
+    store = _StubStore({"obsm/X_umap": _Array((12, 2)), "obsm/score": _Array((12,))})
+    ncols = await obsm_ncols(store, ["X_umap", "score", "missing"])
+    assert ncols == {"X_umap": 2, "score": 1}
 
 
 async def test_a_failing_values_read_does_not_fail_the_harvest(zarr_server, monkeypatch):

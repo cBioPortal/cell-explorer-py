@@ -48,8 +48,8 @@ class StoreMetadata:
     # None = unknown (the strata read raised); the empty summary
     # {"schema_version": None, "atomic": None, "coarse": []} = no strata.
     strata: dict | None = None
-    # obsm key -> column count, for the keys whose array shape is in the
-    # consolidated metadata.
+    # obsm key -> column count (1-D arrays count as 1); a key whose shape
+    # could not be read is absent.
     obsm_ncols: dict[str, int] = field(default_factory=dict)
 
 
@@ -119,15 +119,25 @@ def _node_shape(node: dict | None) -> list | None:
     return shape if isinstance(shape, list) else None
 
 
-def obsm_ncols(zarr_store: ZarrStore, obsm_keys: list[str]) -> dict[str, int]:
-    """Column count of each 2-D obsm array, from metadata alone — no requests."""
+async def obsm_ncols(zarr_store: ZarrStore, obsm_keys: list[str]) -> dict[str, int]:
+    """Column count of each obsm array; a 1-D array counts as 1.
+
+    Read from consolidated metadata when present, else from the array itself.
+    A key whose shape cannot be read is left out: its size is unknown.
+    """
     cm = zarr_store.consolidated_metadata or {}
     suffix = "" if zarr_store.zarr_version == 3 else "/.zarray"
     ncols: dict[str, int] = {}
     for key in obsm_keys:
         shape = _node_shape(cm.get(f"obsm/{key}{suffix}"))
-        if shape is not None and len(shape) == 2:
-            ncols[key] = int(shape[1])
+        if shape is None:
+            try:
+                shape = getattr(await zarr_store.get_array(f"obsm/{key}"), "shape", None)
+            except Exception:
+                shape = None
+        if shape is None or len(shape) == 0:
+            continue
+        ncols[key] = int(shape[1]) if len(shape) >= 2 else 1
     return ncols
 
 
@@ -257,5 +267,5 @@ async def extract_store_metadata(zarr_store: ZarrStore, source: str | None = Non
         x_encoding=x_encoding,
         obs_facets=obs_facets,
         strata=await _strata_summary(zarr_store, source),
-        obsm_ncols=obsm_ncols(zarr_store, obsm_keys),
+        obsm_ncols=await obsm_ncols(zarr_store, obsm_keys),
     )

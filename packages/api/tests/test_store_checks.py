@@ -12,6 +12,7 @@ def _meta(**over) -> DatasetStoreMetadata:
         n_obs=12,
         n_vars=5,
         x_encoding="array",
+        obsm_keys=["X_umap"],
         obsm_ncols={"X_umap": 2},
         obs_columns=["cell_type"],
         obs_facets={"cell_type": {"dtype": "categorical", "cardinality": 2, "values": ["T", "B"]}},
@@ -50,13 +51,31 @@ def test_explorable_no_x():
     assert explorable_problems(_meta(x_encoding=None)) == ["no expression matrix (X)"]
 
 
+def test_explorable_any_2d_embedding_is_enough():
+    # One key's size unknown does not matter once another is known to be 2-D.
+    meta = _meta(obsm_keys=["X_pca", "X_umap", "X_spatial"], obsm_ncols={"X_pca": 1, "X_umap": 2})
+    assert explorable_problems(meta) == []
+
+
 def test_explorable_no_embedding():
-    assert explorable_problems(_meta(obsm_ncols={"X_pca": 1})) == ["no 2-D embedding in obsm"]
-    assert explorable_problems(_meta(obsm_ncols={})) == ["no 2-D embedding in obsm"]
+    assert explorable_problems(_meta(obsm_keys=["X_pca"], obsm_ncols={"X_pca": 1})) == [
+        "no 2-D embedding in obsm"
+    ]
+    assert explorable_problems(_meta(obsm_keys=[], obsm_ncols={})) == ["no 2-D embedding in obsm"]
+
+
+def test_explorable_embedding_sizes_unknown():
+    # Rows copied by the metadata-per-store migration have keys but no sizes yet.
+    unknown = ["embedding sizes unknown — refresh metadata"]
+    assert explorable_problems(_meta(obsm_keys=["X_umap"], obsm_ncols={})) == unknown
+    meta = _meta(obsm_keys=["X_pca", "X_umap"], obsm_ncols={"X_pca": 1})
+    assert explorable_problems(meta) == unknown
 
 
 def test_explorable_problems_in_order():
-    problems = explorable_problems(_meta(n_obs=0, n_vars=0, x_encoding=None, obsm_ncols={}))
+    problems = explorable_problems(
+        _meta(n_obs=0, n_vars=0, x_encoding=None, obsm_keys=[], obsm_ncols={})
+    )
     assert problems == [
         "no cells",
         "no genes",
