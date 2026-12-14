@@ -5,6 +5,7 @@ from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import select
 
@@ -216,8 +217,14 @@ async def activate(
         problems = explorable_problems(metadata)
         if problems:
             raise not_explorable(problems)
-        await activate_store(db, dataset, store)
-        await db.commit()
+        try:
+            await activate_store(db, dataset, store)
+            await db.commit()
+        except IntegrityError:
+            # Postgres: a concurrent switch to another store took the
+            # one-active index first.
+            await db.rollback()
+            raise HTTPException(status_code=409, detail="another activation is in progress")
         await db.refresh(dataset)
         await db.refresh(store)
         if metadata is not None:

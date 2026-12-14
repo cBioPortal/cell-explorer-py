@@ -199,6 +199,30 @@ async def test_activate_switches_dataset_url(app_with_datasource):
     assert await _updated_at(app) > before
 
 
+async def test_activate_concurrent_activation_409(app_with_datasource, monkeypatch):
+    """Postgres's one-active index refuses a second concurrent switch."""
+    from sqlalchemy.exc import IntegrityError
+
+    async def collide(db, dataset, store):
+        raise IntegrityError("UPDATE dataset_stores ...", {}, Exception("uq_dataset_stores_one_active"))
+
+    app, ds = app_with_datasource
+    async with _client_with_dataset(app, ds) as client:
+        store = (await _add_store(client, ds, "tiny_v2.zarr")).json()
+        monkeypatch.setattr("cell_explorer_api.routes.admin_stores.activate_store", collide)
+        res = await client.post(
+            f"/api/admin/datasets/tiny/stores/{store['id']}/activate", headers=AUTH_HEADER
+        )
+        monkeypatch.undo()
+        listing = await client.get("/api/admin/datasets/tiny/stores", headers=AUTH_HEADER)
+    assert res.status_code == 409
+    assert res.json()["detail"] == "another activation is in progress"
+    assert [(s["path"], s["is_active"]) for s in listing.json()["stores"]] == [
+        ("tiny_v3.zarr", True),
+        ("tiny_v2.zarr", False),
+    ]
+
+
 async def test_activate_already_active_is_noop(app_with_datasource):
     app, ds = app_with_datasource
     async with _client_with_dataset(app, ds) as client:

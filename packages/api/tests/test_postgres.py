@@ -30,6 +30,7 @@ from cell_explorer_api.db.models import (
     ChatThread,
     Collection,
     Dataset,
+    DatasetStore,
     DatasetStoreMetadata,
     Datasource,
     DatasourceType,
@@ -37,6 +38,7 @@ from cell_explorer_api.db.models import (
 )
 from cell_explorer_api.db.user_models import UserAccount, UserAudit, UserRole
 from cell_explorer_api.main import create_app
+from cell_explorer_api.services.dataset_stores import activate_store, add_store, get_active_store
 from factories import make_dataset
 
 POSTGRES_URL = os.environ.get("TEST_POSTGRES_URL")
@@ -193,6 +195,62 @@ async def test_chat_and_metadata_rows(migrated_url):
             await session.commit()
             for model in (DatasetStoreMetadata, ChatThread, ChatMessageRow, ChatFeedback):
                 assert (await session.exec(select(model))).all() == [], model.__name__
+    finally:
+        await engine.dispose()
+
+
+async def test_activate_store_switch_keeps_one_active(migrated_url):
+    engine = create_engine(migrated_url)
+
+    async def active_paths():
+        async with AsyncSession(engine) as session:
+            rows = await session.exec(
+                select(DatasetStore.path).where(DatasetStore.is_active == True)  # noqa: E712
+            )
+            return rows.all()
+
+    try:
+        async with AsyncSession(engine, expire_on_commit=False) as session:
+            ds = Datasource(name="CDN", type=DatasourceType.S3_CLOUDFRONT, base_url="https://cdn")
+            session.add(ds)
+            await session.flush()
+            dataset = await make_dataset(session, datasource=ds, slug="a", path="a.zarr")
+            original = await get_active_store(session, dataset.id)
+            v2 = await add_store(session, dataset, datasource_id=ds.id, path="a-v2.zarr")
+            v3 = await add_store(session, dataset, datasource_id=ds.id, path="a-v3.zarr")
+            await session.commit()
+
+        async with AsyncSession(engine) as session:
+            await activate_store(
+                session, await session.get(Dataset, dataset.id), await session.get(DatasetStore, v2.id)
+            )
+            await session.commit()
+        assert await active_paths() == ["a-v2.zarr"]
+
+        # Two concurrent switches to different stores: the second waits on the
+        # first's row lock, then the one-active index refuses it.
+        first, second = AsyncSession(engine), AsyncSession(engine)
+        try:
+            await activate_store(
+                first, await first.get(Dataset, dataset.id), await first.get(DatasetStore, v3.id)
+            )
+            racing = asyncio.create_task(
+                activate_store(
+                    second,
+                    await second.get(Dataset, dataset.id),
+                    await second.get(DatasetStore, original.id),
+                )
+            )
+            await asyncio.sleep(0.5)
+            assert not racing.done(), "the second switch should wait on the first"
+            await first.commit()
+            with pytest.raises(IntegrityError):
+                await racing
+            await second.rollback()
+        finally:
+            await first.close()
+            await second.close()
+        assert await active_paths() == ["a-v3.zarr"]
     finally:
         await engine.dispose()
 
