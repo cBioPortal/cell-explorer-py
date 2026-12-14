@@ -286,5 +286,12 @@ def test_a_problem_names_the_bound_column_but_never_feeds_a_filter():
     other = fd("other", canonical="old_col", kind="custom")
     resolved = resolve([ColumnFacts("old_col", None, None)], {"tissue": ("old_col", None)},
                        (*FIELDS, other))
-    assert resolved["tissue"].problem == "ineligible"
+    assert resolved["tissue"].problem == "missing"
     assert resolved["other"].column is None
+
+
+def test_explicit_column_on_an_old_harvest_is_missing():
+    # No facts recorded for the column (dtype None): its eligibility is unknown.
+    resolved = resolve([ColumnFacts("organ", None, None)], {"tissue": ("organ", None)})
+    assert resolved["tissue"] == Resolved("tissue", "column", "organ", None, None, "missing")
+    assert column_tags(resolved, FIELDS) == {}

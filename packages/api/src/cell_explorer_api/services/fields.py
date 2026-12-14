@@ -133,7 +133,8 @@ def resolve_bindings(
     `bindings` maps field key -> (source_column, constant); an absent key is
     auto. A binding for a key not in `fields` resolves nothing but still holds
     its column. Auto on a column without facts (old harvest) needs only the
-    name match. Results are in `fields` order.
+    name match; an explicit column without facts is `missing`. Results are in
+    `fields` order.
     """
     by_name = {c.name: c for c in columns}
     held = {column for column, _ in bindings.values() if column is not None}
@@ -149,7 +150,8 @@ def resolve_bindings(
         column, constant = bindings[f.key]
         if column is not None:
             facts = by_name.get(column)
-            if facts is None:
+            # No facts (dtype None, an old harvest) is missing too: eligibility is unknown.
+            if facts is None or facts.dtype is None:
                 result[f.key] = Resolved(f.key, "column", column, None, None, "missing")
             elif not is_eligible(facts.name, facts.dtype, facts.cardinality):
                 result[f.key] = Resolved(f.key, "column", column, None, None, "ineligible")
