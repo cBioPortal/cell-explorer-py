@@ -150,9 +150,9 @@ def test_downgrade_refreshes_old_metadata_from_active_stores(tmp_path):
         if dataset_id == created_after:
             conn.execute(
                 "INSERT INTO datasets (id, datasource_id, name, slug, path, is_public, "
-                "required_roles, chat_enabled, anonymous_chat, mcp_enabled, facet_columns, "
+                "required_roles, chat_enabled, anonymous_chat, mcp_enabled, "
                 "created_at, updated_at) VALUES (?, ?, 'n', 'n', 'n.zarr', 0, '[]', 0, 0, 0, "
-                "'{}', datetime('now'), datetime('now'))",
+                "datetime('now'), datetime('now'))",
                 (created_after, datasource_id),
             )
         store_id = uuid.uuid4().hex
