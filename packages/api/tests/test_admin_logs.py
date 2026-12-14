@@ -8,6 +8,7 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 
 from cell_explorer_api.config import Settings
+from cell_explorer_api.logging_setup import stop_listener
 from cell_explorer_api.main import create_app
 from cell_explorer_api.routes import admin_logs
 from cell_explorer_api.services import log_sources
@@ -250,6 +251,7 @@ async def test_stream_writes_exactly_one_access_record(app, tmp_path, monkeypatc
     assert len(pings) >= 2
     disconnect.set()
     await asyncio.wait_for(task, 5)
+    stop_listener()  # drain the log queue before reading the file
     log = (tmp_path / "logs" / FILENAME).read_text().splitlines()
     access = [json.loads(line) for line in log if '"kind": "access"' in line]
     assert [a["route"] for a in access].count("/api/admin/logs/stream") == 1
