@@ -3,6 +3,7 @@
 Async, session-scoped loop: see test_admin_dataset_metadata.py for why.
 """
 
+import sqlite3
 import uuid
 from contextlib import asynccontextmanager
 
@@ -102,6 +103,54 @@ async def test_add_store_is_inactive_and_harvested(app_with_datasource):
         listing = await client.get("/api/admin/datasets/tiny/stores", headers=AUTH_HEADER)
     stores = listing.json()["stores"]
     assert [s["path"] for s in stores] == ["tiny_v3.zarr", "tiny_v2.zarr"], "active first"
+
+
+@pytest_asyncio.fixture(loop_scope="session")
+async def file_app(zarr_server, tmp_path):
+    """Like app_with_datasource, on a SQLite file another connection can read."""
+    db_file = tmp_path / "catalog.db"
+    url = f"sqlite+aiosqlite:///{db_file}"
+    app = create_app(Settings(database_url=url, admin_api_key=API_KEY))
+    engine = create_engine(url)
+    async with engine.begin() as conn:
+        await conn.run_sync(SQLModel.metadata.create_all)
+    async with AsyncSession(engine, expire_on_commit=False) as session:
+        ds = Datasource(name="Fixture server", type=DatasourceType.S3_CLOUDFRONT, base_url=zarr_server)
+        session.add(ds)
+        await session.commit()
+        datasource_id = str(ds.id)
+    app.state.db_engine = engine
+    yield app, datasource_id, db_file
+    await engine.dispose()
+
+
+async def test_new_store_committed_before_harvest(file_app, monkeypatch):
+    """The SQLite write lock must not be held across the network harvest."""
+    app, ds, db_file = file_app
+    from cell_explorer_api.services.metadata_harvest import harvest_and_store
+
+    committed: dict[str, int] = {}
+
+    async def spy(db, dataset, store, datasource):
+        con = sqlite3.connect(db_file, timeout=0)
+        try:
+            (committed[store.path],) = con.execute(
+                "SELECT COUNT(*) FROM dataset_stores WHERE path = ?", (store.path,)
+            ).fetchone()
+        finally:
+            con.close()
+        return await harvest_and_store(db, dataset, store, datasource)
+
+    monkeypatch.setattr("cell_explorer_api.routes.admin_stores.harvest_and_store", spy)
+    monkeypatch.setattr("cell_explorer_api.routes.admin.harvest_and_store", spy)
+    async with _client_with_dataset(app, ds) as client:
+        added = await _add_store(client, ds, "tiny_v2.zarr")
+        switched = await client.put(
+            "/api/admin/datasets/tiny", json={"path": "chat_obs_v3.zarr"}, headers=AUTH_HEADER
+        )
+    assert added.status_code == 201, added.text
+    assert switched.status_code == 409, "refused, but the store stays registered"
+    assert (committed["tiny_v2.zarr"], committed["chat_obs_v3.zarr"]) == (1, 1)
 
 
 async def test_add_store_duplicate_location_409(app_with_datasource):

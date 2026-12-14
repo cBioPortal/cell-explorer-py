@@ -676,6 +676,11 @@ async def update_dataset(
             target = await add_store(
                 db, dataset, datasource_id=store.datasource_id, path=new_path
             )
+            # Commit before the network harvest so SQLite's write lock is not
+            # held across it.
+            await db.commit()
+            for row in (dataset, datasource, store, target):
+                await db.refresh(row)
         # Always re-harvest the store switched to: a reused store's row may be
         # old, or only a record of a failed attempt.
         target_metadata = await harvest_and_store(db, dataset, target, datasource)

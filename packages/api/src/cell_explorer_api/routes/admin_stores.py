@@ -155,6 +155,11 @@ async def create_store(
         )
     except StoreConflict as exc:
         raise HTTPException(status_code=409, detail=str(exc))
+    # Commit before the network harvest so SQLite's write lock is not held
+    # across it. The store stays registered, inactive, if the harvest fails.
+    await db.commit()
+    for row in (dataset, datasource, store):
+        await db.refresh(row)
     metadata = await harvest_and_store(db, dataset, store, datasource)
     await db.commit()
     await db.refresh(dataset)
