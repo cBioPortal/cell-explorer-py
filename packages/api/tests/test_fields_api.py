@@ -8,7 +8,7 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 from cell_explorer_api.config import Settings
 from cell_explorer_api.db import create_engine
-from cell_explorer_api.db.models import Datasource, DatasourceType, utcnow
+from cell_explorer_api.db.models import Datasource, DatasourceType, Field, utcnow
 from cell_explorer_api.main import create_app
 from factories import make_dataset
 
@@ -186,6 +186,31 @@ def test_editing_seeded_cell_type_is_not_blocked_by_its_own_celltype(client):
     res = client.put("/api/admin/fields/cell_type", headers=AUTH,
                      json={"suggested": ["celltype", "author_cell_type", "ct"]})
     assert res.status_code == 200, res.text
+
+
+@pytest.mark.asyncio
+async def test_pre_existing_collision_does_not_block_other_edits(app):
+    """The migration can carry a collision over from prod data (a custom filter that
+    already used `sex`); only names an edit changes are checked."""
+    async with AsyncSession(app.state.db_engine) as session:
+        session.add(Field(key="gender", label="Gender", kind="custom", canonical="sex",
+                          suggested=["organ"]))
+        await session.commit()
+    client = TestClient(app)
+
+    def put(key, body):
+        return client.put(f"/api/admin/fields/{key}", headers=AUTH, json=body)
+
+    assert put("gender", {"description": "Self-reported"}).status_code == 200
+    assert put("gender", {"label": "Gender identity"}).status_code == 200
+    assert put("gender", {"suggested": ["organ", "gender"]}).status_code == 200
+    assert put("sex", {"description": "Biological sex"}).status_code == 200
+    res = put("gender", {"canonical": "tissue"})
+    assert res.status_code == 422
+    assert res.json()["detail"] == "tissue is already used by Tissue"
+    res = put("gender", {"suggested": ["organ", "disease"]})
+    assert res.status_code == 422
+    assert res.json()["detail"] == "disease is already used by Disease"
 
 
 @pytest.mark.parametrize("name", ["label", "canonical", "suggested", "description"])

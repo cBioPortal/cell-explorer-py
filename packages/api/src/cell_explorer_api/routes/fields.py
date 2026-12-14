@@ -89,11 +89,18 @@ def _check_names(
 ) -> None:
     """No name may belong to two fields, whether canonical or suggested, filter or not.
 
+    On an update (`stored` given) only names the edit changes are checked against
+    other fields: a changed canonical and newly added suggestions. A collision
+    already in the data (the migration can carry one over) must not block every
+    other edit of the field.
+
     Within the field itself a suggested name may not repeat its canonical or
     another suggestion, except names it already stores: the seeded Cell type
     field keeps "celltype", and editing something else must not trip on that.
     """
     kept = {normalise(n) for n in (stored.canonical, *stored.suggested)} if stored else set()
+    stored_canonical = normalise(stored.canonical) if stored else None
+    stored_suggested = {normalise(n) for n in stored.suggested} if stored else set()
     owner: dict[str, str] = {}
     for other in others:
         if other.key == key:
@@ -103,7 +110,8 @@ def _check_names(
     taken = {normalise(canonical): label}
     for i, name in enumerate((canonical, *suggested)):
         norm = normalise(name)
-        if norm in owner:
+        unchanged = norm == stored_canonical if i == 0 else norm in stored_suggested
+        if norm in owner and not unchanged:
             raise _invalid(f"{name} is already used by {owner[norm]}")
         if i > 0 and norm in taken and norm not in kept:
             raise _invalid(f"{name} is already used by {label}")
