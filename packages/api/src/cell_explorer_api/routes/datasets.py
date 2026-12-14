@@ -30,6 +30,7 @@ from cell_explorer_api.services.credentials import (
     mint_credentials,
 )
 from cell_explorer_api.services.dataset_stores import ACTIVE_STORE_JOIN, store_url
+from cell_explorer_api.services.descriptors import Descriptors, effective_descriptors
 from cell_explorer_api.services.facets import (
     ColumnFacts,
     FacetDefinition,
@@ -82,6 +83,7 @@ class DatasetMetadataResponse(BaseModel):
     layers: list[str]
     x_dtype: str | None
     x_encoding: str | None
+    descriptors: Descriptors
     fetched_at: datetime
 
 
@@ -154,6 +156,7 @@ def _obs_columns_response(
 
 def _metadata_to_response(
     metadata: DatasetStoreMetadata | None,
+    store: DatasetStore,
     facet_columns: Mapping[str, str | None] | None,
     definitions: Sequence[FacetDefinition],
 ) -> DatasetMetadataResponse | None:
@@ -192,6 +195,9 @@ def _metadata_to_response(
         layers=metadata.layers,
         x_dtype=metadata.x_dtype,
         x_encoding=metadata.x_encoding,
+        descriptors=Descriptors(
+            **effective_descriptors(metadata.descriptors, store.descriptor_overrides or {})
+        ),
         fetched_at=metadata.fetched_at,
     )
 
@@ -218,7 +224,7 @@ def _dataset_to_response(
             if dataset.collection is not None
             else None
         ),
-        metadata=_metadata_to_response(metadata, dataset.facet_columns, definitions),
+        metadata=_metadata_to_response(metadata, store, dataset.facet_columns, definitions),
     )
 
 

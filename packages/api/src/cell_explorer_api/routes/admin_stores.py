@@ -2,6 +2,7 @@
 
 import uuid
 from datetime import datetime
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel
@@ -16,6 +17,7 @@ from cell_explorer_api.db.models import (
     DatasetStore,
     DatasetStoreMetadata,
     Datasource,
+    utcnow,
 )
 from cell_explorer_api.routes.admin import (
     DatasetAdminResponse,
@@ -28,6 +30,12 @@ from cell_explorer_api.services.dataset_stores import (
     activate_store,
     add_store,
     get_active_store,
+)
+from cell_explorer_api.services.descriptors import (
+    DESCRIPTOR_NAMES,
+    Descriptors,
+    effective_descriptors,
+    validate_override,
 )
 from cell_explorer_api.services.facets import FacetDefinition, load_filters
 from cell_explorer_api.services.metadata_harvest import harvest_and_store
@@ -52,6 +60,16 @@ class StoreCreate(BaseModel):
     label: str | None = None
 
 
+class StoreDescriptors(BaseModel):
+    detected: Descriptors | None
+    overrides: dict[str, Any]
+    effective: Descriptors
+
+
+class DescriptorValue(BaseModel):
+    value: Any = None
+
+
 class StoreResponse(BaseModel):
     id: str
     datasource_id: str
@@ -61,6 +79,7 @@ class StoreResponse(BaseModel):
     created_at: datetime
     metadata: DatasetMetadataAdminResponse | None
     explorable_problems: list[str]
+    descriptors: StoreDescriptors | None
 
 
 class StoreListResponse(BaseModel):
@@ -104,6 +123,20 @@ async def _metadata(db: AsyncSession, store_id: uuid.UUID) -> DatasetStoreMetada
     ).first()
 
 
+def _store_descriptors(
+    store: DatasetStore, metadata: DatasetStoreMetadata | None
+) -> StoreDescriptors | None:
+    if metadata is None:
+        return None
+    overrides = dict(store.descriptor_overrides or {})
+    detected = metadata.descriptors
+    return StoreDescriptors(
+        detected=effective_descriptors(detected, {}) if detected is not None else None,
+        overrides=overrides,
+        effective=effective_descriptors(detected, overrides),
+    )
+
+
 def _store_response(
     store: DatasetStore,
     dataset: Dataset,
@@ -119,6 +152,7 @@ def _store_response(
         created_at=store.created_at,
         metadata=_metadata_response(metadata, dataset, definitions),
         explorable_problems=explorable_problems(metadata),
+        descriptors=_store_descriptors(store, metadata),
     )
 
 
@@ -183,6 +217,60 @@ async def refresh_store(
     await db.refresh(metadata)
     definitions = list(await load_filters(db, enabled_only=True))
     return _store_response(store, dataset, metadata, definitions)
+
+
+async def _set_overrides(
+    db: AsyncSession, dataset: Dataset, store: DatasetStore, overrides: dict
+) -> StoreResponse:
+    """Persist `overrides` (a new dict) and signal caches only when they changed."""
+    if overrides != (store.descriptor_overrides or {}):
+        store.descriptor_overrides = overrides
+        dataset.updated_at = utcnow()
+        await db.commit()
+        await db.refresh(dataset)
+        await db.refresh(store)
+    metadata = await _metadata(db, store.id)
+    definitions = list(await load_filters(db, enabled_only=True))
+    return _store_response(store, dataset, metadata, definitions)
+
+
+def _known_descriptor(name: str) -> None:
+    if name not in DESCRIPTOR_NAMES:
+        raise HTTPException(status_code=404, detail="Unknown descriptor")
+
+
+@router.put("/{store_id}/descriptors/{name}")
+async def put_descriptor(
+    slug: str,
+    store_id: uuid.UUID,
+    name: str,
+    payload: DescriptorValue,
+    db: AsyncSession = Depends(get_db),
+) -> StoreResponse:
+    _known_descriptor(name)
+    dataset = await _dataset_or_404(db, slug)
+    store = await _store_or_404(db, dataset, store_id)
+    metadata = await _metadata(db, store.id)
+    try:
+        value = validate_override(
+            name, payload.value, metadata.var_columns if metadata is not None else None
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    return await _set_overrides(
+        db, dataset, store, {**(store.descriptor_overrides or {}), name: value}
+    )
+
+
+@router.delete("/{store_id}/descriptors/{name}")
+async def delete_descriptor(
+    slug: str, store_id: uuid.UUID, name: str, db: AsyncSession = Depends(get_db)
+) -> StoreResponse:
+    _known_descriptor(name)
+    dataset = await _dataset_or_404(db, slug)
+    store = await _store_or_404(db, dataset, store_id)
+    overrides = {k: v for k, v in (store.descriptor_overrides or {}).items() if k != name}
+    return await _set_overrides(db, dataset, store, overrides)
 
 
 @router.get("/{store_id}/preflight")

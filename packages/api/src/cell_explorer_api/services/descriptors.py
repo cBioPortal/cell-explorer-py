@@ -10,6 +10,7 @@ from collections.abc import Sequence
 
 import numpy as np
 import structlog
+from pydantic import BaseModel
 from zarr_access import AnnDataStore, ZarrStore
 
 log = structlog.get_logger(__name__)
@@ -240,3 +241,57 @@ async def detect_descriptors(
             )
             result[name] = fallback
     return result
+
+
+_DEFAULTS: dict = {
+    "x_value_type": "unknown",
+    "gene_symbol_column": None,
+    "gene_id_type": "unknown",
+    "gene_reference": "unknown",
+}
+
+
+class Descriptors(BaseModel):
+    x_value_type: str
+    gene_symbol_column: str | None
+    gene_id_type: str
+    gene_reference: str
+
+
+def effective_descriptors(detected: dict | None, overrides: dict) -> dict:
+    """All four descriptors: override if its key is present, else detected, else default.
+
+    An override of None for gene_symbol_column is a value (the var index), not
+    "no override".
+    """
+    detected = detected or {}
+    return {
+        name: overrides[name] if name in overrides else detected.get(name, _DEFAULTS[name])
+        for name in DESCRIPTOR_NAMES
+    }
+
+
+def validate_override(name: str, value: object, var_columns: Sequence[str] | None) -> object:
+    """The value to store for an override, or ValueError with a user-facing message."""
+    if name == "gene_symbol_column":
+        if value is None:
+            return None
+        if var_columns is None:
+            raise ValueError("store has no harvested var columns — refresh metadata first")
+        if not isinstance(value, str) or value not in var_columns:
+            raise ValueError(f"var column '{value}' not in this store")
+        return value
+    if name in ("x_value_type", "gene_id_type"):
+        domain = X_VALUE_TYPES if name == "x_value_type" else GENE_ID_TYPES
+        if value == "unknown" or value not in domain:
+            allowed = ", ".join(v for v in domain if v != "unknown")
+            raise ValueError(f"{name} must be one of: {allowed}")
+        return value
+    if name == "gene_reference":
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError("gene_reference must be a non-empty string")
+        value = value.strip()
+        if len(value) > 100:
+            raise ValueError("gene_reference must be at most 100 characters")
+        return value
+    raise ValueError("Unknown descriptor")
