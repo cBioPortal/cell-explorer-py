@@ -5,6 +5,7 @@ import json
 import logging
 import random
 import re
+import uuid
 
 import httpx
 import pytest
@@ -323,6 +324,14 @@ def test_dataset_and_denial_reason(authed):
     assert (anon["status"], anon["reason"]) == (401, "not signed in")
     assert (disabled_ds["status"], disabled_ds["reason"]) == (401, "account disabled")
     assert (disabled["status"], disabled["reason"]) == (403, "account disabled")
+
+
+def test_store_preview_denial_reason(authed):
+    client, settings, _ = authed
+    r = client.get(f"/api/datasets/priv?store={uuid.uuid4()}")
+    assert r.status_code == 403
+    (rec,) = _access(settings)
+    assert (rec["status"], rec["reason"]) == (403, "store preview requires admin")
 
 
 def test_unknown_dataset_records_requested_name(authed):

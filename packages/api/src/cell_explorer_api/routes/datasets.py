@@ -252,9 +252,13 @@ async def _preview_store(
     """An inactive store to preview, for admins only.
 
     The admin check comes before the lookup so a non-admin cannot probe which
-    store ids exist.
+    store ids exist. A dataset hidden from an MCP caller stays a 404, so the
+    store parameter cannot reveal that it exists.
     """
+    if user is not None and user.via_mcp and not user_can_access(dataset, user=user):
+        raise HTTPException(status_code=404, detail="Dataset not found")
     if user is None or user.via_mcp or "admin" not in user.roles:
+        request_context.note_denial("store preview requires admin")
         raise HTTPException(status_code=403, detail="Store preview requires admin")
     row = (
         await db.exec(

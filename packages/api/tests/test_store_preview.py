@@ -18,7 +18,9 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from sqlmodel import SQLModel
 from sqlmodel.ext.asyncio.session import AsyncSession
 
+from cell_explorer_api.auth.models import User
 from cell_explorer_api.auth.oidc import OidcClient
+from cell_explorer_api.auth.optional import optional_auth
 from cell_explorer_api.config import Settings
 from cell_explorer_api.db.models import DatasetStoreMetadata, Datasource, DatasourceType
 from cell_explorer_api.main import create_app
@@ -179,3 +181,31 @@ def test_get_without_store_param_unchanged(preview_app):
     assert body["metadata"]["n_obs"] == 100
     res = client.post("/api/datasets/pub/access")
     assert res.json()["url"] == "https://cdn.example.com/pub/v1.zarr"
+
+
+def _mcp_admin_client(app) -> TestClient:
+    app.dependency_overrides[optional_auth] = lambda: User(
+        sub="mcp-1", roles=["admin"], via_mcp=True
+    )
+    return TestClient(app)
+
+
+def test_preview_refused_for_mcp_admin(preview_app):
+    client = _mcp_admin_client(preview_app)
+    sid = preview_app.state.store_ids["pub"]
+    res = client.get(f"/api/datasets/pub?store={sid}")
+    assert res.status_code == 403
+    assert res.json() == {"detail": "Store preview requires admin"}
+    assert client.post(f"/api/datasets/pub/access?store={sid}").status_code == 403
+
+
+def test_preview_hidden_dataset_404_for_mcp(preview_app):
+    # priv is private with MCP off: hidden from MCP callers as nonexistent,
+    # so a store parameter must not reveal it exists.
+    client = _mcp_admin_client(preview_app)
+    for store in (preview_app.state.store_ids["priv"], uuid.uuid4()):
+        res = client.get(f"/api/datasets/priv?store={store}")
+        assert res.status_code == 404
+        assert res.json() == {"detail": "Dataset not found"}
+        assert client.post(f"/api/datasets/priv/access?store={store}").status_code == 404
+    assert client.get("/api/datasets/no-such?store=" + str(uuid.uuid4())).status_code == 404
