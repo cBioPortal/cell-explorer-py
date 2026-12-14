@@ -204,6 +204,21 @@ async def test_preflight_reports_default_view_warning(app_with_datasource):
     assert ok.json()["warnings"] == []
 
 
+async def test_preflight_warns_what_visitors_lose(app_with_datasource):
+    app, ds = app_with_datasource
+    async with _client_with_dataset(app, ds) as client:
+        # chat_obs has no tissue columns and no obsm at all.
+        store = (await _add_store(client, ds, "chat_obs_v3.zarr")).json()
+        res = await client.get(
+            f"/api/admin/datasets/tiny/stores/{store['id']}/preflight", headers=AUTH_HEADER
+        )
+    assert res.status_code == 200
+    assert res.json()["warnings"] == [
+        "obs columns not in store: tissue, tissue_ontology_term_id, observation_joinid",
+        "obsm keys not in store: X_umap",
+    ]
+
+
 async def test_delete_active_store_409(app_with_datasource):
     app, ds = app_with_datasource
     async with _client_with_dataset(app, ds) as client:

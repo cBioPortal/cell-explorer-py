@@ -26,6 +26,7 @@ from cell_explorer_api.services.dataset_stores import (
     StoreConflict,
     activate_store,
     add_store,
+    get_active_store,
 )
 from cell_explorer_api.services.facets import FacetDefinition, load_filters
 from cell_explorer_api.services.metadata_harvest import harvest_and_store
@@ -34,6 +35,7 @@ from cell_explorer_api.services.store_checks import (
     explorable_problems,
     load_gene_names,
     not_explorable,
+    store_change_warnings,
 )
 
 router = APIRouter(
@@ -187,9 +189,14 @@ async def preflight_store(
     gene_names = None
     if (dataset.default_view or {}).get("gene"):
         gene_names = await load_gene_names(dataset, store, await _datasource(db, store))
+    active = await get_active_store(db, dataset.id)
+    definitions = await load_filters(db, enabled_only=True)
+    change = store_change_warnings(
+        await _metadata(db, active.id), metadata, dataset.facet_columns, definitions
+    )
     return PreflightResponse(
         explorable_problems=explorable_problems(metadata),
-        warnings=default_view_warnings(dataset.default_view, metadata, gene_names),
+        warnings=default_view_warnings(dataset.default_view, metadata, gene_names) + change,
     )
 
 

@@ -3,7 +3,12 @@
 from datetime import datetime, timezone
 
 from cell_explorer_api.db.models import DatasetStoreMetadata
-from cell_explorer_api.services.store_checks import default_view_warnings, explorable_problems
+from cell_explorer_api.services.facets import FacetDefinition
+from cell_explorer_api.services.store_checks import (
+    default_view_warnings,
+    explorable_problems,
+    store_change_warnings,
+)
 
 
 def _meta(**over) -> DatasetStoreMetadata:
@@ -124,3 +129,85 @@ def test_default_view_gene_unchecked_when_names_unavailable():
 
 def test_default_view_none_has_no_warnings():
     assert default_view_warnings(None, None, None) == []
+
+
+# --- What switching the active store would change for visitors ---
+
+FILTERS = [
+    FacetDefinition("tissue", "Tissue", 10, "tissue", ()),
+    FacetDefinition("cell_type", "Cell type", 20, "cell_type", ("celltype",)),
+]
+
+
+def _cat(n: int = 3) -> dict:
+    return {"dtype": "categorical", "cardinality": n, "values": None}
+
+
+def _store_meta(columns: dict, obsm=("X_umap",)) -> DatasetStoreMetadata:
+    return _meta(
+        obs_columns=list(columns),
+        obs_facets=columns,
+        obsm_keys=list(obsm),
+        obsm_ncols={k: 2 for k in obsm},
+    )
+
+
+ACTIVE = _store_meta({"tissue": _cat(), "cell_type": _cat(), "donor": _cat()})
+
+
+def test_change_superset_is_silent():
+    candidate = _store_meta(
+        {"tissue": _cat(), "cell_type": _cat(), "donor": _cat(), "n_counts": {"dtype": "numeric"}},
+        obsm=("X_umap", "X_pca"),
+    )
+    assert store_change_warnings(ACTIVE, candidate, {}, FILTERS) == []
+
+
+def test_change_warns_filter_column_missing():
+    candidate = _store_meta({"cell_type": _cat(), "donor": _cat(), "organ": _cat()})
+    warnings = store_change_warnings(ACTIVE, candidate, {}, FILTERS)
+    assert "filter 'tissue': column 'tissue' not in store" in warnings
+
+
+def test_change_warns_filter_column_not_usable():
+    candidate = _store_meta({"tissue": _cat(500), "cell_type": _cat(), "donor": _cat()})
+    warnings = store_change_warnings(ACTIVE, candidate, {}, FILTERS)
+    assert warnings == ["filter 'tissue': column 'tissue' no longer usable as a filter"]
+
+
+def test_change_warns_filter_now_uses_other_column():
+    # The mapping names `celltype`; only the candidate has it, so the active
+    # store resolves nothing for cell_type and the candidate resolves `celltype`.
+    candidate = _store_meta({"tissue": _cat(), "celltype": _cat(), "cell_type": _cat(), "donor": _cat()})
+    mapping = {"cell_type": "celltype"}
+    warnings = store_change_warnings(ACTIVE, candidate, mapping, FILTERS)
+    assert warnings == ["filter 'cell_type': now uses column 'celltype'"]
+
+
+def test_change_warns_missing_obs_columns_first_ten():
+    many = {f"c{i:02d}": _cat() for i in range(13)}
+    active = _store_meta(many)
+    candidate = _store_meta({})
+    assert store_change_warnings(active, candidate, {}, []) == [
+        "obs columns not in store: c00, c01, c02, c03, c04, c05, c06, c07, c08, c09 (+3 more)"
+    ]
+    candidate = _store_meta({k: v for k, v in many.items() if k not in ("c03", "c07")})
+    assert store_change_warnings(active, candidate, {}, []) == [
+        "obs columns not in store: c03, c07"
+    ]
+
+
+def test_change_warns_missing_obsm_keys():
+    candidate = _store_meta(
+        {"tissue": _cat(), "cell_type": _cat(), "donor": _cat()}, obsm=("X_tsne",)
+    )
+    assert store_change_warnings(ACTIVE, candidate, {}, FILTERS) == [
+        "obsm keys not in store: X_umap"
+    ]
+
+
+def test_change_skipped_without_both_harvests():
+    assert store_change_warnings(None, ACTIVE, {}, FILTERS) == []
+    assert store_change_warnings(ACTIVE, None, {}, FILTERS) == []
+    never = _meta(fetched_at=None, status="error", obs_columns=[], obs_facets={})
+    assert store_change_warnings(ACTIVE, never, {}, FILTERS) == []
