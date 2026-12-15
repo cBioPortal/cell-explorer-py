@@ -33,16 +33,24 @@ async def read_categories(zarr_store: ZarrStore, column: str) -> list[str]:
     return [str(v) for v in await arr.getitem(slice(None))]
 
 
+# `is_primary` has no ontology; CELLxGENE's own flag column plays the id twin.
+PRIMARY_COLUMN = "is_primary_data"
+_BOOL_LABELS = ["False", "True"]
+
+
 def sibling_id_column(
     column: str, obs_columns: set[str], canonical: str | None = None
 ) -> str | None:
     """The ontology-id twin of `column`: `<column>_ontology_term_id`, else the field's.
 
-    `canonical` is the canonical name of the schema field the column feeds.
+    `canonical` is the canonical name of the schema field the column feeds;
+    for `is_primary` (canonical `is_primary_data`) the twin is that column.
     """
     for base in (column, canonical):
         if base and f"{base}{ID_SUFFIX}" in obs_columns and f"{base}{ID_SUFFIX}" != column:
             return f"{base}{ID_SUFFIX}"
+    if canonical == PRIMARY_COLUMN and column != PRIMARY_COLUMN and PRIMARY_COLUMN in obs_columns:
+        return PRIMARY_COLUMN
     return None
 
 
@@ -60,9 +68,9 @@ def _blocks(n: int, step: int) -> Iterator[slice]:
         yield slice(start, min(start + step, n))
 
 
-async def _read_codes(zarr_store: ZarrStore, column: str) -> tuple[object, int]:
-    """The codes array and its read step under the current _READ_TARGET."""
-    arr = await zarr_store.get_array(f"obs/{column}/codes")
+async def _read_codes(zarr_store: ZarrStore, path: str) -> tuple[object, int]:
+    """The codes array at `path` and its read step under the current _READ_TARGET."""
+    arr = await zarr_store.get_array(path)
     shards = getattr(arr, "shards", None)
     return arr, _read_step(arr.chunks[0], shards[0] if shards else None, _READ_TARGET)
 
@@ -80,21 +88,26 @@ def _tally(
 
 
 async def count_and_pair(
-    zarr_store: ZarrStore, column: str, id_column: str | None
+    zarr_store: ZarrStore, column: str, id_column: str | None, *, id_is_bool: bool = False,
 ) -> tuple[dict[str, int] | None, dict[str, list[str]] | None]:
     """Per-label cell counts and label -> sorted ids, or (None, None) on any failure.
 
     Code -1 (missing) is skipped. Pairs are None when there is no id column.
+    A bool id column (`id_is_bool`) pairs as "False"/"True".
     """
     try:
         labels = await read_categories(zarr_store, column)
-        arr, step = await _read_codes(zarr_store, column)
+        arr, step = await _read_codes(zarr_store, f"obs/{column}/codes")
         n = int(arr.shape[0])
         counts = np.zeros(len(labels), dtype=np.int64)
         id_arr = ids = None
         if id_column is not None:
-            ids = await read_categories(zarr_store, id_column)
-            id_arr, id_step = await _read_codes(zarr_store, id_column)
+            if id_is_bool:
+                ids = _BOOL_LABELS
+                id_arr, id_step = await _read_codes(zarr_store, f"obs/{id_column}")
+            else:
+                ids = await read_categories(zarr_store, id_column)
+                id_arr, id_step = await _read_codes(zarr_store, f"obs/{id_column}/codes")
             if int(id_arr.shape[0]) != n:
                 raise ValueError("id column length differs from column length")
             step = min(step, id_step)

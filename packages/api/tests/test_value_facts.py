@@ -10,7 +10,12 @@ from sqlmodel import SQLModel
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from cell_explorer_api.db import create_engine
-from cell_explorer_api.db.models import Datasource, DatasourceType
+from cell_explorer_api.db.models import (
+    DatasetFieldBinding,
+    DatasetValueMap,
+    Datasource,
+    DatasourceType,
+)
 from cell_explorer_api.services.dataset_stores import get_active_store
 from cell_explorer_api.services.metadata_harvest import (
     harvest_and_store,
@@ -190,3 +195,22 @@ async def test_small_read_target_gives_the_same_counts_and_pairs(parts, monkeypa
     ct = row.value_facts["cell_type"]
     assert ct["counts"] == {"T": 40, "B": 40, "NK": 40}
     assert ct["id_pairs"] == {"T": ["CL:1"], "B": ["CL:2"], "NK": ["CL:3", "CL:4"]}
+
+
+@pytest.mark.parametrize("path", ["primary_bool_v3.zarr", "primary_cat_v3.zarr"])
+async def test_is_primary_pairs_with_is_primary_data(parts, path):
+    from sqlmodel import select
+
+    session, dataset, store, ds = parts
+    session.add(DatasetFieldBinding(dataset_id=dataset.id, field_key="is_primary", source_column="primary"))
+    await session.flush()
+    store.path = path
+    row = await harvest_and_store(session, dataset, store, ds)
+    primary = row.value_facts["primary"]
+    assert primary["counts"] == {"maybe": 2, "no": 3, "yes": 3}
+    assert primary["id_column"] == "is_primary_data"
+    assert primary["id_pairs"] == {"yes": ["True"], "no": ["False"], "maybe": ["False", "True"]}
+    entries = (await session.exec(select(DatasetValueMap).where(
+        DatasetValueMap.field_key == "is_primary"))).all()
+    assert {(e.source_value, e.target, e.suggestion_source) for e in entries} == {
+        ("yes", "true", "file_ids"), ("no", "false", "file_ids")}, "a label with both flags is left"

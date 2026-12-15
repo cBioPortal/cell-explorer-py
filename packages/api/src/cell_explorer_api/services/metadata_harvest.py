@@ -32,8 +32,16 @@ from cell_explorer_api.services.fields import (
     resolve_bindings,
     resolve_for_dataset,
 )
-from cell_explorer_api.services.store_metadata import StoreMetadata, extract_store_metadata
-from cell_explorer_api.services.value_facts import count_and_pair, sibling_id_column
+from cell_explorer_api.services.store_metadata import (
+    StoreMetadata,
+    extract_store_metadata,
+    obs_column_raw_dtype,
+)
+from cell_explorer_api.services.value_facts import (
+    PRIMARY_COLUMN,
+    count_and_pair,
+    sibling_id_column,
+)
 from cell_explorer_api.services.value_map.store import apply_suggestions
 from cell_explorer_api.services.value_map.view import mapped_fields, recorded_values
 
@@ -53,6 +61,10 @@ class HarvestOutcome:
     error: str | None = None
 
 
+def _is_bool(zarr_store: ZarrStore, column: str) -> bool:
+    return obs_column_raw_dtype(zarr_store, column).lstrip("|<>") in ("bool", "b1")
+
+
 async def _add_counts(
     zarr_store: ZarrStore, metadata: StoreMetadata, count_columns: CountColumns, ds: str
 ) -> StoreMetadata:
@@ -69,9 +81,12 @@ async def _add_counts(
         if entry is None:
             continue
         id_column = entry["id_column"] or sibling_id_column(column, obs_columns, canonical)
-        if id_column not in facts:
+        # is_primary_data is usually a bool column, so it has no value facts of its own.
+        id_is_bool = id_column == PRIMARY_COLUMN and id_column not in facts and _is_bool(
+            zarr_store, id_column)
+        if id_column not in facts and not id_is_bool:
             id_column = None
-        counts, pairs = await count_and_pair(zarr_store, column, id_column)
+        counts, pairs = await count_and_pair(zarr_store, column, id_column, id_is_bool=id_is_bool)
         entry.update(counts=counts, id_pairs=pairs, id_column=id_column)
     return replace(metadata, value_facts=facts)
 

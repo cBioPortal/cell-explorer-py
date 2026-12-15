@@ -239,6 +239,20 @@ def _value_facts_adata() -> "ad.AnnData":
     return adata
 
 
+def _primary_adata(categorical_ids: bool) -> "ad.AnnData":
+    """A `primary` label column beside CELLxGENE's `is_primary_data` (bool, or categorical)."""
+    labels = ["yes", "no", "yes", "no", "yes", "no", "maybe", "maybe"]
+    flags = [True, False] * 4  # "maybe" pairs with both
+    ids = pd.Categorical([str(f) for f in flags]) if categorical_ids else np.array(flags)
+    return ad.AnnData(
+        X=np.zeros((len(labels), 2), dtype="float32"),
+        obs=pd.DataFrame(
+            {"primary": pd.Categorical(labels), "is_primary_data": ids},
+            index=[f"cell{i}" for i in range(len(labels))],
+        ),
+    )
+
+
 @pytest.fixture(scope="session")
 def zarr_fixtures(tmp_path_factory) -> Path:
     """Generate v2 + v3 AnnData stores and two malformed stores."""
@@ -275,6 +289,8 @@ def zarr_fixtures(tmp_path_factory) -> Path:
 
     _chat_obs_adata().write_zarr(str(root / "chat_obs_v3.zarr"))
     _value_facts_adata().write_zarr(str(root / "value_facts_v3.zarr"))
+    _primary_adata(categorical_ids=False).write_zarr(str(root / "primary_bool_v3.zarr"))
+    _primary_adata(categorical_ids=True).write_zarr(str(root / "primary_cat_v3.zarr"))
     ad.settings.zarr_write_format = 2
     _chat_obs_adata().write_zarr(str(root / "chat_obs_v2.zarr"))
     zarr.consolidate_metadata(str(root / "chat_obs_v2.zarr"))
