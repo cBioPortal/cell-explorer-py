@@ -34,6 +34,7 @@ from cell_explorer_api.db.models import (
     Collection,
     Dataset,
     DatasetFieldBinding,
+    DatasetLineage,
     DatasetStore,
     DatasetStoreMetadata,
     Datasource,
@@ -278,6 +279,12 @@ async def test_copy_from_sqlite(sqlite_url, migrated_url):
                     obs_facets={"cell_type": {"dtype": "categorical", "cardinality": 3}},
                 ),
             )
+            # A derived dataset (no store) so the lineage table is copied too.
+            subset = Dataset(datasource_id=ds.id, name="A subset", slug="a-subset", path="a-sub.zarr",
+                             primary_status="derived")
+            session.add(subset)
+            await session.flush()
+            session.add(DatasetLineage(dataset_id=subset.id, derived_from_dataset_id=dataset.id))
             thread = ChatThread(user_sub="user-1", dataset_id=dataset.id, title="t")
             session.add(thread)
             await session.flush()
@@ -311,7 +318,8 @@ async def test_copy_from_sqlite(sqlite_url, migrated_url):
 
     counts = await copy(sqlite_url, migrated_url)
     assert counts == {
-        "datasources": 1, "collections": 1, "datasets": 1, "dataset_stores": 1, "dataset_store_metadata": 1,
+        "datasources": 1, "collections": 1, "datasets": 2, "dataset_lineage": 1,
+        "dataset_stores": 1, "dataset_store_metadata": 1,
         "chat_threads": 1, "chat_messages": 1, "chat_feedback": 1, "chat_usage": 0,
         "oauth_clients": 0, "mcp_resources": 0, "oauth_pending_authorizations": 0,
         "oauth_grants": 0, "oauth_codes": 0, "oauth_tokens": 0, "fields": 10, "filters": 5,
@@ -328,6 +336,9 @@ async def test_copy_from_sqlite(sqlite_url, migrated_url):
             assert copied.default_view == {"pointSize": 3}
             assert copied.created_at == dataset.created_at
             assert (await session.get(Datasource, ds.id)).type is DatasourceType.HTTP_TOKEN
+            lineage = (await session.exec(select(DatasetLineage))).all()
+            assert [(r.dataset_id, r.derived_from_dataset_id) for r in lineage] == [(subset.id, dataset.id)]
+            assert (await session.get(Dataset, subset.id)).primary_status == "derived"
             assert (await session.get(ChatMessageRow, message.id)).content == "hi ✓"
             assert (await session.get(Field, "tissue")).label == "Organ site"
             assert (await session.get(Field, "grade")).canonical == "grade"
