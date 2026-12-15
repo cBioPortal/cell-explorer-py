@@ -52,14 +52,10 @@ def read_ontology(name: str) -> dict[str, RawTerm]:
     raw = (files_root() / reference_file("ontology", name).filename).read_bytes()
     if name == "OncoTree":
         return _read_oncotree(raw)
-    data = json.loads(
-        zstandard.ZstdDecompressor().stream_reader(io.BytesIO(raw)).read()
-    )
+    data = json.loads(zstandard.ZstdDecompressor().stream_reader(io.BytesIO(raw)).read())
     terms: dict[str, RawTerm] = {}
     for term_id, entry in data.items():
-        ancestors = sorted(
-            entry.get("ancestors", {}).items(), key=lambda kv: (kv[1], kv[0])
-        )
+        ancestors = sorted(entry.get("ancestors", {}).items(), key=lambda kv: (kv[1], kv[0]))
         terms[term_id] = RawTerm(
             term_id=term_id,
             label=entry.get("label", ""),
@@ -75,10 +71,6 @@ def read_ontology(name: str) -> dict[str, RawTerm]:
 
 @cache
 def read_gene_ids(organism: Literal["human", "mouse"]) -> frozenset[str]:
-    raw = (
-        files_root() / reference_file("genes", "GENCODE", organism).filename
-    ).read_bytes()
+    raw = (files_root() / reference_file("genes", "GENCODE", organism).filename).read_bytes()
     text = gzip.decompress(raw).decode()
-    return frozenset(
-        row[0].split(".")[0] for row in csv.reader(io.StringIO(text)) if row
-    )
+    return frozenset(row[0].split(".")[0] for row in csv.reader(io.StringIO(text)) if row)
