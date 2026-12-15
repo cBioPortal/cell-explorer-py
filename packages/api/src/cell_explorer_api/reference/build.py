@@ -20,6 +20,8 @@ import os
 import shutil
 import sys
 import tempfile
+import time
+import urllib.error
 import urllib.request
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
@@ -376,12 +378,23 @@ def build(
     return report
 
 
-def _http_fetch(url: str) -> bytes:
+RETRY_BACKOFF = (2, 5)
+
+
+def _http_fetch(url: str, opener=urllib.request.urlopen, sleep=time.sleep) -> bytes:
+    """Fetch a URL, retrying connection errors (not hash mismatches) with backoff."""
     req = urllib.request.Request(
         url, headers={"User-Agent": "cell-explorer-reference-build"}
     )
-    with urllib.request.urlopen(req, timeout=600) as resp:
-        return resp.read()
+    for delay in (*RETRY_BACKOFF, None):
+        try:
+            with opener(req, timeout=600) as resp:
+                return resp.read()
+        except (urllib.error.URLError, ConnectionError):
+            if delay is None:
+                raise
+            sleep(delay)
+    raise AssertionError("unreachable")
 
 
 def main(argv: Sequence[str] | None = None) -> None:

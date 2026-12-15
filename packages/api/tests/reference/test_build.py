@@ -308,3 +308,48 @@ def test_missing_licence_warns(tmp_path, capsys):
     err = capsys.readouterr().err
     assert "TT" in err
     assert "licence" in err.lower()
+
+
+def test_fetch_retries_connection_errors():
+    import urllib.error
+
+    from cell_explorer_api.reference import build as build_mod
+
+    class _Resp:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def read(self):
+            return b"payload"
+
+    calls, sleeps = [], []
+
+    def opener(req, timeout):
+        calls.append(req.full_url)
+        if len(calls) < 3:
+            raise urllib.error.URLError(ConnectionRefusedError(61, "refused"))
+        return _Resp()
+
+    assert (
+        build_mod._http_fetch(
+            "https://example.org/x", opener=opener, sleep=sleeps.append
+        )
+        == b"payload"
+    )
+    assert len(calls) == 3
+    assert sleeps == [2, 5]
+
+    calls.clear()
+
+    def always_fail(req, timeout):
+        calls.append(1)
+        raise urllib.error.URLError(ConnectionRefusedError(61, "refused"))
+
+    with pytest.raises(urllib.error.URLError):
+        build_mod._http_fetch(
+            "https://example.org/x", opener=always_fail, sleep=lambda s: None
+        )
+    assert len(calls) == 3
