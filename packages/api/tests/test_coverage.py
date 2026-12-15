@@ -149,3 +149,46 @@ async def test_query_count_does_not_grow_with_datasets(engine):
     many = await run()
     assert (few[0], many[0]) == (3, 9)
     assert many[1] == few[1]
+
+
+async def test_missing_lists_next_level(engine):
+    """`missing` holds the items blocking the level above the row's level only."""
+    core = {"cell_type": {"T": 3}, "tissue": {"lung": 3}, "disease": {"normal": 3},
+            "assay": {"10x": 3}, "organism": {"human": 3}}
+    descriptors = {"x_value_type": "log1p", "gene_symbol_column": "gene_name",
+                   "gene_id_type": "symbol", "gene_reference": "unknown"}
+    async with AsyncSession(engine, expire_on_commit=False) as s:
+        ds = (await s.exec(select(Datasource))).first()
+        await make_dataset(s, datasource=ds, slug="m-unharvested")
+        for slug in ("m-described", "m-harmonised"):
+            d = await make_dataset(s, datasource=ds, slug=slug,
+                                   metadata=_metadata(core) | {"descriptors": descriptors},
+                                   bindings={c: (c, None) for c in core})
+            if slug == "m-harmonised":
+                s.add_all([DatasetValueMap(dataset_id=d.id, field_key=c, source_value=next(iter(v)),
+                                           target="x:1", status="confirmed", updated_by="t")
+                           for c, v in core.items()])
+        await s.commit()
+    await _make(engine, "m-nostore", {"cell_type": {"a": 1}}, active=False)
+    await _make(engine, "m-explorable", {"cell_type": {"a": 1}})
+    rows, _ = await _get(engine)
+
+    def missing(slug):
+        return [(m["text"], m["tab"], m["field"]) for m in rows[slug]["missing"]]
+
+    assert rows["m-nostore"]["level"] == "not_explorable"
+    assert missing("m-nostore") == [("No active store", "stores", None)]
+    assert rows["m-unharvested"]["level"] == "not_explorable"
+    assert missing("m-unharvested") == [("not harvested", "stores", None)]
+    assert rows["m-explorable"]["level"] == "explorable"
+    assert missing("m-explorable") == [
+        ("Tissue: not bound", "fields", "tissue"), ("Disease: not bound", "fields", "disease"),
+        ("Assay: not bound", "fields", "assay"), ("Organism: not bound", "fields", "organism"),
+        ("Refresh metadata to record descriptors", "overview", None)]
+    assert rows["m-described"]["level"] == "described"
+    assert missing("m-described") == [
+        (f"{label}: 1 value not confirmed", "ontology", key)
+        for key, label in (("cell_type", "Cell type"), ("tissue", "Tissue"), ("disease", "Disease"),
+                           ("assay", "Assay"), ("organism", "Organism"))]
+    assert rows["m-harmonised"]["level"] == "harmonised"
+    assert missing("m-harmonised") == []

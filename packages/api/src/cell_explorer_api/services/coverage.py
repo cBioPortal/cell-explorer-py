@@ -11,7 +11,12 @@ from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from cell_explorer_api.db.models import Collection, Dataset, DatasetValueMap
-from cell_explorer_api.services.conformance import CORE_FIELDS, conformance_many, load_active_stores
+from cell_explorer_api.services.conformance import (
+    CORE_FIELDS,
+    MissingItem,
+    conformance_many,
+    load_active_stores,
+)
 from cell_explorer_api.services.fields import FieldDef, load_all_bindings, load_fields
 from cell_explorer_api.services.lineage import load_lineage
 
@@ -35,6 +40,7 @@ class CoverageRow(BaseModel):
     primary_status: str
     derived_from: list[str]
     level: str
+    missing: list[MissingItem]  # what blocks the next level up; empty when harmonised
     fields: list[FieldCoverage]  # core fields first, then other bound schema fields
     unconfirmed: int  # suggested + unmapped over bound fields with recorded values
     last_change: datetime | None  # latest value map update
@@ -42,6 +48,10 @@ class CoverageRow(BaseModel):
 
 class CoverageResponse(BaseModel):
     datasets: list[CoverageRow]
+
+
+NO_STORE = MissingItem(text="No active store", tab="stores")
+NEXT_LEVEL = {"not_explorable": "explorable", "explorable": "described", "described": "harmonised"}
 
 
 def _unbound(f: FieldDef) -> FieldCoverage:
@@ -67,7 +77,11 @@ async def coverage(db: AsyncSession) -> CoverageResponse:
     rows = []
     for dataset, collection in datasets:
         a = assessed.get(dataset.id)
-        level = a.conformance.level if a is not None else "not_explorable"
+        if a is None:
+            level, missing = "not_explorable", [NO_STORE]
+        else:
+            level = a.conformance.level
+            missing = a.conformance.missing[NEXT_LEVEL[level]] if level in NEXT_LEVEL else []
         # Fields come in load_fields order, so covs already is.
         covs = {key: FieldCoverage(
                     field=key, label=schema[key].label, bound=True, total=c.total,
@@ -80,7 +94,7 @@ async def coverage(db: AsyncSession) -> CoverageResponse:
         rows.append(CoverageRow(
             slug=dataset.slug, name=dataset.name, collection=collection,
             primary_status=dataset.primary_status, derived_from=lineage.get(dataset.id, []),
-            level=level, fields=listed, unconfirmed=unconfirmed, last_change=changed.get(dataset.id),
+            level=level, missing=missing, fields=listed, unconfirmed=unconfirmed, last_change=changed.get(dataset.id),
         ))
     rows.sort(key=lambda r: (-r.unconfirmed, r.name.casefold(), r.slug))
     return CoverageResponse(datasets=rows)
