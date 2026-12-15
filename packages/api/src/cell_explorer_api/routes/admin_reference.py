@@ -49,7 +49,7 @@ class ReferenceResponse(BaseModel):
 
 
 @router.get("/terms", response_model=TermSearchResponse)
-async def search_field_terms(
+def search_field_terms(
     field: str,
     q: str,
     limit: int = Query(20, ge=1, le=50),
@@ -73,7 +73,8 @@ async def get_reference(db: AsyncSession = Depends(get_db)) -> ReferenceResponse
     rows = (
         await db.exec(
             select(ReferenceRelease).order_by(
-                ReferenceRelease.kind, ReferenceRelease.name, ReferenceRelease.organism
+                ReferenceRelease.kind, ReferenceRelease.name,
+                ReferenceRelease.organism.asc().nulls_first(),
             )
         )
     ).all()
@@ -91,7 +92,3 @@ async def get_reference(db: AsyncSession = Depends(get_db)) -> ReferenceResponse
             for f in FIELD_REFERENCES.values()
         ],
     )
-
-
-def create_admin_reference_router() -> APIRouter:
-    return router

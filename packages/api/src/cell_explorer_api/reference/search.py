@@ -5,6 +5,7 @@ Only trimmed entries are cached per field; the parsed ontologies are dropped aft
 
 from dataclasses import dataclass
 from functools import cache
+from threading import Lock
 
 from cell_explorer_api.reference.fields import ORGANISM_LABELS, field_reference
 from cell_explorer_api.reference.files import read_ontology
@@ -31,8 +32,24 @@ def _norm(text: str) -> str:
     return " ".join(text.casefold().split())
 
 
-@cache
+@dataclass(frozen=True)
+class _Prepared:
+    entry: SearchEntry
+    nid: str
+    nlabel: str
+    nsyns: tuple[tuple[str, str], ...]  # (raw, normalised)
+
+
+_BUILD_LOCK = Lock()
+
+
 def field_index(field: str) -> tuple[SearchEntry, ...]:
+    with _BUILD_LOCK:
+        return _field_index(field)
+
+
+@cache
+def _field_index(field: str) -> tuple[SearchEntry, ...]:
     """Allowed, non-deprecated terms of a field; empty for fields without an ontology."""
     ref = field_reference(field)
     if ref is None:
@@ -65,18 +82,46 @@ def allowed_term(field: str, term_id: str) -> SearchEntry | None:
     return _by_id(field).get(term_id)
 
 
-@cache
 def _by_id(field: str) -> dict[str, SearchEntry]:
-    return {e.term_id: e for e in field_index(field)}
+    with _BUILD_LOCK:
+        return _build_by_id(field)
 
 
-def _rank(entry: SearchEntry, q: str) -> tuple[int, str | None] | None:
-    if _norm(entry.term_id) == q:
+@cache
+def _build_by_id(field: str) -> dict[str, SearchEntry]:
+    return {e.term_id: e for e in _field_index(field)}
+
+
+def _interned_norm(text: str) -> str:
+    n = _norm(text)
+    return text if n == text else n
+
+
+def _prepared(field: str) -> tuple[_Prepared, ...]:
+    with _BUILD_LOCK:
+        return _build_prepared(field)
+
+
+@cache
+def _build_prepared(field: str) -> tuple[_Prepared, ...]:
+    return tuple(
+        _Prepared(
+            e,
+            _interned_norm(e.term_id),
+            _interned_norm(e.label),
+            tuple((s, _interned_norm(s)) for s in e.synonyms),
+        )
+        for e in _field_index(field)
+    )
+
+
+def _rank(p: _Prepared, q: str) -> tuple[int, str | None] | None:
+    if p.nid == q:
         return 0, None
-    label = _norm(entry.label)
+    label = p.nlabel
     if label == q:
         return 1, None
-    syns = [(s, _norm(s)) for s in entry.synonyms]
+    syns = p.nsyns
     for raw, s in syns:
         if s == q:
             return 2, raw
@@ -98,10 +143,10 @@ def search_terms(field: str, q: str, limit: int = 20) -> list[SearchHit]:
     if not nq:
         return []
     scored = []
-    for entry in field_index(field):
-        r = _rank(entry, nq)
+    for p in _prepared(field):
+        r = _rank(p, nq)
         if r is not None:
-            scored.append((r[0], len(entry.label), entry.term_id, r[1], entry))
+            scored.append((r[0], len(p.entry.label), p.entry.term_id, r[1], p.entry))
     scored.sort(key=lambda s: s[:3])
     return [
         SearchHit(e.term_id, e.label, e.synonyms, e.ontology, matched)

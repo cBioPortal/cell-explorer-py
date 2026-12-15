@@ -70,11 +70,22 @@ def test_reference_lists_releases_and_fields(seeded_app):
     body = res.json()
     assert len(body["releases"]) == 10
     assert set(body["releases"][0]) == {"kind", "name", "organism", "version", "active"}
-    keys = [(r["kind"], r["name"], r["organism"] or "") for r in body["releases"]]
-    assert keys == sorted(keys)
+    keys = [(r["kind"], r["name"], r["organism"]) for r in body["releases"]]
+    # NULL organism sorts first within a (kind, name), on every database
+    assert keys == sorted(keys, key=lambda k: (k[0], k[1], k[2] is not None, k[2] or ""))
+    assert any(k[2] is None for k in keys)
     assert len(body["fields"]) == 8
     cell_type = next(f for f in body["fields"] if f["field"] == "cell_type")
     assert cell_type == {
         "field": "cell_type", "ontologies": ["CL"], "root": "CL:0000000",
         "only": [], "extra": [], "placeholders": ["unknown"],
     }
+
+
+@pytest.mark.parametrize("limit", [0, 51])
+def test_terms_limit_bounds_422(seeded_app, limit):
+    res = TestClient(seeded_app).get(
+        "/api/admin/terms", params={"field": "cell_type", "q": "T cell", "limit": limit},
+        headers=AUTH_HEADER,
+    )
+    assert res.status_code == 422
