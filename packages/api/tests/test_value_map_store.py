@@ -4,7 +4,7 @@ from sqlmodel import SQLModel, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from cell_explorer_api.db import create_engine
-from cell_explorer_api.db.models import Datasource, DatasourceType, DatasetValueMap, DatasetValueMapHistory, OntologyTerm
+from cell_explorer_api.db.models import Dataset, Datasource, DatasourceType, DatasetValueMap, DatasetValueMapHistory, OntologyTerm
 from cell_explorer_api.reference.terms import active_release
 from cell_explorer_api.services.value_map import store
 from cell_explorer_api.services.value_map.store import (
@@ -30,7 +30,7 @@ async def db():
 
 
 async def _rows(db):
-    return (await db.exec(select(DatasetValueMap))).all(), (await db.exec(select(DatasetValueMapHistory))).all()
+    return (await db.exec(select(DatasetValueMap).execution_options(populate_existing=True))).all(), (await db.exec(select(DatasetValueMapHistory))).all()
 
 
 def _set(field, value, target):
@@ -138,3 +138,33 @@ async def test_apply_suggestions_skips_confirmed_and_respects_rank(db, monkeypat
     _, n = await apply_suggestions(db, db.dataset_id, "cell_type", ["new"], None, actor="system")
     assert n == 1
     assert {e.source_value: e for e in (await _rows(db))[0]}["new"].target == "CL:0000084"
+
+
+async def test_caller_held_dataset_stays_usable(db):
+    ds = await db.get(Dataset, db.dataset_id)
+    await apply_changes(db, db.dataset_id, [_set("cell_type", "B", "CL:0000236")], actor="a", action="set")
+    assert ds.slug == "d"
+
+
+async def test_suggestions_then_changes_see_each_other(db, monkeypatch):
+    monkeypatch.setattr(store, "suggest", lambda f, v, i: {"B": Suggestion("CL:0000236", "term_match")})
+    await apply_suggestions(db, db.dataset_id, "cell_type", ["B"], None, actor="system")
+    await apply_changes(db, db.dataset_id, [Change("cell_type", "B", "CL:0000236", "confirmed")],
+                        actor="a", action="confirm")
+    entries, history = await _rows(db)
+    assert entries[0].status == "confirmed" and len(history) == 2
+    assert history[1].old_status == "suggested"
+
+
+async def test_confirm_keeps_source_and_repeat_is_noop(db):
+    await apply_changes(db, db.dataset_id, [Change("cell_type", "B", "CL:0000236", "suggested", "term_match")],
+                        actor="system", action="suggest")
+    confirm = Change("cell_type", "B", "CL:0000236", "confirmed")
+    _, applied = await apply_changes(db, db.dataset_id, [confirm], actor="a", action="confirm")
+    entries, history = await _rows(db)
+    assert len(applied) == 1 and len(history) == 2
+    assert entries[0].status == "confirmed" and entries[0].suggestion_source == "term_match"
+    _, applied = await apply_changes(db, db.dataset_id, [confirm], actor="a", action="confirm")
+    assert applied == [] and len((await _rows(db))[1]) == 2
+    await apply_changes(db, db.dataset_id, [_set("cell_type", "B", "CL:0000084")], actor="a", action="set")
+    assert (await _rows(db))[0][0].suggestion_source is None

@@ -77,7 +77,7 @@ async def _current(db: AsyncSession, dataset_id: uuid.UUID, change: Change) -> D
         DatasetValueMap.dataset_id == dataset_id,
         DatasetValueMap.field_key == change.field_key,
         DatasetValueMap.source_value == change.source_value,
-    ))).first()
+    ).execution_options(populate_existing=True))).first()  # upserts bypass the identity map
 
 
 async def apply_changes(
@@ -100,16 +100,18 @@ async def apply_changes(
             await db.exec(delete(DatasetValueMap).where(col(DatasetValueMap.id) == current.id))
             release_id = current.release_id
         else:
-            if (current is not None and current.target == change.target
-                    and current.status == change.status
-                    and current.suggestion_source == change.source):
+            same_target = current is not None and current.target == change.target
+            if same_target and current.status == change.status and (
+                    change.source is None or change.source == current.suggestion_source):
                 continue
+            # A confirm of the same target keeps where the value came from.
+            source = current.suggestion_source if same_target and change.source is None else change.source
             release_id = releases[(change.field_key, change.target)]
             now = utcnow()
             values = {
                 "dataset_id": dataset_id, "field_key": change.field_key,
                 "source_value": change.source_value, "target": change.target,
-                "status": change.status, "suggestion_source": change.source,
+                "status": change.status, "suggestion_source": source,
                 "release_id": release_id, "updated_by": actor, "updated_at": now,
             }
             await db.exec(insert(DatasetValueMap.__table__).values(values).on_conflict_do_update(
@@ -127,7 +129,6 @@ async def apply_changes(
         ))
         applied.append(change)
     await db.flush()
-    db.expire_all()  # the upsert bypassed the identity map
     return batch_id, applied
 
 
