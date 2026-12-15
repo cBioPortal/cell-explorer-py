@@ -436,3 +436,95 @@ def test_chat_limits_count_concurrent_requests_exactly(migrated_url):
     assert results.count(None) == 10
     assert results.count(DAILY_LIMIT_MESSAGE) == 10
     assert day_count == 10
+
+
+async def test_value_map_on_postgres(migrated_url):
+    """Suggest (in SAVEPOINTs), insert and upsert, the view (tuple IN), history (row_number,
+    count(distinct) in a CASE), undo and restore: the value map's SQL on Postgres."""
+    from datetime import timedelta
+
+    from cell_explorer_api.db.models import DatasetValueMap, DatasetValueMapHistory, utcnow
+    from cell_explorer_api.services.fields import load_bindings, load_fields, resolve_for_dataset
+    from cell_explorer_api.services.metadata_harvest import suggest_on_activation
+    from cell_explorer_api.services.value_map.store import (
+        Change, apply_changes, apply_suggestions, restore_as_of, undo_batch,
+    )
+    from cell_explorer_api.services.value_map.view import build_value_map, list_batches
+
+    engine = create_engine(migrated_url)
+    try:
+        async with AsyncSession(engine, expire_on_commit=False) as s:
+            source = Datasource(name="CDN", type=DatasourceType.S3_CLOUDFRONT, base_url="https://cdn")
+            s.add(source)
+            await s.flush()
+            dataset = await make_dataset(s, datasource=source, slug="vm", metadata=dict(
+                status="ok", n_obs=120, obs_columns=["cell_type"],
+                obs_facets={"cell_type": {"dtype": "categorical", "cardinality": 3,
+                                          "values": ["T", "B", "NK"]}},
+                value_facts={"cell_type": {
+                    "values": ["T", "B", "NK"], "counts": {"T": 40, "B": 40, "NK": 40},
+                    "id_pairs": {"T": ["CL:0000084"]}, "id_column": "cell_type_ontology_term_id"}},
+            ))
+            await s.commit()
+            start = utcnow() - timedelta(seconds=1)
+            meta = (await s.exec(select(DatasetStoreMetadata))).one()
+
+            await suggest_on_activation(s, dataset, meta)
+            await s.commit()
+            entries = {e.source_value: e for e in (await s.exec(select(DatasetValueMap))).all()}
+            assert (entries["T"].target, entries["T"].suggestion_source) == ("CL:0000084", "file_ids")
+            assert entries["B"].target == "CL:0000236" and entries["B"].status == "suggested"
+
+            # apply_suggestions again: nothing better to write
+            _, n = await apply_suggestions(s, dataset.id, "cell_type", ["T", "B"], None, actor="system")
+            assert n == 0
+
+            # upsert of an existing row and insert of a new one, one batch
+            _, applied = await apply_changes(s, dataset.id, [
+                Change("cell_type", "T", "CL:0000084", "confirmed"),
+                Change("cell_type", "gone", "unknown", "confirmed"),
+            ], actor="a", action="set")
+            assert len(applied) == 2
+            # a mixed batch: a set and a clear under one id
+            mixed = uuid.uuid4()
+            await apply_changes(s, dataset.id, [Change("cell_type", "B", "CL:0000623", "confirmed")],
+                                actor="a", action="set", batch_id=mixed)
+            await apply_changes(s, dataset.id, [Change("cell_type", "gone", None, None)],
+                                actor="a", action="clear", batch_id=mixed)
+            await s.commit()
+
+        async with AsyncSession(engine, expire_on_commit=False) as s:  # a new request
+            meta = (await s.exec(select(DatasetStoreMetadata))).one()
+            batches = await list_batches(s, dataset.id, limit=10, before=None)
+            assert [(b.action, b.count) for b in batches][:2] == [("mixed", 2), ("set", 2)]
+            assert batches[-1].action == "suggest" and batches[0].field_keys == ["cell_type"]
+            assert [r.value for r in batches[0].rows] == ["B", "gone"]
+            older = await list_batches(s, dataset.id, limit=10, before=batches[0].at)
+            assert [b.batch_id for b in older] == [b.batch_id for b in batches[1:]]
+
+            fields = await load_fields(s)
+            resolved = resolve_for_dataset(meta, await load_bindings(s, dataset.id), fields)
+            view = await build_value_map(s, dataset.id, meta, resolved, fields)
+            ct = next(f for f in view.fields if f.field == "cell_type")
+            rows = {r.value: r for r in ct.values}
+            assert (rows["T"].entry.label, rows["T"].entry.status) == ("T cell", "confirmed")
+            assert rows["B"].entry.target == "CL:0000623" and rows["B"].cells == 40
+            assert ct.orphaned == [] and ct.counts.mapped == 2
+
+        async with AsyncSession(engine, expire_on_commit=False) as s:
+            undo, skipped = await undo_batch(s, dataset.id, mixed, actor="u")
+            await s.commit()
+            assert undo is not None and skipped == []
+            entries = {e.source_value: (e.target, e.status)
+                       for e in (await s.exec(select(DatasetValueMap)
+                                              .execution_options(populate_existing=True))).all()}
+            assert entries["B"] == ("CL:0000236", "suggested") and entries["gone"] == ("unknown", "confirmed")
+
+            restored, skipped = await restore_as_of(s, dataset.id, start, actor="r")
+            await s.commit()
+            assert restored is not None and skipped == []
+            assert (await s.exec(select(DatasetValueMap))).all() == []
+            actions = {h.action for h in (await s.exec(select(DatasetValueMapHistory))).all()}
+            assert actions == {"suggest", "set", "clear", "undo", "restore"}
+    finally:
+        await engine.dispose()
