@@ -27,7 +27,7 @@ from cell_explorer_api.services.conformance import (
     Conformance,
     conformance,
 )
-from cell_explorer_api.services.fields import load_bindings, load_fields
+from cell_explorer_api.services.fields import load_bindings, load_fields, resolve_for_dataset
 from factories import make_dataset, seed_reference_releases
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -167,6 +167,22 @@ async def test_gene_symbols_from_ensembl_index_missing(seeded):
     assert item.tab == "overview"
 
 
+async def test_gene_symbols_unknown_type_missing(seeded):
+    d = {**GOOD_DESCRIPTORS, "gene_symbol_column": None, "gene_id_type": "unknown"}
+    slug, _ = await _make(seeded, "c-unk", metadata=_metadata(descriptors=d))
+    c = await _run(seeded, slug)
+    assert c.level == "explorable"
+    assert "Gene symbols unknown" in _texts(c.missing["described"])
+
+
+async def test_gene_symbols_symbol_index_known(seeded):
+    d = {**GOOD_DESCRIPTORS, "gene_symbol_column": None, "gene_id_type": "symbol"}
+    slug, _ = await _make(seeded, "c-sym", metadata=_metadata(descriptors=d))
+    c = await _run(seeded, slug)
+    assert "Gene symbols unknown" not in _texts(c.missing["described"])
+    assert c.level == "described"
+
+
 async def test_gene_symbols_explicit_var_index(seeded):
     d = {**GOOD_DESCRIPTORS, "gene_symbol_column": None, "gene_id_type": "ensembl"}
     slug, _ = await _make(seeded, "c-idx", metadata=_metadata(descriptors=d),
@@ -189,8 +205,8 @@ async def test_described_with_unconfirmed(seeded):
     c = await _run(seeded, slug)
     assert c.level == "described"
     assert c.missing["described"] == []
-    item = next(i for i in c.missing["harmonised"])
-    assert item.text == "Cell type: 1 value not confirmed"
+    assert _texts(c.missing["harmonised"]) == ["Cell type: 1 value not confirmed"]
+    item = c.missing["harmonised"][0]
     assert (item.tab, item.field) == ("ontology", "cell_type")
 
 
@@ -212,6 +228,17 @@ async def test_older_release_counts(seeded):
     slug, _ = await _make(seeded, "c-old", confirm=tuple(VALUES), older=("tissue",))
     c = await _run(seeded, slug)
     assert c.level == "harmonised"
+    from cell_explorer_api.db.models import Dataset
+    from cell_explorer_api.services.value_map.view import build_value_map
+    async with AsyncSession(seeded, expire_on_commit=False) as s:
+        d = (await s.exec(select(Dataset).where(Dataset.slug == slug))).one()
+        store = (await s.exec(select(DatasetStore).where(DatasetStore.dataset_id == d.id))).one()
+        md = await s.get(DatasetStoreMetadata, store.id)
+        fields = await load_fields(s)
+        res = resolve_for_dataset(md, await load_bindings(s, d.id), fields)
+        fm = next(f for f in (await build_value_map(s, d.id, md, res, fields)).fields
+                  if f.field == "tissue")
+    assert fm.values[0].entry.flag == "older_release"
 
 
 async def test_plural_copy(seeded):

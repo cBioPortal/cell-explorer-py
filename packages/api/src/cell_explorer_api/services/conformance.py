@@ -42,7 +42,7 @@ def _gene_symbols_known(metadata: DatasetStoreMetadata, store: DatasetStore) -> 
     d = effective_descriptors(metadata.descriptors, store.descriptor_overrides or {})
     return (
         d["gene_symbol_column"] is not None
-        or d["gene_id_type"] not in ("ensembl", "other")
+        or d["gene_id_type"] == "symbol"
         or "gene_symbol_column" in (store.descriptor_overrides or {})
     )
 
