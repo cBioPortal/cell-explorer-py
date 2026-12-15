@@ -6,10 +6,13 @@ counts and, when an ontology-id twin column exists, the ids each label is
 paired with (one label may pair with several ids). `*_ontology_term_id`
 columns carry values too, since pairs are built from them.
 
-Counting reads the column's integer codes, never the labels, in blocks aligned
-to the array's own chunks, so a 15M-cell column is a handful of chunk reads.
+Counting reads the column's integer codes, never the labels, in blocks of at
+most _READ_TARGET codes aligned to the array's shards (or chunks), so a 15M-cell
+column is a handful of reads and memory stays bounded. The numpy work per block
+runs in a thread.
 """
 
+import asyncio
 from collections.abc import Iterator
 
 import numpy as np
@@ -18,7 +21,7 @@ from zarr_access import ZarrStore
 
 log = structlog.get_logger(__name__)
 
-# Codes read per request, rounded up to whole chunks.
+# Most codes read per request.
 _READ_TARGET = 4_000_000
 
 ID_SUFFIX = "_ontology_term_id"
@@ -43,17 +46,37 @@ def sibling_id_column(
     return None
 
 
-def _blocks(n: int, chunk: int, target: int = _READ_TARGET) -> Iterator[slice]:
-    """Slices covering range(n), each a whole number of chunks (the last may be short)."""
-    step = max(1, -(-target // chunk)) * chunk
+def _read_step(chunk: int, shard: int | None, target: int) -> int:
+    """Codes per read: whole shards, else whole chunks, up to `target`; never over it."""
+    for unit in (shard, chunk):
+        if unit and unit <= target:
+            return target // unit * unit
+    return target
+
+
+def _blocks(n: int, step: int) -> Iterator[slice]:
+    """Slices of `step` covering range(n); the last may be short."""
     for start in range(0, n, step):
         yield slice(start, min(start + step, n))
 
 
 async def _read_codes(zarr_store: ZarrStore, column: str) -> tuple[object, int]:
+    """The codes array and its read step under the current _READ_TARGET."""
     arr = await zarr_store.get_array(f"obs/{column}/codes")
-    chunk = (getattr(arr, "shards", None) or arr.chunks)[0]
-    return arr, chunk
+    shards = getattr(arr, "shards", None)
+    return arr, _read_step(arr.chunks[0], shards[0] if shards else None, _READ_TARGET)
+
+
+def _tally(
+    codes: np.ndarray, id_codes: np.ndarray | None, n_labels: int, n_ids: int,
+) -> tuple[np.ndarray, np.ndarray | None]:
+    """One block's per-label counts and its unique (label, id) pair keys. CPU-bound."""
+    valid = codes >= 0
+    counts = np.bincount(codes[valid], minlength=n_labels)  # native dtype: no int64 copy
+    if id_codes is None:
+        return counts, None
+    both = valid & (id_codes >= 0)
+    return counts, np.unique(codes[both].astype(np.int64) * n_ids + id_codes[both])
 
 
 async def count_and_pair(
@@ -65,25 +88,25 @@ async def count_and_pair(
     """
     try:
         labels = await read_categories(zarr_store, column)
-        arr, chunk = await _read_codes(zarr_store, column)
+        arr, step = await _read_codes(zarr_store, column)
         n = int(arr.shape[0])
         counts = np.zeros(len(labels), dtype=np.int64)
         id_arr = ids = None
         if id_column is not None:
             ids = await read_categories(zarr_store, id_column)
-            id_arr, id_chunk = await _read_codes(zarr_store, id_column)
+            id_arr, id_step = await _read_codes(zarr_store, id_column)
             if int(id_arr.shape[0]) != n:
                 raise ValueError("id column length differs from column length")
-            chunk = max(chunk, id_chunk)
+            step = min(step, id_step)
         pair_keys: list[np.ndarray] = []
-        for block in _blocks(n, chunk):
-            codes = np.asarray(await arr.getitem(block)).astype(np.int64)
-            valid = codes >= 0
-            counts += np.bincount(codes[valid], minlength=len(labels))
-            if id_arr is not None:
-                id_codes = np.asarray(await id_arr.getitem(block)).astype(np.int64)
-                both = valid & (id_codes >= 0)
-                pair_keys.append(np.unique(codes[both] * len(ids) + id_codes[both]))
+        for block in _blocks(n, step):
+            codes = np.asarray(await arr.getitem(block))
+            id_codes = np.asarray(await id_arr.getitem(block)) if id_arr is not None else None
+            block_counts, keys = await asyncio.to_thread(
+                _tally, codes, id_codes, len(labels), len(ids or ()))
+            counts += block_counts
+            if keys is not None:
+                pair_keys.append(keys)
         pairs = None
         if ids is not None:
             merged = np.unique(np.concatenate(pair_keys)) if pair_keys else np.array([], dtype=np.int64)

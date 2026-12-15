@@ -2,6 +2,7 @@
 
 import shutil
 
+import numpy as np
 import pytest
 import pytest_asyncio
 import zarr
@@ -119,9 +120,73 @@ async def test_no_count_columns_means_no_counts(parts):
     assert outcome.metadata.value_facts["cell_type"]["id_column"] == "cell_type_ontology_term_id"
 
 
-async def test_read_blocks_are_chunk_aligned():
-    from cell_explorer_api.services.value_facts import _blocks
+def test_read_step_is_whole_shards_or_chunks_never_over_target():
+    from cell_explorer_api.services.value_facts import _blocks, _read_step
 
-    assert list(_blocks(10, 4, target=1)) == [slice(0, 4), slice(4, 8), slice(8, 10)]
-    assert list(_blocks(10, 4, target=8)) == [slice(0, 8), slice(8, 10)]
-    assert list(_blocks(0, 4, target=8)) == []
+    assert _read_step(chunk=4, shard=None, target=10) == 8
+    assert _read_step(chunk=4, shard=16, target=40) == 32
+    assert _read_step(chunk=4, shard=16, target=10) == 8, "a shard over the target: whole chunks"
+    assert _read_step(chunk=16, shard=None, target=10) == 10, "a chunk over the target: capped"
+    assert list(_blocks(10, 4)) == [slice(0, 4), slice(4, 8), slice(8, 10)]
+    assert list(_blocks(0, 4)) == []
+
+
+class _FakeArray:
+    """A 1-D codes array with zarr's `chunks`/`shards`, recording each slice read."""
+
+    def __init__(self, data, chunk, shard=None):
+        self.data = np.asarray(data)
+        self.shape = self.data.shape
+        self.chunks = (chunk,)
+        self.shards = (shard,) if shard else None
+        self.reads: list[int] = []
+
+    async def getitem(self, selection):
+        if isinstance(selection, slice) and selection.start is not None:
+            self.reads.append(selection.stop - selection.start)
+        return self.data[selection]
+
+
+class _FakeStore:
+    def __init__(self, arrays):
+        self.arrays = arrays
+
+    async def get_array(self, path):
+        return self.arrays[path]
+
+
+async def test_a_shard_over_the_read_target_is_read_in_capped_slices(monkeypatch):
+    from cell_explorer_api.services import value_facts
+
+    rng = np.random.default_rng(0)
+    n = 1_000
+    codes = rng.integers(-1, 3, n).astype(np.int8)
+    id_codes = rng.integers(-1, 2, n).astype(np.int8)
+    arrays = {
+        "obs/c/categories": _FakeArray(np.array(["a", "b", "c"]), 3),
+        "obs/c/codes": _FakeArray(codes, 10, shard=500),
+        "obs/c_id/categories": _FakeArray(np.array(["X:1", "X:2"]), 2),
+        "obs/c_id/codes": _FakeArray(id_codes, 10, shard=500),
+    }
+    monkeypatch.setattr(value_facts, "_READ_TARGET", 64)
+    counts, pairs = await value_facts.count_and_pair(_FakeStore(arrays), "c", "c_id")
+
+    reads = arrays["obs/c/codes"].reads
+    assert len(reads) > 1 and max(reads) <= 64 and sum(reads) == n
+    assert arrays["obs/c_id/codes"].reads == reads
+    assert counts == {label: int((codes == i).sum()) for i, label in enumerate("abc")}
+    want: dict[str, list[str]] = {}
+    for c, i in sorted({(int(c), int(i)) for c, i in zip(codes, id_codes) if c >= 0 and i >= 0}):
+        want.setdefault("abc"[c], []).append(["X:1", "X:2"][i])
+    assert pairs == want
+
+
+async def test_small_read_target_gives_the_same_counts_and_pairs(parts, monkeypatch):
+    from cell_explorer_api.services import value_facts
+
+    monkeypatch.setattr(value_facts, "_READ_TARGET", 50)  # the fixture's one chunk is 120 codes
+    session, dataset, store, ds = parts
+    row = await harvest_and_store(session, dataset, store, ds)
+    ct = row.value_facts["cell_type"]
+    assert ct["counts"] == {"T": 40, "B": 40, "NK": 40}
+    assert ct["id_pairs"] == {"T": ["CL:1"], "B": ["CL:2"], "NK": ["CL:3", "CL:4"]}
