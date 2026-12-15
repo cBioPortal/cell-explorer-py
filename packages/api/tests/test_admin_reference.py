@@ -89,3 +89,19 @@ def test_terms_limit_bounds_422(seeded_app, limit):
         headers=AUTH_HEADER,
     )
     assert res.status_code == 422
+
+
+def test_terms_without_field_searches_all(seeded_app):
+    client = TestClient(seeded_app)
+    res = client.get("/api/admin/terms", params={"q": "T cell"}, headers=AUTH_HEADER)
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["field"] is None
+    assert body["results"][0] == {
+        "term_id": "CL:0000084", "label": "T cell", "ontology": "CL", "matched": None,
+    }
+    ids = [r["term_id"] for r in body["results"]]
+    assert len(ids) == len(set(ids))
+    res = client.get("/api/admin/terms", params={"q": "human"}, headers=AUTH_HEADER)
+    assert res.status_code == 200, res.text
+    assert "NCBITaxon:9606" in [r["term_id"] for r in res.json()["results"]]
