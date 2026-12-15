@@ -292,6 +292,28 @@ async def test_rebinding_orphans_old_entries(client):
     assert len(await _db_rows(client, DatasetValueMap)) == 3
 
 
+async def test_confirm_all_leaves_orphaned_suggestions(client):
+    await _refresh(client)
+    await client.post(f"{BASE}/suggest", json={"field": "cell_type"})
+    await client.put("/api/admin/datasets/vf/fields/cell_type", json={"state": "column", "column": "big"})
+    async with AsyncSession(client.engine) as s:
+        dataset_id = (await s.exec(select(DatasetValueMap.dataset_id))).first()
+        s.add(DatasetValueMap(dataset_id=dataset_id, field_key="cell_type", source_value="b1",
+                              target="unknown", status="suggested", suggestion_source="placeholder",
+                              updated_by="system"))
+        await s.commit()
+    assert (await _field(client))["counts"]["suggested"] == 1, "the button's count"
+    res = await client.post(f"{BASE}/cell_type/confirm", json={"values": None})
+    assert res.status_code == 200, res.text
+    assert res.json()["applied"] == 1
+    ct = await _field(client)
+    assert _rows(ct)["b1"]["entry"]["status"] == "confirmed"
+    assert {r["entry"]["status"] for r in ct["orphaned"]} == {"suggested"}
+    # named values are still confirmed, orphaned or not
+    res = await client.post(f"{BASE}/cell_type/confirm", json={"values": ["T"]})
+    assert res.json()["applied"] == 1
+
+
 async def test_entry_on_an_older_release_is_flagged(client):
     await _refresh(client)
     await _put(client, ("T", T_CELL))

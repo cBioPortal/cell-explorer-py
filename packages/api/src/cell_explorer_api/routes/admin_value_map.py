@@ -70,7 +70,7 @@ class ValueChanges(BaseModel):
 
 
 class ConfirmRequest(BaseModel):
-    values: list[str] | None = None  # None: every suggested entry of the field
+    values: list[str] | None = None  # None: every suggested entry for a current value of the field
 
 
 class SuggestRequest(BaseModel):
@@ -210,22 +210,31 @@ async def confirm_suggestions(
     slug: str, field: str, body: ConfirmRequest,
     db: AsyncSession = Depends(get_db), actor: AdminActor = Depends(require_admin),
 ) -> BatchResponse:
-    """Confirm the field's suggested entries (all, or those named); other entries are left alone.
+    """Confirm the field's suggested entries (those named, or all for its current values).
 
-    A suggested target no longer allowed (e.g. after a release upgrade) is skipped and reported.
+    With no values named, only suggestions for the values the field has now
+    (recorded values, or its constant) are confirmed: orphaned ones are left.
+    A suggested target no longer allowed (e.g. after a release upgrade) is
+    skipped and reported. Other entries are left alone.
     """
-    dataset = await _dataset(db, slug)
-    _schema_field(await load_fields(db), field)
+    ctx = await _context(db, slug)
+    _schema_field(ctx.fields, field)
     suggested = (await db.exec(select(DatasetValueMap).where(
-        DatasetValueMap.dataset_id == dataset.id, DatasetValueMap.field_key == field,
+        DatasetValueMap.dataset_id == ctx.dataset_id, DatasetValueMap.field_key == field,
         DatasetValueMap.status == "suggested",
     ))).all()
-    wanted = None if body.values is None else set(body.values)
+    if body.values is not None:
+        wanted = set(body.values)
+    else:
+        listed = {f.key for f in mapped_fields(ctx.resolved, ctx.fields)}
+        facts = (ctx.metadata.value_facts if ctx.metadata is not None else None) or {}
+        recorded = recorded_values(ctx.resolved[field], facts) if field in listed else None
+        wanted = set(recorded[0]) if recorded is not None else set()
     changes: list[Change] = []
     skipped: list[Skipped] = []
     allowed: dict[str, bool] = {}
     for e in suggested:
-        if wanted is not None and e.source_value not in wanted:
+        if e.source_value not in wanted:
             continue
         if e.target not in allowed:
             try:
@@ -242,7 +251,7 @@ async def confirm_suggestions(
     if changes:
         with _catalog_errors():
             batch_id, done = await apply_changes(
-                db, dataset.id, changes, actor=actor.label, action="confirm")
+                db, ctx.dataset_id, changes, actor=actor.label, action="confirm")
         await db.commit()
     return BatchResponse(batch_id=batch_id if done else None, applied=len(done), skipped=_skipped(skipped))
 
