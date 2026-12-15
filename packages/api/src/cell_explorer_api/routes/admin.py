@@ -1,6 +1,7 @@
 """Admin CRUD endpoints for datasources and datasets."""
 
 import uuid
+from typing import Literal
 from collections.abc import Mapping, Sequence
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlparse
@@ -34,6 +35,7 @@ from cell_explorer_api.services.dataset_stores import (
     add_store,
     get_active_store,
 )
+from cell_explorer_api.services.lineage import load_lineage, set_lineage
 from cell_explorer_api.services.default_view import DefaultViewError, validate_default_view
 from cell_explorer_api.routes.admin_bindings import FieldBindingResponse, binding_response
 from cell_explorer_api.services.fields import (
@@ -160,6 +162,8 @@ class DatasetUpdate(BaseModel):
     anonymous_chat: bool | None = None
     mcp_enabled: bool | None = None
     collection_id: str | None = None
+    primary_status: Literal["primary", "derived"] | None = None
+    derived_from: list[str] | None = None
 
 
 class StrataTableSummary(BaseModel):
@@ -214,6 +218,8 @@ class DatasetAdminResponse(BaseModel):
     chat_enabled: bool
     anonymous_chat: bool
     mcp_enabled: bool
+    primary_status: str
+    derived_from: list[str]
     bindings: list[FieldBindingResponse]
     metadata: DatasetMetadataAdminResponse | None = None
 
@@ -303,6 +309,8 @@ async def _dataset_to_admin_response(
         chat_enabled=dataset.chat_enabled,
         anonymous_chat=dataset.anonymous_chat,
         mcp_enabled=dataset.mcp_enabled,
+        primary_status=dataset.primary_status,
+        derived_from=(await load_lineage(db, [dataset.id])).get(dataset.id, []),
         bindings=[binding_response(r) for r in resolved.values()],
         metadata=_metadata_response(metadata, column_tags(resolved, fields)),
     )
@@ -558,6 +566,8 @@ async def update_dataset(
     if dataset is None:
         raise HTTPException(status_code=404, detail="Dataset not found")
     updates = payload.model_dump(exclude_unset=True)
+    new_status = updates.pop("primary_status", None)
+    new_parents = updates.pop("derived_from", None)
     if updates.get("collection_id") is not None:
         try:
             updates["collection_id"] = uuid.UUID(updates["collection_id"])
@@ -611,6 +621,10 @@ async def update_dataset(
 
     for key, value in updates.items():
         setattr(dataset, key, value)
+    if new_status is not None or new_parents is not None:
+        await set_lineage(
+            db, dataset, new_status or dataset.primary_status, new_parents
+        )
     dataset.updated_at = utcnow()
     db.add(dataset)
     await db.commit()
