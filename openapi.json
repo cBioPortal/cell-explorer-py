@@ -2902,6 +2902,100 @@
         }
       }
     },
+    "/api/admin/terms": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Search Field Terms",
+        "operationId": "search_field_terms_api_admin_terms_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "field",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Field"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Q"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 50,
+              "minimum": 1,
+              "default": 20,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TermSearchResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/reference": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Get Reference",
+        "operationId": "get_reference_api_admin_reference_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReferenceResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/api/health": {
       "get": {
         "tags": [
@@ -5993,6 +6087,63 @@
         ],
         "title": "FieldListAdmin"
       },
+      "FieldReferenceResponse": {
+        "properties": {
+          "field": {
+            "type": "string",
+            "title": "Field"
+          },
+          "ontologies": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Ontologies"
+          },
+          "root": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Root"
+          },
+          "only": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Only"
+          },
+          "extra": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Extra"
+          },
+          "placeholders": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Placeholders"
+          }
+        },
+        "type": "object",
+        "required": [
+          "field",
+          "ontologies",
+          "root",
+          "only",
+          "extra",
+          "placeholders"
+        ],
+        "title": "FieldReferenceResponse"
+      },
       "FieldUpdate": {
         "properties": {
           "label": {
@@ -6571,6 +6722,30 @@
         ],
         "title": "PreflightResponse"
       },
+      "ReferenceResponse": {
+        "properties": {
+          "releases": {
+            "items": {
+              "$ref": "#/components/schemas/ReleaseResponse"
+            },
+            "type": "array",
+            "title": "Releases"
+          },
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/FieldReferenceResponse"
+            },
+            "type": "array",
+            "title": "Fields"
+          }
+        },
+        "type": "object",
+        "required": [
+          "releases",
+          "fields"
+        ],
+        "title": "ReferenceResponse"
+      },
       "RefreshResult": {
         "properties": {
           "slug": {
@@ -6599,6 +6774,46 @@
           "status"
         ],
         "title": "RefreshResult"
+      },
+      "ReleaseResponse": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "title": "Kind"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "organism": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Organism"
+          },
+          "version": {
+            "type": "string",
+            "title": "Version"
+          },
+          "active": {
+            "type": "boolean",
+            "title": "Active"
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind",
+          "name",
+          "organism",
+          "version",
+          "active"
+        ],
+        "title": "ReleaseResponse"
       },
       "RevokedResponse": {
         "properties": {
@@ -7014,6 +7229,62 @@
           "n_strata"
         ],
         "title": "StrataTableSummary"
+      },
+      "TermResult": {
+        "properties": {
+          "term_id": {
+            "type": "string",
+            "title": "Term Id"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "ontology": {
+            "type": "string",
+            "title": "Ontology"
+          },
+          "matched": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Matched"
+          }
+        },
+        "type": "object",
+        "required": [
+          "term_id",
+          "label",
+          "ontology",
+          "matched"
+        ],
+        "title": "TermResult"
+      },
+      "TermSearchResponse": {
+        "properties": {
+          "field": {
+            "type": "string",
+            "title": "Field"
+          },
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/TermResult"
+            },
+            "type": "array",
+            "title": "Results"
+          }
+        },
+        "type": "object",
+        "required": [
+          "field",
+          "results"
+        ],
+        "title": "TermSearchResponse"
       },
       "ThreadDetailResponse": {
         "properties": {
