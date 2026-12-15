@@ -12,7 +12,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 
 from pydantic import BaseModel
-from sqlalchemy import and_
+from sqlalchemy import Row, and_
 from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
@@ -27,7 +27,7 @@ from cell_explorer_api.db.models import (
     TermAncestor,
 )
 from cell_explorer_api.reference.fields import ORGANISM_LABELS, field_reference
-from cell_explorer_api.services.conformance import conformance, load_active_stores
+from cell_explorer_api.services.conformance import conformance_many, load_active_stores
 from cell_explorer_api.services.fields import load_all_bindings, load_fields, resolve_for_dataset
 from cell_explorer_api.services.lineage import load_lineage
 from cell_explorer_api.services.value_map.view import mapped_fields
@@ -81,25 +81,31 @@ async def _labels(db: AsyncSession, ids: list[str]) -> list[TermLabel]:
 
 async def _matches(
     db: AsyncSession, ids: list[str], include_suggested: bool,
-) -> dict[uuid.UUID, list[tuple[DatasetValueMap, str]]]:
-    """(entry, requested term) pairs per dataset: exact targets and own-release descendants."""
+) -> dict[uuid.UUID, list[tuple[Row, str]]]:
+    """(entry, requested term) pairs per dataset: exact targets and own-release descendants.
+
+    Entries are plain rows (id, dataset_id, field_key, source_value, status, target).
+    """
     M = DatasetValueMap
     statuses = ["confirmed", "suggested"] if include_suggested else ["confirmed"]
-    exact = select(M, M.target).where(col(M.status).in_(statuses), col(M.target).in_(ids))
+    entry = (M.id, M.dataset_id, M.field_key, M.source_value, M.status, M.target)
+    exact = select(*entry, M.target).where(col(M.status).in_(statuses), col(M.target).in_(ids))
     below = (
-        select(M, TermAncestor.ancestor_id)
+        select(*entry, TermAncestor.ancestor_id)
         .join(TermAncestor, and_(TermAncestor.release_id == M.release_id,
                                  TermAncestor.term_id == M.target))
         .where(col(M.status).in_(statuses), col(TermAncestor.ancestor_id).in_(ids))
     )
-    out: dict[uuid.UUID, list[tuple[DatasetValueMap, str]]] = {}
+    conn = await db.connection()  # plain rows: no ORM objects for thousands of matches
+    out: dict[uuid.UUID, list[tuple[Row, str]]] = {}
     seen: set[tuple[int, str]] = set()
-    for entry, term in [*(await db.exec(exact)).all(), *(await db.exec(below)).all()]:
-        ref = field_reference(entry.field_key)
-        if (ref is not None and entry.target in ref.placeholders) or (entry.id, term) in seen:
+    for row in [*(await conn.execute(exact)).all(), *(await conn.execute(below)).all()]:
+        term = row[-1]
+        ref = field_reference(row.field_key)
+        if (ref is not None and row.target in ref.placeholders) or (row.id, term) in seen:
             continue
-        seen.add((entry.id, term))
-        out.setdefault(entry.dataset_id, []).append((entry, term))
+        seen.add((row.id, term))
+        out.setdefault(row.dataset_id, []).append((row, term))
     return out
 
 
@@ -163,9 +169,10 @@ async def search_datasets(
         listed.append((dataset, collection, store, md, per_term))
 
     lineage = await load_lineage(db, [d.id for d, *_ in listed])
+    assessed = await conformance_many(db, [(store, md) for _, _, store, md, _ in listed], fields, bindings)
     out = []
     for dataset, collection, store, md, per_term in listed:
-        level = (await conformance(db, dataset, store, md, fields, bindings[dataset.id])).level
+        level = assessed[dataset.id].conformance.level
         out.append(TermSearchDataset(
             slug=dataset.slug, name=dataset.name, collection=collection,
             is_public=dataset.is_public, primary_status=dataset.primary_status,

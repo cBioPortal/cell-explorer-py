@@ -18,7 +18,7 @@ from cell_explorer_api.db.models import (
     utcnow,
 )
 from cell_explorer_api.main import create_app
-from factories import make_dataset, seed_reference_releases
+from factories import count_queries, make_dataset, seed_reference_releases
 from test_term_search import _metadata, _release
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -122,3 +122,30 @@ async def test_last_change(engine):
     rows, _ = await _get(engine)
     assert rows["changed"]["last_change"].startswith(newest.isoformat()[:19])
     assert rows["untouched"]["last_change"] is None
+
+
+async def test_query_count_does_not_grow_with_datasets(engine):
+    from sqlmodel.ext.asyncio.session import AsyncSession as Session
+
+    from cell_explorer_api.services.coverage import coverage
+
+    async def run():
+        async with Session(engine, expire_on_commit=False) as s:
+            with count_queries(engine) as counter:
+                r = await coverage(s)
+        return len(r.datasets), counter["n"]
+
+    async def add(i):
+        await _make(engine, f"q{i}", {"cell_type": {"a": 2, "b": 1}, "tissue": {"x": 3}},
+                    entries=[("cell_type", "a", "CL:1", "confirmed"), ("cell_type", "b", "CL:2", "suggested"),
+                             ("cell_type", "gone", "CL:3", "confirmed")])
+
+    for i in range(2):
+        await add(i)
+    await _make(engine, "q-nostore", {"cell_type": {"a": 1}}, active=False)
+    few = await run()
+    for i in range(2, 8):
+        await add(i)
+    many = await run()
+    assert (few[0], many[0]) == (3, 9)
+    assert many[1] == few[1]

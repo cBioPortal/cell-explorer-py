@@ -120,6 +120,31 @@ def _release_name(release: ReferenceRelease) -> str:
     return f"{release.name} {release.version}"
 
 
+Flag = Literal["deprecated", "older_release"]
+
+
+def active_releases(releases: Mapping[int, ReferenceRelease]) -> dict[str, ReferenceRelease]:
+    """The active release per ontology name."""
+    return {r.name: r for r in releases.values() if r.active}
+
+
+def entry_flag(
+    release: ReferenceRelease | None, current: ReferenceRelease | None, deprecated: bool,
+) -> Flag | None:
+    """An entry's flag from its own release and its ontology's active one (`current`).
+
+    `deprecated`: the target is deprecated in `current`. Deprecated wins; otherwise an
+    entry not saved under the active release is `older_release`. No release, no flag.
+    """
+    if release is None:
+        return None
+    if deprecated:
+        return "deprecated"
+    if current is None or current.id != release.id:
+        return "older_release"
+    return None
+
+
 async def build_value_map(
     db: AsyncSession, dataset_id: uuid.UUID, metadata: DatasetStoreMetadata | None,
     resolved: Mapping[str, Resolved], fields: Sequence[FieldDef],
@@ -133,7 +158,7 @@ async def build_value_map(
 
     releases = {r.id: r for r in (await db.exec(
         select(ReferenceRelease).where(ReferenceRelease.kind == "ontology"))).all()}
-    active = {r.name: r for r in releases.values() if r.active}
+    active = active_releases(releases)
     # Label rows from each entry's release, flag rows from its ontology's active release.
     wanted: set[tuple[int, str]] = set()
     for e in entries:
@@ -156,10 +181,9 @@ async def build_value_map(
             label = own.label if own else None
             current = active.get(release.name)
             now = terms.get((current.id, e.target)) if current else None
-            if now is not None and now.deprecated:
-                flag, replaced_by = "deprecated", now.replaced_by
-            elif current is None or current.id != release.id:
-                flag = "older_release"
+            flag = entry_flag(release, current, now is not None and now.deprecated)
+            if flag == "deprecated":
+                replaced_by = now.replaced_by
         elif e.field_key == "organism":
             label = ORGANISM_LABELS.get(e.target)
         return Entry(

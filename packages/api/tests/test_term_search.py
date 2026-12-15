@@ -23,7 +23,7 @@ from cell_explorer_api.db.models import (
 )
 from cell_explorer_api.main import create_app
 from cell_explorer_api.services.term_search import TermSearchResult, search_datasets
-from factories import make_dataset, seed_reference_releases
+from factories import count_queries, make_dataset, seed_reference_releases
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -325,3 +325,26 @@ async def test_term_count_limits(client):
     assert res.status_code == 422
     res = await client.get("/api/admin/term-search", params={"term": six[:5]}, headers=AUTH_HEADER)
     assert res.status_code == 200, res.text
+
+
+async def test_query_count_does_not_grow_with_datasets(engine):
+    async def run():
+        with count_queries(engine) as counter:
+            r = await _search(engine, [T_CELL, HUMAN])
+        return len(r.datasets), counter["n"]
+
+    async def add(i):
+        await _make(engine, f"q{i}", columns={"cell_type": {"T": 5, "B": 3}, "tissue": {"lung": 8}},
+                    bindings={"cell_type": ("cell_type", None), "tissue": ("tissue", None),
+                              "organism": (None, "human")},
+                    entries=[("cell_type", "T", T_CELL), ("cell_type", "B", B_CELL, "suggested"),
+                             ("tissue", "lung", LUNG), ("organism", "human", HUMAN)])
+
+    for i in range(2):
+        await add(i)
+    few = await run()
+    for i in range(2, 8):
+        await add(i)
+    many = await run()
+    assert (few[0], many[0]) == (2, 8)
+    assert many[1] == few[1]

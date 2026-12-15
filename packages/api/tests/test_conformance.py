@@ -26,9 +26,17 @@ from cell_explorer_api.services.conformance import (
     SCHEMA_VERSION,
     Conformance,
     conformance,
+    conformance_many,
+    load_active_stores,
 )
-from cell_explorer_api.services.fields import load_bindings, load_fields, resolve_for_dataset
-from factories import make_dataset, seed_reference_releases
+from cell_explorer_api.services.fields import (
+    load_all_bindings,
+    load_bindings,
+    load_fields,
+    resolve_for_dataset,
+)
+from cell_explorer_api.services.value_map.view import build_value_map
+from factories import count_queries, make_dataset, seed_reference_releases
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -260,6 +268,119 @@ async def test_unrecorded_column(seeded):
     c = await _run(seeded, slug)
     assert c.level == "described"
     assert _texts(c.missing["harmonised"]) == ["Assay: refresh metadata to record values"]
+
+
+async def _parity_fixtures(engine):
+    """One dataset per case; returns {slug: expected level}."""
+    expected = {}
+
+    async def add(slug, level, **kw):
+        await _make(engine, slug, **kw)
+        expected[slug] = level
+
+    await add("p-none", "not_explorable", metadata=None)
+    await add("p-failed", "not_explorable", metadata=_metadata(status="error"))
+    await add("p-assay", "explorable", skip=("assay",))
+    await add("p-nodesc", "explorable", metadata=_metadata(descriptors=None))
+    await add("p-unconf", "described", confirm=("tissue", "disease", "assay", "organism"),
+              suggest=("cell_type",))
+    await add("p-ok", "harmonised", confirm=tuple(VALUES))
+    await add("p-dep", "described", confirm=tuple(VALUES))
+    # A suggested entry on a deprecated term: flagged, but only "not confirmed" blocks.
+    await add("p-dep-sugg", "described", confirm=("cell_type", "tissue", "assay", "organism"),
+              suggest=("disease",))
+    await add("p-old", "harmonised", confirm=tuple(VALUES), older=("tissue",))
+    unrec = _metadata()
+    unrec["value_facts"] = {k: v for k, v in unrec["value_facts"].items() if k != "assay"}
+    await add("p-unrec", "described", metadata=unrec, confirm=tuple(VALUES))
+    # Organism as a constant, a non-core schema field (sex), and orphaned entries.
+    md = _metadata()
+    md["obs_columns"] = [*md["obs_columns"], "sex"]
+    md["obs_facets"]["sex"] = {"dtype": "categorical", "cardinality": 2, "values": ["F", "M"]}
+    md["value_facts"]["sex"] = {"values": ["F", "M"], "counts": {"F": 4, "M": 6}}
+    bindings = {k: (k, None) for k in VALUES if k != "organism"}
+    bindings |= {"organism": (None, "human"), "sex": ("sex", None)}
+    await add("p-mixed", "harmonised", metadata=md, bindings=bindings, confirm=tuple(VALUES))
+    async with AsyncSession(engine, expire_on_commit=False) as s:
+        from cell_explorer_api.db.models import Dataset
+        # Deprecated terms of their own, so no other case's (shared) targets are deprecated.
+        for slug, field, target in (("p-dep", "cell_type", "CL:9999991"),
+                                    ("p-dep-sugg", "disease", "PATO:9999992")):
+            d = (await s.exec(select(Dataset).where(Dataset.slug == slug))).one()
+            e = (await s.exec(select(DatasetValueMap).where(
+                DatasetValueMap.dataset_id == d.id, DatasetValueMap.field_key == field))).one()
+            e.target = target
+            s.add(e)
+            s.add(OntologyTerm(release_id=e.release_id, term_id=target, label="x", deprecated=True))
+        for slug, field, value, status in (
+            ("p-mixed", "sex", "F", "confirmed"), ("p-mixed", "cell_type", "gone", "confirmed"),
+            ("p-unrec", "assay", "gone", "suggested"), ("p-unconf", "tissue", "gone", "suggested"),
+        ):
+            d = (await s.exec(select(Dataset).where(Dataset.slug == slug))).one()
+            s.add(DatasetValueMap(dataset_id=d.id, field_key=field, source_value=value,
+                                  target="PATO:0000383", status=status, updated_by="t"))
+        await s.commit()
+    return expected
+
+
+async def test_batch_matches_per_dataset(seeded):
+    """conformance_many over every case at once = conformance() per store = build_value_map counts."""
+    expected = await _parity_fixtures(seeded)
+    async with AsyncSession(seeded, expire_on_commit=False) as s:
+        from cell_explorer_api.db.models import Dataset
+        datasets = {d.id: d for d in (await s.exec(select(Dataset))).all()}
+        stores = await load_active_stores(s, list(datasets))
+        fields = await load_fields(s)
+        bindings = await load_all_bindings(s, list(datasets))
+        batch = await conformance_many(s, list(stores.values()), fields, bindings)
+        assert set(batch) == set(datasets)
+        for dataset_id, (store, md) in stores.items():
+            slug = datasets[dataset_id].slug
+            got = batch[dataset_id]
+            assert got.conformance.level == expected[slug], (slug, got.conformance.missing)
+            one = await conformance(s, datasets[dataset_id], store, md, fields, bindings[dataset_id])
+            assert got.conformance == one, slug
+            resolved = resolve_for_dataset(md, bindings[dataset_id], fields)
+            facts = (md.value_facts if md is not None else None) or {}
+            vmap = (await build_value_map(s, dataset_id, md, resolved, fields)).fields
+            assert list(got.fields) == [m.field for m in vmap], slug
+            for m in vmap:
+                recorded = m.constant is not None or m.column in facts
+                c = got.fields[m.field]
+                assert (c.total, c.mapped, c.suggested, c.unmapped, c.flagged, c.orphaned) == (
+                    len(m.values) if recorded else None, m.counts.mapped, m.counts.suggested,
+                    m.counts.unmapped, m.counts.flagged, len(m.orphaned)), (slug, m.field)
+    by_slug = {datasets[i].slug: batch[i] for i in batch}
+    assert by_slug["p-mixed"].fields["cell_type"].orphaned == 1
+    assert by_slug["p-mixed"].fields["sex"].mapped == 1
+    assert by_slug["p-unrec"].fields["assay"].total is None
+    assert by_slug["p-dep"].fields["cell_type"].flagged == 1
+    assert by_slug["p-dep-sugg"].fields["disease"].flagged == 1
+    assert by_slug["p-old"].fields["tissue"].flagged == 1
+
+
+async def test_batch_query_count_is_fixed(seeded):
+    """The batch issues the same number of statements for 2 datasets as for 8."""
+    async def run():
+        async with AsyncSession(seeded, expire_on_commit=False) as s:
+            from cell_explorer_api.db.models import Dataset
+            ids = [d.id for d in (await s.exec(select(Dataset))).all()]
+            stores = await load_active_stores(s, ids)
+            fields = await load_fields(s)
+            bindings = await load_all_bindings(s, ids)
+            with count_queries(seeded) as counter:
+                out = await conformance_many(s, list(stores.values()), fields, bindings)
+            return len(out), counter["n"]
+
+    for i in range(2):
+        await _make(seeded, f"q-{i}", confirm=tuple(VALUES), deprecate=("cell_type",) if i == 0 else ())
+    few = await run()
+    for i in range(2, 8):
+        await _make(seeded, f"q-{i}", confirm=("cell_type", "organism"), suggest=("tissue",),
+                    older=("assay",) if i == 2 else ())
+    many = await run()
+    assert (few[0], many[0]) == (2, 8)
+    assert many[1] == few[1] <= 3
 
 
 @pytest_asyncio.fixture(loop_scope="session")
