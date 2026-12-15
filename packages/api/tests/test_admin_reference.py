@@ -147,6 +147,10 @@ def test_term_detail_route(seeded_app):
     assert body["label"] == "T cell" and body["ontology"] == "CL"
     assert c.get("/api/admin/terms/BRCA", headers=AUTH_HEADER).status_code == 200
     assert c.get("/api/admin/terms/CL:9999999", headers=AUTH_HEADER).status_code == 404
+    res = c.get("/api/admin/terms/MDS%2FMPN", headers=AUTH_HEADER)
+    assert res.status_code == 200, res.text
+    assert res.json()["term_id"] == "MDS/MPN"
+    assert c.get("/api/admin/terms/NOPE%2FNOPE", headers=AUTH_HEADER).status_code == 404
     assert c.get("/api/admin/terms/CL:0000084").status_code in (401, 403)
 
 

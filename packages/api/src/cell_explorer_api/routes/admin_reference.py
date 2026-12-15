@@ -250,7 +250,7 @@ def search_field_terms(
     )
 
 
-@router.get("/terms/{term_id}", response_model=TermDetailResponse)
+@router.get("/terms/{term_id:path}", response_model=TermDetailResponse)
 def get_term(term_id: str) -> TermDetailResponse:
     d = term_detail(term_id)
     if d is None:
