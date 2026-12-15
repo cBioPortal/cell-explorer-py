@@ -222,3 +222,36 @@ def test_dataset_ref_for_unattributed_collection_has_null_attribution(attributed
         "name": "Plain Study",
         **dict.fromkeys(["publication_citation", "publication_url", *LICENSED], None),
     }
+
+
+def test_collection_detail_does_not_load_value_facts(seeded_app, monkeypatch):
+    """Value facts can be large and collections never use them: the query defers them."""
+    import asyncio
+
+    from sqlalchemy import inspect
+    from sqlmodel import select
+
+    from cell_explorer_api.db.models import DatasetStoreMetadata
+    from cell_explorer_api.routes import collections as routes
+
+    async def add_facts():
+        async with AsyncSession(seeded_app.state.db_engine) as s:
+            row = (await s.exec(select(DatasetStoreMetadata))).one()
+            row.value_facts = {"cell_type": {"values": ["SECRET-VALUE"]}}
+            row.uns_facts = {"schema_version": "SECRET-UNS"}
+            s.add(row)
+            await s.commit()
+
+    asyncio.run(add_facts())
+    seen = []
+    original = routes._dataset_to_response
+
+    def spy(dataset, store, datasource, metadata, *args, **kwargs):
+        if metadata is not None:
+            seen.append(inspect(metadata).unloaded)
+        return original(dataset, store, datasource, metadata, *args, **kwargs)
+
+    monkeypatch.setattr(routes, "_dataset_to_response", spy)
+    res = TestClient(seeded_app).get("/api/collections/open-study")
+    assert res.status_code == 200, res.text
+    assert seen and all({"value_facts", "uns_facts"} <= unloaded for unloaded in seen)

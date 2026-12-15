@@ -233,8 +233,8 @@ def _dataset_to_response(
     )
 
 
-# The public catalogue never reads the value facts; they can be large.
-_DEFER_FACTS = (defer(DatasetStoreMetadata.value_facts), defer(DatasetStoreMetadata.uns_facts))
+# Catalogue, collection and admin list queries never read the value facts; they can be large.
+DEFER_FACTS = (defer(DatasetStoreMetadata.value_facts), defer(DatasetStoreMetadata.uns_facts))
 
 
 @router.get("/datasets")
@@ -250,7 +250,7 @@ async def list_datasets(
         .outerjoin(Collection)
         .outerjoin(DatasetStoreMetadata, DatasetStoreMetadata.store_id == DatasetStore.id)
         .order_by(Dataset.created_at, Dataset.id)
-        .options(*_DEFER_FACTS)
+        .options(*DEFER_FACTS)
     )
     rows = []
     for dataset, store, datasource, collection, metadata in (await db.exec(statement)).all():
@@ -318,7 +318,7 @@ async def get_dataset(
         .outerjoin(Collection)
         .outerjoin(DatasetStoreMetadata, DatasetStoreMetadata.store_id == DatasetStore.id)
         .where(Dataset.slug == slug)
-        .options(*_DEFER_FACTS)
+        .options(*DEFER_FACTS)
     )
     request_context.note_dataset(slug)  # before the lookup, so a 404 says what was asked for
     result = await db.exec(statement)

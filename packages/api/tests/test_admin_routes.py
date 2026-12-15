@@ -587,3 +587,44 @@ def test_admin_dataset_includes_bindings(seeded_app):
     cols = {c["name"]: c for c in body["metadata"]["obs_columns"]}
     assert cols["author_cell_type"]["facet"] == "cell_type"
     assert cols["cell_type"]["facet"] is None
+
+
+def test_admin_dataset_list_does_not_load_value_facts(seeded_app, monkeypatch):
+    """Value facts can be large and the admin list never uses them: the query defers them."""
+    import asyncio
+    from datetime import datetime, timezone
+
+    from sqlalchemy import inspect
+    from sqlmodel import select
+
+    from cell_explorer_api.routes import admin as routes
+    from factories import make_dataset
+
+    async def _seed():
+        async with AsyncSession(seeded_app.state.db_engine) as session:
+            ds = (await session.exec(select(Datasource))).first()
+            await make_dataset(
+                session, datasource=ds, name="M", slug="m", is_public=True,
+                metadata=dict(
+                    status="ok", n_obs=1, n_vars=1, zarr_version=3,
+                    obsm_keys=[], obs_columns=[], var_columns=[], layers=[],
+                    fetched_at=datetime.now(timezone.utc).replace(tzinfo=None),
+                    value_facts={"cell_type": {"values": ["SECRET-VALUE"]}},
+                    uns_facts={"schema_version": "SECRET-UNS"},
+                ),
+            )
+            await session.commit()
+
+    asyncio.run(_seed())
+    seen = []
+    original = routes._dataset_to_admin_response
+
+    async def spy(db, dataset, store, metadata, *args, **kwargs):
+        if metadata is not None:
+            seen.append(inspect(metadata).unloaded)
+        return await original(db, dataset, store, metadata, *args, **kwargs)
+
+    monkeypatch.setattr(routes, "_dataset_to_admin_response", spy)
+    res = TestClient(seeded_app).get("/api/admin/datasets", headers=AUTH_HEADER)
+    assert res.status_code == 200, res.text
+    assert seen and all({"value_facts", "uns_facts"} <= unloaded for unloaded in seen)

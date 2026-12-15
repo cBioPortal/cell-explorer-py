@@ -25,7 +25,7 @@ from cell_explorer_api.db.models import (
     utcnow,
 )
 from cell_explorer_api.db.oauth_models import McpResource
-from cell_explorer_api.routes.datasets import _obs_columns_response
+from cell_explorer_api.routes.datasets import DEFER_FACTS, _obs_columns_response
 from cell_explorer_api.schemas.obs import ObsColumnInfo
 from cell_explorer_api.services import oauth_store, users
 from cell_explorer_api.services.dataset_stores import (
@@ -403,6 +403,7 @@ async def list_datasets_admin(
         .join(DatasetStore, ACTIVE_STORE_JOIN)
         .outerjoin(DatasetStoreMetadata, DatasetStoreMetadata.store_id == DatasetStore.id)
         .order_by(Dataset.created_at, Dataset.id)
+        .options(*DEFER_FACTS)
     )
     rows = (await db.exec(statement)).all()
     fields = await load_fields(db)
