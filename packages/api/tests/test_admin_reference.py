@@ -105,3 +105,40 @@ def test_terms_without_field_searches_all(seeded_app):
     res = client.get("/api/admin/terms", params={"q": "human"}, headers=AUTH_HEADER)
     assert res.status_code == 200, res.text
     assert "NCBITaxon:9606" in [r["term_id"] for r in res.json()["results"]]
+
+
+def test_terms_ontology_search(seeded_app):
+    res = TestClient(seeded_app).get(
+        "/api/admin/terms", params={"ontology": "PATO", "q": "PATO:0000383"}, headers=AUTH_HEADER
+    )
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["field"] is None
+    assert body["results"][0]["term_id"] == "PATO:0000383"
+    assert body["results"][0]["fields"] == ["sex"]
+
+
+def test_terms_field_and_ontology_422(seeded_app):
+    res = TestClient(seeded_app).get(
+        "/api/admin/terms", params={"field": "sex", "ontology": "PATO", "q": "male"},
+        headers=AUTH_HEADER,
+    )
+    assert res.status_code == 422
+
+
+def test_terms_unknown_ontology_404(seeded_app):
+    res = TestClient(seeded_app).get(
+        "/api/admin/terms", params={"ontology": "NOPE", "q": "male"}, headers=AUTH_HEADER
+    )
+    assert res.status_code == 404
+
+
+def test_term_detail_route(seeded_app):
+    c = TestClient(seeded_app)
+    res = c.get("/api/admin/terms/CL:0000084", headers=AUTH_HEADER)
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["label"] == "T cell" and body["ontology"] == "CL"
+    assert c.get("/api/admin/terms/BRCA", headers=AUTH_HEADER).status_code == 200
+    assert c.get("/api/admin/terms/CL:9999999", headers=AUTH_HEADER).status_code == 404
+    assert c.get("/api/admin/terms/CL:0000084").status_code in (401, 403)

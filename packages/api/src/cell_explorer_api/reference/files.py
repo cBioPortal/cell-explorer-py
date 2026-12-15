@@ -22,6 +22,8 @@ class RawTerm:
     deprecated: bool
     replaced_by: str | None
     ancestors: tuple[str, ...]  # nearest first
+    description: str | None = None
+    parents: tuple[str, ...] = ()  # distance-1 ancestors
 
 
 def files_root():
@@ -37,7 +39,11 @@ def _read_oncotree(raw: bytes) -> dict[str, RawTerm]:
         while parent and parent != "TISSUE" and parent in nodes:
             ancestors.append(parent)
             parent = nodes[parent].get("parent")
-        terms[code] = RawTerm(code, node["name"], (), False, None, tuple(ancestors))
+        p = node.get("parent")
+        parents = (p,) if p and p != "TISSUE" and p in nodes else ()
+        terms[code] = RawTerm(
+            code, node["name"], (), False, None, tuple(ancestors), None, parents
+        )
     return terms
 
 
@@ -46,10 +52,14 @@ def read_ontology(name: str) -> dict[str, RawTerm]:
     raw = (files_root() / reference_file("ontology", name).filename).read_bytes()
     if name == "OncoTree":
         return _read_oncotree(raw)
-    data = json.loads(zstandard.ZstdDecompressor().stream_reader(io.BytesIO(raw)).read())
+    data = json.loads(
+        zstandard.ZstdDecompressor().stream_reader(io.BytesIO(raw)).read()
+    )
     terms: dict[str, RawTerm] = {}
     for term_id, entry in data.items():
-        ancestors = sorted(entry.get("ancestors", {}).items(), key=lambda kv: (kv[1], kv[0]))
+        ancestors = sorted(
+            entry.get("ancestors", {}).items(), key=lambda kv: (kv[1], kv[0])
+        )
         terms[term_id] = RawTerm(
             term_id=term_id,
             label=entry.get("label", ""),
@@ -57,12 +67,18 @@ def read_ontology(name: str) -> dict[str, RawTerm]:
             deprecated=bool(entry.get("deprecated")),
             replaced_by=entry.get("replaced_by") or None,
             ancestors=tuple(a for a, _ in ancestors),
+            description=entry.get("description") or None,
+            parents=tuple(sorted(a for a, d in ancestors if d == 1)),
         )
     return terms
 
 
 @cache
 def read_gene_ids(organism: Literal["human", "mouse"]) -> frozenset[str]:
-    raw = (files_root() / reference_file("genes", "GENCODE", organism).filename).read_bytes()
+    raw = (
+        files_root() / reference_file("genes", "GENCODE", organism).filename
+    ).read_bytes()
     text = gzip.decompress(raw).decode()
-    return frozenset(row[0].split(".")[0] for row in csv.reader(io.StringIO(text)) if row)
+    return frozenset(
+        row[0].split(".")[0] for row in csv.reader(io.StringIO(text)) if row
+    )
