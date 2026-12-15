@@ -315,7 +315,7 @@ async def test_copy_from_sqlite(sqlite_url, migrated_url):
         "chat_threads": 1, "chat_messages": 1, "chat_feedback": 1, "chat_usage": 0,
         "oauth_clients": 0, "mcp_resources": 0, "oauth_pending_authorizations": 0,
         "oauth_grants": 0, "oauth_codes": 0, "oauth_tokens": 0, "fields": 10, "filters": 5,
-        "dataset_field_bindings": 1,
+        "dataset_field_bindings": 1, "dataset_value_map": 0, "dataset_value_map_history": 0,
         "reference_releases": 11, "ontology_terms": 4, "term_ancestors": 3,
         "users": 1, "user_roles": 1, "user_audit": 1, "roles": 0,
     }

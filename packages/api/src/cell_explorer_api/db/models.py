@@ -179,6 +179,14 @@ class DatasetStoreMetadata(SQLModel, table=True):
     # strata read failed); {"schema_version": None, "atomic": None, "coarse": []}
     # = harvested, no strata.
     strata: dict | None = SQLField(default=None, sa_column=Column(JSON, nullable=True))
+    # Per obs column, the distinct values and counts behind the value map; per
+    # uns key, the harvested fact. Both uninterpreted, like obs_facets.
+    value_facts: dict = SQLField(
+        default_factory=dict, sa_column=Column(JSON, nullable=False, server_default="{}")
+    )
+    uns_facts: dict = SQLField(
+        default_factory=dict, sa_column=Column(JSON, nullable=False, server_default="{}")
+    )
     # Detected descriptors (x_value_type, gene_symbol_column, gene_id_type,
     # gene_reference). NULL = harvested before descriptors existed.
     descriptors: dict | None = SQLField(default=None, sa_column=Column(JSON, nullable=True))
@@ -328,12 +336,62 @@ class DatasetFieldBinding(SQLModel, table=True):
     constant: str | None = None
 
 
+class DatasetValueMap(SQLModel, table=True):
+    """One dataset's map from a raw value of a field's column to a target.
+
+    `target` is an ontology term id or a sentinel; `status` says how it got there.
+    Matching is exact: "Normal" and "normal " are separate entries.
+    """
+
+    __tablename__ = "dataset_value_map"
+    __table_args__ = (
+        UniqueConstraint("dataset_id", "field_key", "source_value", name="uq_value_map_entry"),
+    )
+
+    id: int | None = SQLField(default=None, primary_key=True)
+    dataset_id: uuid.UUID = SQLField(foreign_key="datasets.id", ondelete="CASCADE")
+    field_key: str
+    source_value: str
+    target: str
+    status: str
+    suggestion_source: str | None = None
+    release_id: int | None = SQLField(default=None, foreign_key="reference_releases.id")
+    updated_by: str
+    updated_at: datetime = SQLField(default_factory=utcnow)
+
+
+class DatasetValueMapHistory(SQLModel, table=True):
+    """Append-only log of value map changes; one row per changed entry, grouped by batch."""
+
+    __tablename__ = "dataset_value_map_history"
+    __table_args__ = (Index("ix_value_map_history_dataset_at", "dataset_id", "at"),)
+
+    id: int | None = SQLField(default=None, primary_key=True)
+    batch_id: uuid.UUID = SQLField(index=True)
+    dataset_id: uuid.UUID = SQLField(foreign_key="datasets.id", ondelete="CASCADE")
+    field_key: str
+    source_value: str
+    old_target: str | None = None
+    old_status: str | None = None
+    new_target: str | None = None
+    new_status: str | None = None
+    release_id: int | None = SQLField(default=None, foreign_key="reference_releases.id")
+    action: str
+    actor: str
+    at: datetime = SQLField(default_factory=utcnow)
+
+
 class ReferenceRelease(SQLModel, table=True):
     """One loaded version of a vendored reference file (an ontology or a gene list)."""
 
     __tablename__ = "reference_releases"
     __table_args__ = (
         UniqueConstraint("kind", "name", "organism", "version", name="uq_reference_releases_version"),
+        # At most one active release per file; coalesce so a NULL organism still counts.
+        Index(
+            "uq_reference_releases_one_active", "kind", "name", text("coalesce(organism, '')"),
+            unique=True, sqlite_where=text("active"), postgresql_where=text("active"),
+        ),
     )
 
     id: int | None = SQLField(default=None, primary_key=True)
