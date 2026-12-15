@@ -57,6 +57,21 @@ def test_ontology_index_built_once(monkeypatch):
     assert calls == ["HsapDv"]
 
 
+def test_cached_lookup_does_not_wait_for_a_build():
+    lookup.ontology_terms("HsapDv")
+    done = threading.Event()
+
+    def cached():
+        lookup.ontology_terms("HsapDv")
+        done.set()
+
+    with lookup._LOCK:  # another ontology is mid-build
+        worker = threading.Thread(target=cached)
+        worker.start()
+        assert done.wait(2)
+    worker.join()
+
+
 def test_term_detail_parents_resolvable():
     d = lookup.term_detail("CL:0000084")
     assert d.ontology == "CL" and d.label == "T cell"

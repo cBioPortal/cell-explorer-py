@@ -55,6 +55,9 @@ _CACHE: dict[str, tuple[Mapping[str, RawTerm], tuple[_Prepared, ...]]] = {}
 
 
 def _loaded(name: str) -> tuple[Mapping[str, RawTerm], tuple[_Prepared, ...]]:
+    cached = _CACHE.get(name)
+    if cached is not None:
+        return cached
     with _LOCK:
         if name not in _CACHE:
             terms = read_ontology(name)
