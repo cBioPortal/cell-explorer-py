@@ -42,7 +42,11 @@ def convert_obo_graph(graph: dict, prefix: str) -> dict[str, dict]:
         term = {
             "label": node.get("lbl", ""),
             "synonyms": sorted(
-                {s["val"] for s in meta.get("synonyms", []) if s.get("pred") == "hasExactSynonym"}
+                {
+                    s["val"]
+                    for s in meta.get("synonyms", [])
+                    if s.get("pred") == "hasExactSynonym"
+                }
             ),
             "deprecated": bool(meta.get("deprecated")),
             "description": (meta.get("definition") or {}).get("val", ""),
@@ -87,5 +91,13 @@ def gene_rows_from_gtf(lines: Iterable[str]) -> list[tuple[str, str, str]]:
         if len(cols) < 9 or cols[2] != "gene":
             continue
         attrs = dict(_GTF_ATTR.findall(cols[8]))
-        rows.append((attrs["gene_id"].split(".")[0], attrs.get("gene_name", ""), attrs.get("gene_type", "")))
+        if "gene_id" not in attrs:
+            raise ValueError(f"GTF gene line has no gene_id: {line.rstrip()!r}")
+        rows.append(
+            (
+                attrs["gene_id"].split(".")[0],
+                attrs.get("gene_name", ""),
+                attrs.get("gene_type", ""),
+            )
+        )
     return sorted(rows)

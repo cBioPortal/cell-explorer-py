@@ -1,5 +1,7 @@
 import random
 
+import pytest
+
 from cell_explorer_api.reference.convert import (
     convert_obo_graph,
     gene_rows_from_gtf,
@@ -125,3 +127,26 @@ def test_gtf_gene_rows():
         ("ENSG00000000001", "A", "protein_coding"),
         ("ENSG00000000002", "B", "lncRNA"),
     ]
+
+
+def test_own_ancestor_reached_only_through_foreign_node_is_kept():
+    graph = {
+        "nodes": [
+            _n("TT_0000001", "top"),
+            _n("TT_0000002", "bottom"),
+            _n("OTHER_0000009", "bridge"),
+        ],
+        "edges": [
+            _e("TT_0000002", "is_a", "OTHER_0000009"),
+            _e("OTHER_0000009", "is_a", "TT_0000001"),
+        ],
+    }
+    t = convert_obo_graph(graph, "TT")
+    assert t["TT:0000002"]["ancestors"] == {"TT:0000001": 2}
+
+
+def test_gtf_gene_line_without_gene_id_raises_naming_line():
+    bad = 'chr1\tHAVANA\tgene\t1\t10\t.\t+\t.\tgene_type "lncRNA"; gene_name "B";'
+    with pytest.raises(ValueError, match="gene_id") as exc:
+        gene_rows_from_gtf([bad])
+    assert "gene_type" in str(exc.value)
