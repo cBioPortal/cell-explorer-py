@@ -26,6 +26,7 @@ from cell_explorer_api.db.models import (
     ReferenceRelease,
 )
 from cell_explorer_api.main import create_app
+from cell_explorer_api.services.value_map import store
 from factories import make_dataset, seed_reference_releases
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -187,6 +188,52 @@ async def test_put_set_clear_and_mixed(client):
     # same again: nothing to do
     res = await _put(client, ("B", B_CELL))
     assert res.json() == {"batch_id": None, "applied": 0, "skipped": []}
+
+
+async def test_mixed_put_is_one_batch_and_undoes_as_one(client):
+    await _refresh(client)
+    await _put(client, ("T", T_CELL))
+    mixed = (await _put(client, ("T", None), ("B", B_CELL))).json()["batch_id"]
+    batches = (await client.get(f"{BASE}/history")).json()["batches"]
+    assert len(batches) == 2 and batches[0]["batch_id"] == mixed
+    assert (batches[0]["action"], batches[0]["count"]) == ("mixed", 2)
+    in_batch = [h for h in await _db_rows(client, DatasetValueMapHistory) if str(h.batch_id) == mixed]
+    assert sorted((h.source_value, h.action) for h in in_batch) == [("B", "set"), ("T", "clear")]
+
+    res = await client.post(f"{BASE}/undo", json={"batch_id": mixed})
+    assert res.json()["applied"] == 2 and res.json()["skipped"] == []
+    rows = _rows(await _field(client))
+    assert rows["T"]["entry"]["target"] == T_CELL and rows["B"]["entry"] is None
+
+
+async def test_suggest_all_fields_is_one_batch_and_undoes_as_one(client):
+    await _refresh(client)
+    await client.put("/api/admin/datasets/vf/fields/is_primary",
+                     json={"state": "constant", "constant": "yes"})
+    res = await client.post(f"{BASE}/suggest", json={"field": None})
+    assert res.json()["applied"] == 4
+    batches = (await client.get(f"{BASE}/history")).json()["batches"]
+    assert len(batches) == 1 and batches[0]["batch_id"] == res.json()["batch_id"]
+    assert (batches[0]["action"], batches[0]["field_keys"], batches[0]["count"]) == (
+        "suggest", ["cell_type", "is_primary"], 4)
+
+    res = await client.post(f"{BASE}/undo", json={"batch_id": res.json()["batch_id"]})
+    assert res.json()["applied"] == 4 and res.json()["skipped"] == []
+    assert await _db_rows(client, DatasetValueMap) == []
+
+
+async def test_confirm_skips_a_target_no_longer_allowed(client, monkeypatch):
+    await _refresh(client)
+    await client.post(f"{BASE}/suggest", json={"field": "cell_type"})
+    allowed = store.allowed_term
+    monkeypatch.setattr(store, "allowed_term",
+                        lambda field, term: None if term == NK_CELL else allowed(field, term))
+    res = await client.post(f"{BASE}/cell_type/confirm", json={"values": None})
+    assert res.status_code == 200, res.text
+    assert res.json()["applied"] == 2 and res.json()["batch_id"]
+    assert res.json()["skipped"] == [{"field": "cell_type", "value": "NK", "reason": "no longer allowed"}]
+    rows = _rows(await _field(client))
+    assert [rows[v]["entry"]["status"] for v in ("T", "B", "NK")] == ["confirmed", "confirmed", "suggested"]
 
 
 async def test_put_invalid_target_changes_nothing(client):

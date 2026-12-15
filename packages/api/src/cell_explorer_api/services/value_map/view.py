@@ -10,7 +10,7 @@ from datetime import datetime
 from typing import Literal
 
 from pydantic import BaseModel
-from sqlalchemy import func
+from sqlalchemy import case, distinct, func
 from sqlmodel import col, select, tuple_
 from sqlmodel.ext.asyncio.session import AsyncSession
 
@@ -86,7 +86,7 @@ class HistoryRow(BaseModel):
 
 class HistoryBatch(BaseModel):
     batch_id: uuid.UUID
-    action: str
+    action: str  # the rows' action, or "mixed" (e.g. a PUT that sets and clears)
     actor: str
     at: datetime  # the batch's last row
     field_keys: list[str]
@@ -212,7 +212,9 @@ async def list_batches(
     """A dataset's history batches, newest first; `before` (naive UTC) pages by batch time."""
     H = DatasetValueMapHistory
     at = func.max(H.at)
-    query = (select(H.batch_id, func.min(H.action), func.min(H.actor), at, func.count())
+    # One request is one batch; a batch whose rows have different actions reads "mixed".
+    action = case((func.count(distinct(H.action)) > 1, "mixed"), else_=func.min(H.action))
+    query = (select(H.batch_id, action, func.min(H.actor), at, func.count())
              .where(H.dataset_id == dataset_id).group_by(H.batch_id))
     if before is not None:
         query = query.having(at < before)

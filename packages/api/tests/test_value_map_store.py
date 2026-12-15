@@ -168,3 +168,16 @@ async def test_confirm_keeps_source_and_repeat_is_noop(db):
     assert applied == [] and len((await _rows(db))[1]) == 2
     await apply_changes(db, db.dataset_id, [_set("cell_type", "B", "CL:0000084")], actor="a", action="set")
     assert (await _rows(db))[0][0].suggestion_source is None
+
+
+async def test_given_batch_id_is_shared_across_calls(db):
+    import uuid
+
+    batch = uuid.uuid4()
+    first, _ = await apply_changes(
+        db, db.dataset_id, [_set("cell_type", "B", "CL:0000236")], actor="a", action="set", batch_id=batch)
+    second, _ = await apply_changes(
+        db, db.dataset_id, [Change("cell_type", "B", None, None)], actor="a", action="clear", batch_id=batch)
+    _, history = await _rows(db)
+    assert first == second == batch
+    assert [(h.batch_id, h.action) for h in history] == [(batch, "set"), (batch, "clear")]

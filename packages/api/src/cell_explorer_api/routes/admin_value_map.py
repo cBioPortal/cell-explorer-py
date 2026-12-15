@@ -1,9 +1,9 @@
 """Admin per-dataset value map: view with drift and flags, writes, suggestions, history, undo/restore.
 
-Writes flush in the service; each route commits once. A request that writes
-more than one batch (a PUT mixing sets and clears, suggestions for every
-field) reports the summed count and the id of the last batch that changed
-anything.
+Writes flush in the service; each route commits once. One request is one
+history batch: a PUT mixing sets and clears, or suggestions for every field,
+writes all its rows under one batch id (each row keeps its own action), so
+one undo reverts the whole request.
 """
 
 import uuid
@@ -40,6 +40,7 @@ from cell_explorer_api.services.value_map.store import (
     apply_suggestions,
     restore_as_of,
     undo_batch,
+    validate_target,
 )
 from cell_explorer_api.services.value_map.view import (
     HistoryBatch,
@@ -162,13 +163,13 @@ async def set_values(
     slug: str, field: str, body: ValueChanges,
     db: AsyncSession = Depends(get_db), actor: AdminActor = Depends(require_admin),
 ) -> BatchResponse:
-    """Set (confirmed) or clear entries: sets are one `set` batch, clears one `clear` batch."""
+    """Set (confirmed) or clear entries, as one batch of `set` and `clear` rows."""
     dataset = await _dataset(db, slug)
     _schema_field(await load_fields(db), field)
     values = [c.value for c in body.changes]
     if len(set(values)) != len(values):
         raise HTTPException(status_code=422, detail="each value may appear only once")
-    batch_id, applied = None, 0
+    batch_id, applied = uuid.uuid4(), 0
     for action, changes in (
         ("set", [Change(field, c.value, c.target, c.status) for c in body.changes if c.target is not None]),
         ("clear", [Change(field, c.value, None, None) for c in body.changes if c.target is None]),
@@ -176,16 +177,16 @@ async def set_values(
         if not changes:
             continue
         try:
-            batch, done = await apply_changes(db, dataset.id, changes, actor=actor.label, action=action)
+            _, done = await apply_changes(
+                db, dataset.id, changes, actor=actor.label, action=action, batch_id=batch_id)
         except InvalidTarget as e:
             raise HTTPException(
                 status_code=422,
                 detail=f"{e.target!r} is not allowed for {e.field_key} (value {e.source_value!r})",
             ) from e
-        if done:
-            batch_id, applied = batch, applied + len(done)
+        applied += len(done)
     await db.commit()
-    return BatchResponse(batch_id=batch_id, applied=applied, skipped=[])
+    return BatchResponse(batch_id=batch_id if applied else None, applied=applied, skipped=[])
 
 
 @router.post("/datasets/{slug}/value-map/{field}/confirm")
@@ -193,7 +194,10 @@ async def confirm_suggestions(
     slug: str, field: str, body: ConfirmRequest,
     db: AsyncSession = Depends(get_db), actor: AdminActor = Depends(require_admin),
 ) -> BatchResponse:
-    """Confirm the field's suggested entries (all, or those named); other entries are left alone."""
+    """Confirm the field's suggested entries (all, or those named); other entries are left alone.
+
+    A suggested target no longer allowed (e.g. after a release upgrade) is skipped and reported.
+    """
     dataset = await _dataset(db, slug)
     _schema_field(await load_fields(db), field)
     suggested = (await db.exec(select(DatasetValueMap).where(
@@ -201,13 +205,28 @@ async def confirm_suggestions(
         DatasetValueMap.status == "suggested",
     ))).all()
     wanted = None if body.values is None else set(body.values)
-    changes = [Change(field, e.source_value, e.target, "confirmed", None)
-               for e in suggested if wanted is None or e.source_value in wanted]
-    if not changes:
-        return BatchResponse(batch_id=None, applied=0, skipped=[])
-    batch_id, done = await apply_changes(db, dataset.id, changes, actor=actor.label, action="confirm")
-    await db.commit()
-    return BatchResponse(batch_id=batch_id if done else None, applied=len(done), skipped=[])
+    changes: list[Change] = []
+    skipped: list[Skipped] = []
+    allowed: dict[str, bool] = {}
+    for e in suggested:
+        if wanted is not None and e.source_value not in wanted:
+            continue
+        if e.target not in allowed:
+            try:
+                await validate_target(db, field, e.target)
+                allowed[e.target] = True
+            except InvalidTarget:
+                allowed[e.target] = False
+        if not allowed[e.target]:
+            skipped.append(Skipped(field, e.source_value, "no longer allowed"))
+            continue
+        changes.append(Change(field, e.source_value, e.target, "confirmed", None))
+    done: list[Change] = []
+    batch_id = None
+    if changes:
+        batch_id, done = await apply_changes(db, dataset.id, changes, actor=actor.label, action="confirm")
+        await db.commit()
+    return BatchResponse(batch_id=batch_id if done else None, applied=len(done), skipped=_skipped(skipped))
 
 
 @router.post("/datasets/{slug}/value-map/suggest")
@@ -215,14 +234,14 @@ async def suggest_values(
     slug: str, body: SuggestRequest,
     db: AsyncSession = Depends(get_db), actor: AdminActor = Depends(require_admin),
 ) -> BatchResponse:
-    """Suggest targets for the recorded values of one field or every listed field; one batch per field."""
+    """Suggest targets for the recorded values of one field or every listed field, as one batch."""
     ctx = await _context(db, slug)
     listed = mapped_fields(ctx.resolved, ctx.fields)
     if body.field is not None:
         _schema_field(ctx.fields, body.field)
         listed = [f for f in listed if f.key == body.field]
     facts = (ctx.metadata.value_facts if ctx.metadata is not None else None) or {}
-    batch_id, applied = None, 0
+    batch_id, applied = uuid.uuid4(), 0
     for f in listed:
         r = ctx.resolved[f.key]
         if r.constant is not None:
@@ -231,11 +250,11 @@ async def suggest_values(
             values, id_pairs = facts[r.column]["values"], facts[r.column].get("id_pairs")
         else:
             continue  # values not recorded yet
-        batch, n = await apply_suggestions(db, ctx.dataset_id, f.key, values, id_pairs, actor=actor.label)
-        if n:
-            batch_id, applied = batch, applied + n
+        _, n = await apply_suggestions(
+            db, ctx.dataset_id, f.key, values, id_pairs, actor=actor.label, batch_id=batch_id)
+        applied += n
     await db.commit()
-    return BatchResponse(batch_id=batch_id, applied=applied, skipped=[])
+    return BatchResponse(batch_id=batch_id if applied else None, applied=applied, skipped=[])
 
 
 @router.get("/datasets/{slug}/value-map/history")

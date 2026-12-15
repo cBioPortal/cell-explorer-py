@@ -83,14 +83,17 @@ async def _current(db: AsyncSession, dataset_id: uuid.UUID, change: Change) -> D
 
 async def apply_changes(
     db: AsyncSession, dataset_id: uuid.UUID, changes: Sequence[Change], *, actor: str, action: str,
+    batch_id: uuid.UUID | None = None,
 ) -> tuple[uuid.UUID, list[Change]]:
     """Write the changes and one history row each, all under one batch id.
 
-    Every target is validated first; any InvalidTarget raises with nothing
-    written. Unchanged entries are skipped. Flushes; the caller commits.
+    Pass `batch_id` to add to a batch another call started (one request, one
+    batch); else a new one is made. Every target is validated first; any
+    InvalidTarget raises with nothing written. Unchanged entries are skipped.
+    Flushes; the caller commits.
     """
     releases = await _validated(db, changes)
-    batch_id = uuid.uuid4()
+    batch_id = batch_id or uuid.uuid4()
     insert = _dialect_insert(db)
     applied: list[Change] = []
     for change in changes:
@@ -135,7 +138,7 @@ async def apply_changes(
 
 async def apply_suggestions(
     db: AsyncSession, dataset_id: uuid.UUID, field_key: str, values: Sequence[str],
-    id_pairs: Mapping[str, Sequence[str]] | None, *, actor: str,
+    id_pairs: Mapping[str, Sequence[str]] | None, *, actor: str, batch_id: uuid.UUID | None = None,
 ) -> tuple[uuid.UUID, int]:
     """Record automatic suggestions; never touches a confirmed entry or a better-sourced suggestion."""
     found = await asyncio.to_thread(suggest, field_key, list(values), id_pairs)
@@ -149,7 +152,8 @@ async def apply_suggestions(
             if SOURCE_RANK[suggestion.source] >= rank:
                 continue
         changes.append(Change(field_key, value, suggestion.target, "suggested", suggestion.source))
-    batch_id, applied = await apply_changes(db, dataset_id, changes, actor=actor, action="suggest")
+    batch_id, applied = await apply_changes(
+        db, dataset_id, changes, actor=actor, action="suggest", batch_id=batch_id)
     return batch_id, len(applied)
 
 
