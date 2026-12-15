@@ -450,3 +450,85 @@ async def test_store_routes_require_admin(app_with_datasource):
             await client.delete(f"{base}/{store_id}"),
         ]
     assert [r.status_code for r in results] == [403] * 6
+
+
+# --- value-map drift in the preflight ---
+
+
+@pytest_asyncio.fixture(loop_scope="session")
+async def drift_engine(seed_filters):
+    from factories import seed_reference_releases
+
+    engine = create_engine("sqlite+aiosqlite://")
+    async with engine.begin() as conn:
+        await conn.run_sync(SQLModel.metadata.create_all)
+    async with AsyncSession(engine, expire_on_commit=False) as s:
+        s.add(Datasource(name="Fx", type=DatasourceType.S3_CLOUDFRONT, base_url="http://x"))
+        seed_filters(s)
+        await seed_reference_releases(s)
+        await s.commit()
+    yield engine
+    await engine.dispose()
+
+
+async def _drift_preflight(engine, candidate_cols, *, recorded=None, entries=("T",)):
+    """Active store has cell_type {T, B}; `entries` = values with a confirmed map entry.
+
+    Returns the preflight response for a candidate store with `candidate_cols`.
+    """
+    from cell_explorer_api.db.models import DatasetStore, DatasetValueMap
+    from factories import make_dataset
+    from test_term_search import _metadata, _release
+
+    async with AsyncSession(engine, expire_on_commit=False) as s:
+        ds = (await s.exec(select(Datasource))).first()
+        d = await make_dataset(
+            s, datasource=ds, slug="dr", metadata=_metadata({"cell_type": {"T": 1, "B": 1}}),
+            bindings={"cell_type": ("cell_type", None)},
+        )
+        rel = await _release(s, "CL")
+        for v in entries:
+            s.add(DatasetValueMap(dataset_id=d.id, field_key="cell_type", source_value=v,
+                                  target="CL:1", status="confirmed", release_id=rel.id,
+                                  updated_by="t"))
+        cand = DatasetStore(dataset_id=d.id, datasource_id=ds.id, path="cand.zarr",
+                            is_active=False)
+        s.add(cand)
+        await s.flush()
+        s.add(DatasetStoreMetadata(store_id=cand.id, **_metadata(candidate_cols, recorded=recorded)))
+        await s.commit()
+        store_id = cand.id
+    app = create_app(Settings(database_url="sqlite+aiosqlite://", admin_api_key=API_KEY))
+    app.state.db_engine = engine
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
+        res = await c.get(f"/api/admin/datasets/dr/stores/{store_id}/preflight",
+                          headers=AUTH_HEADER)
+    assert res.status_code == 200, res.text
+    return res.json()
+
+
+async def test_preflight_drift_new_value(drift_engine):
+    body = await _drift_preflight(
+        drift_engine, {"cell_type": {"T": 1, "blood": 2}}, entries=("T",))
+    assert body["drift"] == [
+        {"field": "cell_type", "label": "Cell type", "unmapped": 1, "orphaned": 0}]
+
+
+async def test_preflight_drift_orphaned(drift_engine):
+    body = await _drift_preflight(
+        drift_engine, {"cell_type": {"T": 1}}, entries=("T", "B"))
+    assert body["drift"] == [
+        {"field": "cell_type", "label": "Cell type", "unmapped": 0, "orphaned": 1}]
+
+
+async def test_preflight_drift_unrecorded(drift_engine):
+    body = await _drift_preflight(
+        drift_engine, {"cell_type": {"T": 1}}, recorded={})
+    assert body["drift"] == [
+        {"field": "cell_type", "label": "Cell type", "unmapped": None, "orphaned": None}]
+
+
+async def test_preflight_no_drift(drift_engine):
+    body = await _drift_preflight(
+        drift_engine, {"cell_type": {"T": 1, "B": 1}}, entries=("T", "B"))
+    assert body["drift"] == []

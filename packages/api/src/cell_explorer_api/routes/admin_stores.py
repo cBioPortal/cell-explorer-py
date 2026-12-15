@@ -54,6 +54,7 @@ from cell_explorer_api.services.store_checks import (
     not_explorable,
     store_change_warnings,
 )
+from cell_explorer_api.services.value_map.view import build_value_map
 
 router = APIRouter(
     prefix="/admin/datasets/{slug}/stores",
@@ -94,9 +95,19 @@ class StoreListResponse(BaseModel):
     stores: list[StoreResponse]
 
 
+class FieldDrift(BaseModel):
+    """Value-map drift for one field; None counts = the candidate's values are not recorded."""
+
+    field: str
+    label: str
+    unmapped: int | None
+    orphaned: int | None
+
+
 class PreflightResponse(BaseModel):
     explorable_problems: list[str]
     warnings: list[str]
+    drift: list[FieldDrift] = []
 
 
 async def _dataset_or_404(db: AsyncSession, slug: str) -> Dataset:
@@ -291,6 +302,26 @@ async def delete_descriptor(
     return await _set_overrides(db, dataset, store, overrides)
 
 
+async def _value_map_drift(
+    db: AsyncSession, dataset: Dataset, metadata: DatasetStoreMetadata | None, b: _Bindings,
+) -> list[FieldDrift]:
+    """Fields whose map would have new values or orphaned entries on this store."""
+    resolved = resolve_for_dataset(metadata, b.bindings, b.fields)
+    view = await build_value_map(db, dataset.id, metadata, resolved, b.fields)
+    labels = {f.key: f.label for f in b.fields}
+    facts = (metadata.value_facts if metadata is not None else None) or {}
+    out = []
+    for fm in view.fields:
+        r = resolved[fm.field]
+        if r.constant is None and r.column not in facts:
+            out.append(FieldDrift(field=fm.field, label=labels[fm.field],
+                                  unmapped=None, orphaned=None))
+        elif fm.counts.unmapped or fm.orphaned:
+            out.append(FieldDrift(field=fm.field, label=labels[fm.field],
+                                  unmapped=fm.counts.unmapped, orphaned=len(fm.orphaned)))
+    return out
+
+
 @router.get("/{store_id}/preflight")
 async def preflight_store(
     slug: str, store_id: uuid.UUID, db: AsyncSession = Depends(get_db)
@@ -309,6 +340,7 @@ async def preflight_store(
     return PreflightResponse(
         explorable_problems=explorable_problems(metadata),
         warnings=default_view_warnings(dataset.default_view, metadata, gene_names) + change,
+        drift=await _value_map_drift(db, dataset, metadata, bindings),
     )
 
 
