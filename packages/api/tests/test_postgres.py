@@ -26,6 +26,8 @@ from cell_explorer_api.db import create_engine
 from cell_explorer_api.db.copy_to_postgres import CopyError, copy
 from cell_explorer_api.db.models import (
     ReferenceRelease,
+    OntologyTerm,
+    TermAncestor,
     ChatFeedback,
     ChatMessageRow,
     ChatThread,
@@ -353,6 +355,42 @@ async def test_new_release_after_migration_gets_a_fresh_id(migrated_url):
             session.add(release)
             await session.commit()
             assert release.id == 11
+    finally:
+        await engine.dispose()
+
+
+async def test_ensure_terms_survives_a_concurrent_load_of_the_same_term(migrated_url):
+    """B loads a term while A has flushed it but not committed: B waits, then both commit."""
+    engine = create_engine(migrated_url)
+    gate = asyncio.Event()
+    try:
+        async def admin_a():
+            async with AsyncSession(engine) as session:
+                await ensure_terms(session, "CL", ["CL:0000084"])
+                await gate.wait()
+                await session.commit()
+
+        async def admin_b():
+            async with AsyncSession(engine) as session:
+                await ensure_terms(session, "CL", ["CL:0000084"])
+                await session.commit()
+
+        async def release_a():
+            await asyncio.sleep(1.5)  # B is now blocked on A's uncommitted rows
+            gate.set()
+
+        task_a = asyncio.create_task(admin_a())
+        await asyncio.sleep(1.0)  # A has flushed
+        task_b = asyncio.create_task(admin_b())
+        await asyncio.gather(release_a(), task_a, task_b)
+
+        async with AsyncSession(engine) as session:
+            terms = (await session.exec(select(OntologyTerm.term_id))).all()
+            links = (await session.exec(
+                select(TermAncestor.term_id, TermAncestor.ancestor_id)
+            )).all()
+        assert len(terms) == len(set(terms)) and "CL:0000084" in terms
+        assert len(links) == len(set(links)) and links
     finally:
         await engine.dispose()
 
