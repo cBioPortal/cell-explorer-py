@@ -275,3 +275,36 @@ def test_download_is_cached(tmp_path):
     n = len(calls)
     _run(tmp_path, out="b", fetch=fetch)
     assert len(calls) == n
+
+
+def test_bad_cached_download_is_dropped(tmp_path):
+    good = _obo_bytes()
+    refs = (
+        dataclasses.replace(REFS[0], download_sha256=hashlib.sha256(good).hexdigest()),
+    )
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+    cache = tmp_path / "cache"
+    with pytest.raises(BuildError, match="cache"):
+        build(out_dir, cache, lambda url: good[:-5], references=refs)
+    assert list(cache.iterdir()) == []
+    build(out_dir, cache, lambda url: good, references=refs)
+    assert (out_dir / "TT-ontology-v1.json.zst").exists()
+
+
+def test_rerun_keeps_built_date(tmp_path, monkeypatch):
+    from cell_explorer_api.reference import build as build_mod
+
+    out_dir, _ = _run(tmp_path)
+    first = (out_dir / "sources.json").read_text()
+    refs = tuple(ReferenceFile(**e) for e in json.loads(first))
+    monkeypatch.setattr(build_mod, "_today", lambda: "2099-01-01")
+    build(out_dir, tmp_path / "cache", _fetch_for(), references=refs)
+    assert (out_dir / "sources.json").read_text() == first
+
+
+def test_missing_licence_warns(tmp_path, capsys):
+    _run(tmp_path, fetch=_fetch_for(obo=_obo_bytes(licence=False)))
+    err = capsys.readouterr().err
+    assert "TT" in err
+    assert "licence" in err.lower()

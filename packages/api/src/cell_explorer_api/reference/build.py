@@ -18,6 +18,7 @@ import io
 import json
 import os
 import shutil
+import sys
 import tempfile
 import urllib.request
 from collections.abc import Callable, Sequence
@@ -270,10 +271,18 @@ def _sources_json(refs: Sequence[ReferenceFile]) -> str:
     )
 
 
+def _today() -> str:
+    return date.today().isoformat()
+
+
+def _cache_path(ref: ReferenceFile, cache_dir: Path) -> Path:
+    return cache_dir / (_sha(ref.download_url.encode())[:16] + "-" + ref.filename)
+
+
 def _download(
     ref: ReferenceFile, cache_dir: Path, fetch: Callable[[str], bytes]
 ) -> bytes:
-    cached = cache_dir / (_sha(ref.download_url.encode())[:16] + "-" + ref.filename)
+    cached = _cache_path(ref, cache_dir)
     if cached.exists():
         return cached.read_bytes()
     raw = fetch(ref.download_url)
@@ -282,6 +291,15 @@ def _download(
     tmp.write_bytes(raw)
     os.replace(tmp, cached)
     return raw
+
+
+def _check_download(ref: ReferenceFile, cache_dir: Path, pinned: str, got: str) -> None:
+    if pinned != got:
+        _cache_path(ref, cache_dir).unlink(missing_ok=True)
+        raise BuildError(
+            f"{ref.filename}: download hash mismatch for {ref.download_url}: "
+            f"pinned {pinned}, got {got}; cache entry removed, rerun to fetch again"
+        )
 
 
 def _selected(refs: Sequence[ReferenceFile], only: str | None) -> list[ReferenceFile]:
@@ -307,11 +325,21 @@ def build(
     built: list[_Built] = []
     for ref in _selected(refs, only):
         raw = _download(ref, cache_dir, fetch)
+        pinned = ref.download_sha256
+        if pinned and ref.name != "OncoTree":
+            # raw bytes are the pinned content; check before parsing
+            _check_download(ref, cache_dir, pinned, _sha(raw))
         item = _build_one(ref, raw)
-        if ref.download_sha256 and ref.download_sha256 != item.download_sha256:
-            raise BuildError(
-                f"{ref.filename}: download hash mismatch for {ref.download_url}: "
-                f"pinned {ref.download_sha256}, got {item.download_sha256}"
+        if pinned and ref.name == "OncoTree":
+            _check_download(ref, cache_dir, pinned, item.download_sha256)
+        if (
+            ref.kind == "ontology"
+            and ref.name != "OncoTree"
+            and not (item.licence or ref.licence)
+        ):
+            print(
+                f"warning: {ref.name}: release has no licence metadata and none is pinned",
+                file=sys.stderr,
             )
         built.append(item)
         label = ref.name if ref.organism is None else f"{ref.name}:{ref.organism}"
@@ -319,7 +347,7 @@ def build(
     if compare:
         return report
 
-    today = date.today().isoformat()
+    today = _today()
     updated = {}
     for item in built:
         r = item.ref
@@ -328,7 +356,7 @@ def build(
             sha256=_sha(item.data),
             download_sha256=item.download_sha256,
             term_count=item.term_count,
-            built=today,
+            built=r.built if r.built and r.sha256 == _sha(item.data) else today,
             licence=item.licence or r.licence,
             licence_url=item.licence_url or r.licence_url,
         )
