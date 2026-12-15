@@ -20,6 +20,7 @@ COUNTS_DESCRIPTORS = {
     "gene_symbol_column": "feature_name",
     "gene_id_type": "ensembl",
     "gene_reference": "cellxgene:5.2.0",
+    "ensembl_resolved_share": {"share": 0.4, "organism": "human", "release": "GENCODE v44"},
 }
 
 

@@ -5795,6 +5795,16 @@
           "gene_reference": {
             "type": "string",
             "title": "Gene Reference"
+          },
+          "ensembl_resolved_share": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ResolvedShare"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -6814,6 +6824,33 @@
           "active"
         ],
         "title": "ReleaseResponse"
+      },
+      "ResolvedShare": {
+        "properties": {
+          "share": {
+            "type": "number",
+            "title": "Share"
+          },
+          "organism": {
+            "type": "string",
+            "enum": [
+              "human",
+              "mouse"
+            ],
+            "title": "Organism"
+          },
+          "release": {
+            "type": "string",
+            "title": "Release"
+          }
+        },
+        "type": "object",
+        "required": [
+          "share",
+          "organism",
+          "release"
+        ],
+        "title": "ResolvedShare"
       },
       "RevokedResponse": {
         "properties": {

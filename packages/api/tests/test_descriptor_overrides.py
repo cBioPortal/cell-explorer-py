@@ -29,6 +29,7 @@ DETECTED = {
     "gene_symbol_column": "feature_name",
     "gene_id_type": "ensembl",
     "gene_reference": "unknown",
+    "ensembl_resolved_share": {"share": 0.4, "organism": "human", "release": "GENCODE v44"},
 }
 
 
@@ -53,6 +54,7 @@ def test_effective_without_detection_uses_defaults():
         "gene_symbol_column": None,
         "gene_id_type": "unknown",
         "gene_reference": "unknown",
+        "ensembl_resolved_share": None,
     }
 
 
@@ -122,6 +124,7 @@ async def test_put_override_flows_to_admin_and_public(ctx):
     assert d["overrides"] == {"gene_symbol_column": "gene_symbols"}
     assert d["detected"] == DETECTED
     assert d["effective"]["gene_symbol_column"] == "gene_symbols"
+    assert d["effective"]["ensembl_resolved_share"]["share"] == 0.4
     assert await _updated_at(engine) > before
     pub = client.get("/api/datasets/pub").json()
     assert pub["metadata"]["descriptors"]["gene_symbol_column"] == "gene_symbols"
