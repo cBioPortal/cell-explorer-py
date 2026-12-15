@@ -49,7 +49,7 @@ async def test_ensure_terms_is_idempotent(db):
     m = len((await db.exec(select(TermAncestor))).all())
     await ensure_terms(db, "CL", ["CL:0000084", "CL:0000000"])
     assert len((await db.exec(select(OntologyTerm))).all()) == n
-    assert len((await db.exec(select(TermAncestor))).all()) >= m
+    assert len((await db.exec(select(TermAncestor))).all()) == m
 
 
 async def test_ensure_terms_unknown_inserts_nothing(db):

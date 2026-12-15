@@ -56,14 +56,15 @@ async def ensure_terms(session: AsyncSession, ontology: str, term_ids: Iterable[
 
     for term_id in requested:
         term = file_terms[term_id]
-        for needed in (term, *(file_terms[a] for a in term.ancestors if a in file_terms)):
+        ancestors = [a for a in term.ancestors if a in file_terms]  # every link has a term row
+        for needed in (term, *(file_terms[a] for a in ancestors)):
             if needed.term_id not in have_terms:
                 have_terms.add(needed.term_id)
                 session.add(OntologyTerm(
                     release_id=release.id, term_id=needed.term_id, label=needed.label,
                     deprecated=needed.deprecated, replaced_by=needed.replaced_by,
                 ))
-        for ancestor_id in term.ancestors:
+        for ancestor_id in ancestors:
             if (term_id, ancestor_id) not in have_links:
                 have_links.add((term_id, ancestor_id))
                 session.add(TermAncestor(
