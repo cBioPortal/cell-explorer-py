@@ -1371,6 +1371,505 @@
         ]
       }
     },
+    "/api/admin/datasets/{slug}/value-map": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Get Value Map",
+        "description": "Each bound schema field's recorded values with their entries, orphaned entries and flags.",
+        "operationId": "get_value_map_api_admin_datasets__slug__value_map_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Slug"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValueMapResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/datasets/{slug}/value-map/{field}": {
+      "put": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Set Values",
+        "description": "Set (confirmed) or clear entries, as one batch of `set` and `clear` rows.",
+        "operationId": "set_values_api_admin_datasets__slug__value_map__field__put",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Slug"
+            }
+          },
+          {
+            "name": "field",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Field"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ValueChanges"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatchResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/datasets/{slug}/value-map/{field}/confirm": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Confirm Suggestions",
+        "description": "Confirm the field's suggested entries (all, or those named); other entries are left alone.\n\nA suggested target no longer allowed (e.g. after a release upgrade) is skipped and reported.",
+        "operationId": "confirm_suggestions_api_admin_datasets__slug__value_map__field__confirm_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Slug"
+            }
+          },
+          {
+            "name": "field",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Field"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatchResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/datasets/{slug}/value-map/suggest": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Suggest Values",
+        "description": "Suggest targets for the recorded values of one field or every listed field, as one batch.",
+        "operationId": "suggest_values_api_admin_datasets__slug__value_map_suggest_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Slug"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SuggestRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatchResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/datasets/{slug}/value-map/history": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Get History",
+        "description": "The dataset's map batches, newest first; page with `before` = the last batch's `at`.",
+        "operationId": "get_history_api_admin_datasets__slug__value_map_history_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Slug"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 200,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Before"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HistoryResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/datasets/{slug}/value-map/{field}/history": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Get Value History",
+        "description": "Every change to one value's entry, newest first.",
+        "operationId": "get_value_history_api_admin_datasets__slug__value_map__field__history_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Slug"
+            }
+          },
+          {
+            "name": "field",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Field"
+            }
+          },
+          {
+            "name": "value",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Value"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValueHistoryResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/datasets/{slug}/value-map/undo": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Undo",
+        "description": "Undo a batch; entries changed since are skipped and reported.",
+        "operationId": "undo_api_admin_datasets__slug__value_map_undo_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Slug"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UndoRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatchResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/datasets/{slug}/value-map/restore": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Restore",
+        "description": "Make the map (or one field of it) what it was at `at`, as a new batch.",
+        "operationId": "restore_api_admin_datasets__slug__value_map_restore_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Slug"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RestoreRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatchResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/admin/users": {
       "get": {
         "tags": [
@@ -3817,6 +4316,40 @@
         ],
         "title": "AuditResponse"
       },
+      "BatchResponse": {
+        "properties": {
+          "batch_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Batch Id"
+          },
+          "applied": {
+            "type": "integer",
+            "title": "Applied"
+          },
+          "skipped": {
+            "items": {
+              "$ref": "#/components/schemas/SkippedEntry"
+            },
+            "type": "array",
+            "title": "Skipped"
+          }
+        },
+        "type": "object",
+        "required": [
+          "batch_id",
+          "applied",
+          "skipped"
+        ],
+        "title": "BatchResponse"
+      },
       "BindingUpdate": {
         "properties": {
           "state": {
@@ -4662,6 +5195,26 @@
         },
         "type": "object",
         "title": "CollectionUpdate"
+      },
+      "ConfirmRequest": {
+        "properties": {
+          "values": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Values"
+          }
+        },
+        "type": "object",
+        "title": "ConfirmRequest"
       },
       "ContextResponse": {
         "properties": {
@@ -5816,6 +6369,99 @@
         ],
         "title": "Descriptors"
       },
+      "Entry": {
+        "properties": {
+          "target": {
+            "type": "string",
+            "title": "Target"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "release": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Release"
+          },
+          "flag": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "deprecated",
+                  "older_release"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Flag"
+          },
+          "replaced_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Replaced By"
+          },
+          "updated_by": {
+            "type": "string",
+            "title": "Updated By"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "target",
+          "label",
+          "status",
+          "source",
+          "release",
+          "flag",
+          "replaced_by",
+          "updated_by",
+          "updated_at"
+        ],
+        "title": "Entry"
+      },
       "FeedbackRequest": {
         "properties": {
           "rating": {
@@ -5928,6 +6574,24 @@
                 "type": "null"
               }
             ]
+          },
+          "ontologies": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Ontologies"
+          },
+          "release": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Release"
           }
         },
         "type": "object",
@@ -5938,7 +6602,9 @@
           "canonical",
           "suggested",
           "description",
-          "filter"
+          "filter",
+          "ontologies",
+          "release"
         ],
         "title": "FieldAdminResponse"
       },
@@ -6096,6 +6762,91 @@
           "fields"
         ],
         "title": "FieldListAdmin"
+      },
+      "FieldMap": {
+        "properties": {
+          "field": {
+            "type": "string",
+            "title": "Field"
+          },
+          "column": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Column"
+          },
+          "constant": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Constant"
+          },
+          "ontologies": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Ontologies"
+          },
+          "release": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Release"
+          },
+          "placeholders": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Placeholders"
+          },
+          "values": {
+            "items": {
+              "$ref": "#/components/schemas/ValueRow"
+            },
+            "type": "array",
+            "title": "Values"
+          },
+          "orphaned": {
+            "items": {
+              "$ref": "#/components/schemas/ValueRow"
+            },
+            "type": "array",
+            "title": "Orphaned"
+          },
+          "counts": {
+            "$ref": "#/components/schemas/MapCounts"
+          }
+        },
+        "type": "object",
+        "required": [
+          "field",
+          "column",
+          "constant",
+          "ontologies",
+          "release",
+          "placeholders",
+          "values",
+          "orphaned",
+          "counts"
+        ],
+        "title": "FieldMap"
       },
       "FieldReferenceResponse": {
         "properties": {
@@ -6359,6 +7110,161 @@
         "type": "object",
         "title": "HTTPValidationError"
       },
+      "HistoryBatch": {
+        "properties": {
+          "batch_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Batch Id"
+          },
+          "action": {
+            "type": "string",
+            "title": "Action"
+          },
+          "actor": {
+            "type": "string",
+            "title": "Actor"
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "At"
+          },
+          "field_keys": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Field Keys"
+          },
+          "count": {
+            "type": "integer",
+            "title": "Count"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/HistoryRow"
+            },
+            "type": "array",
+            "title": "Rows"
+          }
+        },
+        "type": "object",
+        "required": [
+          "batch_id",
+          "action",
+          "actor",
+          "at",
+          "field_keys",
+          "count",
+          "rows"
+        ],
+        "title": "HistoryBatch"
+      },
+      "HistoryResponse": {
+        "properties": {
+          "batches": {
+            "items": {
+              "$ref": "#/components/schemas/HistoryBatch"
+            },
+            "type": "array",
+            "title": "Batches"
+          }
+        },
+        "type": "object",
+        "required": [
+          "batches"
+        ],
+        "title": "HistoryResponse"
+      },
+      "HistoryRow": {
+        "properties": {
+          "batch_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Batch Id"
+          },
+          "field": {
+            "type": "string",
+            "title": "Field"
+          },
+          "value": {
+            "type": "string",
+            "title": "Value"
+          },
+          "old_target": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Old Target"
+          },
+          "old_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Old Status"
+          },
+          "new_target": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "New Target"
+          },
+          "new_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "New Status"
+          },
+          "action": {
+            "type": "string",
+            "title": "Action"
+          },
+          "actor": {
+            "type": "string",
+            "title": "Actor"
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "batch_id",
+          "field",
+          "value",
+          "old_target",
+          "old_status",
+          "new_target",
+          "new_status",
+          "action",
+          "actor",
+          "at"
+        ],
+        "title": "HistoryRow"
+      },
       "InfoResponse": {
         "properties": {
           "version": {
@@ -6512,6 +7418,35 @@
           "searched_to"
         ],
         "title": "LogsResponse"
+      },
+      "MapCounts": {
+        "properties": {
+          "mapped": {
+            "type": "integer",
+            "title": "Mapped"
+          },
+          "suggested": {
+            "type": "integer",
+            "title": "Suggested"
+          },
+          "unmapped": {
+            "type": "integer",
+            "title": "Unmapped"
+          },
+          "flagged": {
+            "type": "integer",
+            "title": "Flagged"
+          }
+        },
+        "type": "object",
+        "required": [
+          "mapped",
+          "suggested",
+          "unmapped",
+          "flagged"
+        ],
+        "title": "MapCounts",
+        "description": "Over `values` only: mapped + suggested + unmapped = len(values); flagged is a subset."
       },
       "McpGrant": {
         "properties": {
@@ -6852,6 +7787,31 @@
         ],
         "title": "ResolvedShare"
       },
+      "RestoreRequest": {
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "At"
+          },
+          "field": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Field"
+          }
+        },
+        "type": "object",
+        "required": [
+          "at"
+        ],
+        "title": "RestoreRequest"
+      },
       "RevokedResponse": {
         "properties": {
           "revoked": {
@@ -7055,6 +8015,29 @@
           "roles"
         ],
         "title": "RolesResponse"
+      },
+      "SkippedEntry": {
+        "properties": {
+          "field": {
+            "type": "string",
+            "title": "Field"
+          },
+          "value": {
+            "type": "string",
+            "title": "Value"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "field",
+          "value",
+          "reason"
+        ],
+        "title": "SkippedEntry"
       },
       "StoreCreate": {
         "properties": {
@@ -7266,6 +8249,23 @@
           "n_strata"
         ],
         "title": "StrataTableSummary"
+      },
+      "SuggestRequest": {
+        "properties": {
+          "field": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Field"
+          }
+        },
+        "type": "object",
+        "title": "SuggestRequest"
       },
       "TermResult": {
         "properties": {
@@ -7549,6 +8549,20 @@
           "columns"
         ],
         "title": "UnboundColumnsResponse"
+      },
+      "UndoRequest": {
+        "properties": {
+          "batch_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Batch Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "batch_id"
+        ],
+        "title": "UndoRequest"
       },
       "User": {
         "properties": {
@@ -7941,6 +8955,126 @@
           "type"
         ],
         "title": "ValidationError"
+      },
+      "ValueChange": {
+        "properties": {
+          "value": {
+            "type": "string",
+            "title": "Value"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target"
+          },
+          "status": {
+            "type": "string",
+            "const": "confirmed",
+            "title": "Status",
+            "default": "confirmed"
+          }
+        },
+        "type": "object",
+        "required": [
+          "value",
+          "target"
+        ],
+        "title": "ValueChange"
+      },
+      "ValueChanges": {
+        "properties": {
+          "changes": {
+            "items": {
+              "$ref": "#/components/schemas/ValueChange"
+            },
+            "type": "array",
+            "title": "Changes"
+          }
+        },
+        "type": "object",
+        "required": [
+          "changes"
+        ],
+        "title": "ValueChanges"
+      },
+      "ValueHistoryResponse": {
+        "properties": {
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/HistoryRow"
+            },
+            "type": "array",
+            "title": "Rows"
+          }
+        },
+        "type": "object",
+        "required": [
+          "rows"
+        ],
+        "title": "ValueHistoryResponse"
+      },
+      "ValueMapResponse": {
+        "properties": {
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/FieldMap"
+            },
+            "type": "array",
+            "title": "Fields"
+          },
+          "recorded": {
+            "type": "boolean",
+            "title": "Recorded"
+          }
+        },
+        "type": "object",
+        "required": [
+          "fields",
+          "recorded"
+        ],
+        "title": "ValueMapResponse"
+      },
+      "ValueRow": {
+        "properties": {
+          "value": {
+            "type": "string",
+            "title": "Value"
+          },
+          "cells": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cells"
+          },
+          "entry": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Entry"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "value",
+          "cells",
+          "entry"
+        ],
+        "title": "ValueRow"
       }
     },
     "securitySchemes": {
