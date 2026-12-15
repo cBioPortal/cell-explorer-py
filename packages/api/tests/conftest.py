@@ -210,6 +210,49 @@ def _chat_obs_adata() -> "ad.AnnData":
     )
 
 
+def _value_facts_adata() -> "ad.AnnData":
+    """What value facts read: labels with an id twin, a 300-category column, uns scalars."""
+    n_obs = 120
+    labels = ["T", "B", "NK"] * 40
+    # T and B pair 1:1; NK pairs with two ids (CL:3 on even cells, CL:4 on odd).
+    ids = {"T": "CL:1", "B": "CL:2"}
+    id_col = [
+        ids.get(label, "CL:3" if i % 2 == 0 else "CL:4") for i, label in enumerate(labels)
+    ]
+    adata = ad.AnnData(
+        X=np.zeros((n_obs, 3), dtype="float32"),
+        obs=pd.DataFrame(
+            {
+                "cell_type": pd.Categorical(labels),
+                "cell_type_ontology_term_id": pd.Categorical(id_col),
+                # 300 categories (most unused): over the 100 facet cap, under the 1,000 map cap
+                "big": pd.Categorical(
+                    [f"b{i % 300}" for i in range(n_obs)],
+                    categories=[f"b{i}" for i in range(300)],
+                ),
+            },
+            index=[f"cell{i}" for i in range(n_obs)],
+        ),
+    )
+    adata.uns["schema_version"] = "5.2.0"
+    adata.uns["organism_ontology_term_id"] = "NCBITaxon:9606"
+    return adata
+
+
+def _primary_adata(categorical_ids: bool) -> "ad.AnnData":
+    """A `primary` label column beside CELLxGENE's `is_primary_data` (bool, or categorical)."""
+    labels = ["yes", "no", "yes", "no", "yes", "no", "maybe", "maybe"]
+    flags = [True, False] * 4  # "maybe" pairs with both
+    ids = pd.Categorical([str(f) for f in flags]) if categorical_ids else np.array(flags)
+    return ad.AnnData(
+        X=np.zeros((len(labels), 2), dtype="float32"),
+        obs=pd.DataFrame(
+            {"primary": pd.Categorical(labels), "is_primary_data": ids},
+            index=[f"cell{i}" for i in range(len(labels))],
+        ),
+    )
+
+
 @pytest.fixture(scope="session")
 def zarr_fixtures(tmp_path_factory) -> Path:
     """Generate v2 + v3 AnnData stores and two malformed stores."""
@@ -245,6 +288,9 @@ def zarr_fixtures(tmp_path_factory) -> Path:
     _categorical_symbols_adata().write_zarr(str(root / "categorical_symbols_v3.zarr"))
 
     _chat_obs_adata().write_zarr(str(root / "chat_obs_v3.zarr"))
+    _value_facts_adata().write_zarr(str(root / "value_facts_v3.zarr"))
+    _primary_adata(categorical_ids=False).write_zarr(str(root / "primary_bool_v3.zarr"))
+    _primary_adata(categorical_ids=True).write_zarr(str(root / "primary_cat_v3.zarr"))
     ad.settings.zarr_write_format = 2
     _chat_obs_adata().write_zarr(str(root / "chat_obs_v2.zarr"))
     zarr.consolidate_metadata(str(root / "chat_obs_v2.zarr"))

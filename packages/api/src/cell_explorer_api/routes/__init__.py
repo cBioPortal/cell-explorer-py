@@ -48,6 +48,12 @@ def create_admin_bindings_router() -> APIRouter:
     return admin_bindings_router
 
 
+def create_admin_value_map_router() -> APIRouter:
+    """Import and return the admin value map router."""
+    from cell_explorer_api.routes.admin_value_map import router as admin_value_map_router
+    return admin_value_map_router
+
+
 def create_admin_users_router() -> APIRouter:
     """Import and return the admin users router."""
     from cell_explorer_api.routes.admin_users import router as admin_users_router

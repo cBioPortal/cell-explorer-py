@@ -25,7 +25,7 @@ from cell_explorer_api.db.models import (
     utcnow,
 )
 from cell_explorer_api.db.oauth_models import McpResource
-from cell_explorer_api.routes.datasets import _obs_columns_response
+from cell_explorer_api.routes.datasets import DEFER_FACTS, _obs_columns_response
 from cell_explorer_api.schemas.obs import ObsColumnInfo
 from cell_explorer_api.services import oauth_store, users
 from cell_explorer_api.services.dataset_stores import (
@@ -45,7 +45,7 @@ from cell_explorer_api.services.fields import (
     load_fields,
     resolve_for_dataset,
 )
-from cell_explorer_api.services.metadata_harvest import harvest_and_store
+from cell_explorer_api.services.metadata_harvest import harvest_and_store, suggest_on_activation
 from cell_explorer_api.services.store_checks import explorable_problems, not_explorable
 
 router = APIRouter(prefix="/admin", tags=["admin"], dependencies=[Depends(require_admin)])
@@ -403,6 +403,7 @@ async def list_datasets_admin(
         .join(DatasetStore, ACTIVE_STORE_JOIN)
         .outerjoin(DatasetStoreMetadata, DatasetStoreMetadata.store_id == DatasetStore.id)
         .order_by(Dataset.created_at, Dataset.id)
+        .options(*DEFER_FACTS)
     )
     rows = (await db.exec(statement)).all()
     fields = await load_fields(db)
@@ -603,7 +604,9 @@ async def update_dataset(
             raise not_explorable(problems)
         await db.refresh(dataset)
         await db.refresh(target)
+        await db.refresh(target_metadata)
         await activate_store(db, dataset, target)
+        await suggest_on_activation(db, dataset, target_metadata)
         store = target
 
     for key, value in updates.items():

@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import defer
 from sqlmodel import select
 
 from cell_explorer_api import request_context
@@ -232,6 +233,10 @@ def _dataset_to_response(
     )
 
 
+# Catalogue, collection and admin list queries never read the value facts; they can be large.
+DEFER_FACTS = (defer(DatasetStoreMetadata.value_facts), defer(DatasetStoreMetadata.uns_facts))
+
+
 @router.get("/datasets")
 async def list_datasets(
     user: User | None = Depends(user_or_mcp_caller),
@@ -245,6 +250,7 @@ async def list_datasets(
         .outerjoin(Collection)
         .outerjoin(DatasetStoreMetadata, DatasetStoreMetadata.store_id == DatasetStore.id)
         .order_by(Dataset.created_at, Dataset.id)
+        .options(*DEFER_FACTS)
     )
     rows = []
     for dataset, store, datasource, collection, metadata in (await db.exec(statement)).all():
@@ -312,6 +318,7 @@ async def get_dataset(
         .outerjoin(Collection)
         .outerjoin(DatasetStoreMetadata, DatasetStoreMetadata.store_id == DatasetStore.id)
         .where(Dataset.slug == slug)
+        .options(*DEFER_FACTS)
     )
     request_context.note_dataset(slug)  # before the lookup, so a 404 says what was asked for
     result = await db.exec(statement)

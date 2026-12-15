@@ -46,7 +46,7 @@ from cell_explorer_api.services.fields import (
     load_fields,
     resolve_for_dataset,
 )
-from cell_explorer_api.services.metadata_harvest import harvest_and_store
+from cell_explorer_api.services.metadata_harvest import harvest_and_store, suggest_on_activation
 from cell_explorer_api.services.store_checks import (
     default_view_warnings,
     explorable_problems,
@@ -325,6 +325,8 @@ async def activate(
             raise not_explorable(problems)
         try:
             await activate_store(db, dataset, store)
+            if metadata is not None:
+                await suggest_on_activation(db, dataset, metadata)
             await db.commit()
         except IntegrityError:
             # Postgres: a concurrent switch to another store took the

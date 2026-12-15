@@ -23,6 +23,7 @@ FACTS = {
     "cell_type": {"dtype": "categorical", "cardinality": 3, "values": ["a"]},
     "author_cell_type": {"dtype": "categorical", "cardinality": 3, "values": ["a"]},
     "condition": {"dtype": "categorical", "cardinality": 2, "values": ["a"]},
+    "big": {"dtype": "categorical", "cardinality": 300, "values": None},
     "barcode": {"dtype": "categorical", "cardinality": 5000, "values": None},
     "total_counts": {"dtype": "numeric", "cardinality": None, "values": None},
 }
@@ -121,7 +122,14 @@ def test_put_unknown_dataset(seeded_app):
 def test_put_rejects_ineligible_column(seeded_app, column):
     res = _col(seeded_app, "full", "tissue", column)
     assert res.status_code == 422
-    assert res.json()["detail"] == f"{column} is not a categorical column with recorded values"
+    assert res.json()["detail"] == f"{column} is not a categorical column with at most 1,000 categories"
+
+
+def test_put_accepts_column_over_facet_cap_without_values(seeded_app):
+    res = _col(seeded_app, "full", "tissue", "big")
+    assert res.status_code == 200
+    assert res.json()["column"] == "big"
+    assert res.json()["values"] is None
 
 
 def test_put_rejects_one_column_for_two_fields(seeded_app):

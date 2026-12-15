@@ -5,7 +5,9 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 from cell_explorer_api.db import create_engine
 from cell_explorer_api.db.models import OntologyTerm, TermAncestor
-from cell_explorer_api.reference.terms import UnknownTermError, active_release, ensure_terms
+from cell_explorer_api.reference.terms import (
+    ReleaseMismatchError, UnknownTermError, active_release, ensure_terms,
+)
 from factories import seed_reference_releases
 
 
@@ -78,3 +80,13 @@ async def test_ensure_terms_oncotree(db):
 async def test_active_release_missing_raises(db_without_releases):
     with pytest.raises(LookupError):
         await active_release(db_without_releases, "ontology", "CL")
+
+
+async def test_ensure_terms_rejects_release_that_is_not_the_vendored_version(db):
+    rel = await active_release(db, "ontology", "CL")
+    rel.version = "1999-01-01"
+    await db.flush()
+    with pytest.raises(ReleaseMismatchError) as err:
+        await ensure_terms(db, "CL", ["CL:0000084"])
+    assert err.value.db_version == "1999-01-01" and err.value.ontology == "CL"
+    assert (await db.exec(select(OntologyTerm))).all() == []

@@ -7,7 +7,8 @@ triggered the harvest still succeeds.
 
 import time
 import uuid
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, replace
 
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import select
@@ -18,11 +19,34 @@ from cell_explorer_api.db.models import (
     Dataset,
     DatasetStore,
     DatasetStoreMetadata,
+    DatasetValueMap,
     Datasource,
     utcnow,
 )
 from cell_explorer_api.services.credentials import credential_to_headers, mint_credentials
-from cell_explorer_api.services.store_metadata import StoreMetadata, extract_store_metadata
+from cell_explorer_api.services.fields import (
+    ColumnFacts,
+    FieldDef,
+    load_bindings,
+    load_fields,
+    resolve_bindings,
+    resolve_for_dataset,
+)
+from cell_explorer_api.services.store_metadata import (
+    StoreMetadata,
+    extract_store_metadata,
+    obs_column_raw_dtype,
+)
+from cell_explorer_api.services.value_facts import (
+    PRIMARY_COLUMN,
+    count_and_pair,
+    sibling_id_column,
+)
+from cell_explorer_api.services.value_map.store import apply_suggestions
+from cell_explorer_api.services.value_map.view import mapped_fields, recorded_values
+
+# Columns to count -> the canonical name of the schema field each feeds.
+CountColumns = Callable[[StoreMetadata], Mapping[str, str]]
 
 log = structlog.get_logger(__name__)
 
@@ -37,10 +61,45 @@ class HarvestOutcome:
     error: str | None = None
 
 
+def _is_bool(zarr_store: ZarrStore, column: str) -> bool:
+    return obs_column_raw_dtype(zarr_store, column).lstrip("|<>") in ("bool", "b1")
+
+
+async def _add_counts(
+    zarr_store: ZarrStore, metadata: StoreMetadata, count_columns: CountColumns, ds: str
+) -> StoreMetadata:
+    """Fill counts and id pairs for the columns `count_columns` names; never raises."""
+    try:
+        wanted = dict(count_columns(metadata))
+    except Exception as exc:
+        log.warning("harvest.count_columns_failed", ds=ds, error=str(exc))
+        return metadata
+    facts = {column: dict(entry) for column, entry in metadata.value_facts.items()}
+    obs_columns = set(metadata.obs_columns)
+    for column, canonical in wanted.items():
+        entry = facts.get(column)
+        if entry is None:
+            continue
+        id_column = entry["id_column"] or sibling_id_column(column, obs_columns, canonical)
+        # is_primary_data is usually a bool column, so it has no value facts of its own.
+        id_is_bool = id_column == PRIMARY_COLUMN and id_column not in facts and _is_bool(
+            zarr_store, id_column)
+        if id_column not in facts and not id_is_bool:
+            id_column = None
+        counts, pairs = await count_and_pair(zarr_store, column, id_column, id_is_bool=id_is_bool)
+        entry.update(counts=counts, id_pairs=pairs, id_column=id_column)
+    return replace(metadata, value_facts=facts)
+
+
 async def harvest_store_metadata(
-    dataset: Dataset, store: DatasetStore, datasource: Datasource
+    dataset: Dataset,
+    store: DatasetStore,
+    datasource: Datasource,
+    count_columns: CountColumns | None = None,
 ) -> HarvestOutcome:
     """Fetch metadata for one store of `dataset`. Never raises.
+
+    `count_columns`, when given, names the columns to count (see CountColumns).
 
     `dataset` supplies access (is_public) and the log label; the URL and the
     credentials come from the store's path.
@@ -69,6 +128,8 @@ async def harvest_store_metadata(
     try:
         zarr_store = await ZarrStore.open(url, headers=headers)
         metadata = await extract_store_metadata(zarr_store, url, ds=dataset.slug)
+        if count_columns is not None:
+            metadata = await _add_counts(zarr_store, metadata, count_columns, dataset.slug)
     except Exception as exc:
         log.warning("harvest.open_failed", ds=dataset.slug, error=str(exc))
         message = f"{type(exc).__name__}: {exc}"
@@ -123,6 +184,8 @@ async def store_harvest_result(
         row.x_encoding = md.x_encoding
         row.strata = md.strata
         row.descriptors = dict(md.descriptors)
+        row.value_facts = dict(md.value_facts)
+        row.uns_facts = dict(md.uns_facts)
         row.fetched_at = now
         row.error = None
     else:
@@ -130,6 +193,40 @@ async def store_harvest_result(
 
     db.add(row)
     return row
+
+
+async def _auto_suggest(
+    db: AsyncSession, dataset: Dataset, row: DatasetStoreMetadata,
+    field_defs: Sequence[FieldDef], bindings: Mapping[str, tuple[str | None, str | None]],
+) -> None:
+    """Suggest targets for every resolving schema field that has no map entries yet.
+
+    Flushes only. Each field runs in its own SAVEPOINT (all under one batch
+    id), so a failure drops just that field's suggestions and the caller
+    still commits the harvest. Never raises.
+    """
+    try:
+        resolved = resolve_for_dataset(row, bindings, field_defs)
+        facts = row.value_facts or {}
+        batch_id = uuid.uuid4()
+        started = (await db.exec(select(DatasetValueMap.field_key).where(
+            DatasetValueMap.dataset_id == dataset.id).distinct())).all()
+        listed = mapped_fields(resolved, field_defs)
+    except Exception as exc:
+        log.warning("value_map.auto_suggest_failed", ds=dataset.slug, error=str(exc), exc_info=True)
+        return
+    for f in listed:
+        recorded = recorded_values(resolved[f.key], facts)
+        if f.key in started or recorded is None:
+            continue
+        values, id_pairs = recorded
+        try:
+            async with db.begin_nested():
+                await apply_suggestions(
+                    db, dataset.id, f.key, values, id_pairs, actor="system", batch_id=batch_id)
+        except Exception as exc:
+            log.warning("value_map.auto_suggest_failed", ds=dataset.slug, field=f.key,
+                        error=str(exc), exc_info=True)
 
 
 async def harvest_and_store(
@@ -140,10 +237,40 @@ async def harvest_and_store(
 ) -> DatasetStoreMetadata:
     """Harvest one store and persist the result. Does not commit."""
     started = time.monotonic()
-    outcome = await harvest_store_metadata(dataset, store, datasource)
+
+    # Counts are only worth their reads for the columns feeding schema fields.
+    field_defs = await load_fields(db)
+    bindings = await load_bindings(db, dataset.id)
+
+    def count_columns(md: StoreMetadata) -> dict[str, str]:
+        columns = [
+            ColumnFacts(
+                name, f.dtype, f.cardinality,
+                tuple(f.values) if f.values is not None else None,
+            )
+            for name, f in md.obs_facets.items()
+        ]
+        resolved = resolve_bindings(columns, bindings, field_defs)
+        canonical = {f.key: f.canonical for f in field_defs if f.kind == "schema"}
+        return {
+            r.column: canonical[key]
+            for key, r in resolved.items()
+            if key in canonical and r.column is not None and r.problem is None
+        }
+
+    outcome = await harvest_store_metadata(dataset, store, datasource, count_columns)
     ms = round((time.monotonic() - started) * 1000)
     if outcome.status == "ok":
         log.info("harvest.ok", ds=dataset.slug, store=store.path, ms=ms)
     else:
         log.warning("harvest.failed", ds=dataset.slug, store=store.path, error=outcome.error)
-    return await store_harvest_result(db, store.id, outcome)
+    row = await store_harvest_result(db, store.id, outcome)
+    # A candidate store's values are not the dataset's yet: suggest when it is activated.
+    if outcome.status == "ok" and store.is_active:
+        await _auto_suggest(db, dataset, row, field_defs, bindings)
+    return row
+
+
+async def suggest_on_activation(db: AsyncSession, dataset: Dataset, row: DatasetStoreMetadata) -> None:
+    """Automatic suggestions from a store's harvest once it is the active store; failures are logged."""
+    await _auto_suggest(db, dataset, row, await load_fields(db), await load_bindings(db, dataset.id))

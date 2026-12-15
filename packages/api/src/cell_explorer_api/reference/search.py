@@ -9,6 +9,7 @@ from threading import Lock
 
 from cell_explorer_api.reference.fields import ORGANISM_LABELS, field_reference
 from cell_explorer_api.reference.files import read_ontology
+from cell_explorer_api.reference.matching import normalise
 
 
 @dataclass(frozen=True)
@@ -38,6 +39,8 @@ class _Prepared:
     nid: str
     nlabel: str
     nsyns: tuple[tuple[str, str], ...]  # (raw, normalised)
+    tlabel: str  # tolerant normalisation (matching.normalise)
+    tsyns: tuple[tuple[str, str], ...]  # (raw, tolerant)
 
 
 _BUILD_LOCK = Lock()
@@ -110,31 +113,38 @@ def _build_prepared(field: str) -> tuple[_Prepared, ...]:
             _interned_norm(e.term_id),
             _interned_norm(e.label),
             tuple((s, _interned_norm(s)) for s in e.synonyms),
+            normalise(e.label),
+            tuple((s, normalise(s)) for s in e.synonyms),
         )
         for e in _field_index(field)
     )
 
 
-def _rank(p: _Prepared, q: str) -> tuple[int, str | None] | None:
+def _rank(p: _Prepared, q: str, tq: str) -> tuple[int, str | None] | None:
     if p.nid == q:
         return 0, None
-    label = p.nlabel
-    if label == q:
+    if p.nlabel == q:
         return 1, None
-    syns = p.nsyns
-    for raw, s in syns:
+    for raw, s in p.nsyns:
         if s == q:
             return 2, raw
-    if label.startswith(q):
-        return 3, None
-    for raw, s in syns:
-        if s.startswith(q):
-            return 4, raw
-    if q in label:
-        return 5, None
-    for raw, s in syns:
-        if q in s:
-            return 6, raw
+    label = p.tlabel
+    if tq:
+        if label == tq:
+            return 3, None
+        for raw, s in p.tsyns:
+            if s == tq:
+                return 3, raw
+        if label.startswith(tq):
+            return 4, None
+        for raw, s in p.tsyns:
+            if s.startswith(tq):
+                return 5, raw
+        if tq in label:
+            return 6, None
+        for raw, s in p.tsyns:
+            if tq in s:
+                return 7, raw
     return None
 
 
@@ -142,9 +152,10 @@ def search_terms(field: str, q: str, limit: int = 20) -> list[SearchHit]:
     nq = _norm(q)
     if not nq:
         return []
+    tq = normalise(q)
     scored = []
     for p in _prepared(field):
-        r = _rank(p, nq)
+        r = _rank(p, nq, tq)
         if r is not None:
             scored.append((r[0], len(p.entry.label), p.entry.term_id, r[1], p.entry))
     scored.sort(key=lambda s: s[:3])

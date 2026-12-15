@@ -9,7 +9,7 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 from cell_explorer_api.db.models import OntologyTerm, ReferenceRelease, TermAncestor
 from cell_explorer_api.reference.files import read_ontology
-from cell_explorer_api.reference.releases import ONTOLOGY_NAMES
+from cell_explorer_api.reference.releases import ONTOLOGY_NAMES, reference_file
 
 _CHUNK = 1000
 
@@ -18,6 +18,18 @@ class UnknownTermError(ValueError):
     def __init__(self, term_id: str):
         super().__init__(f"unknown term: {term_id}")
         self.term_id = term_id
+
+
+class ReleaseMismatchError(RuntimeError):
+    """The active release is not the version of the vendored file on disk."""
+
+    def __init__(self, ontology: str, db_version: str, file_version: str):
+        super().__init__(
+            f"{ontology} release in the database is {db_version}, vendored file is {file_version}"
+        )
+        self.ontology = ontology
+        self.db_version = db_version
+        self.file_version = file_version
 
 
 async def active_release(
@@ -44,6 +56,9 @@ async def ensure_terms(session: AsyncSession, ontology: str, term_ids: Iterable[
     if ontology not in ONTOLOGY_NAMES:
         raise ValueError(f"unknown ontology: {ontology}")
     release = await active_release(session, "ontology", ontology)
+    file_version = reference_file("ontology", ontology).version
+    if release.version != file_version:
+        raise ReleaseMismatchError(ontology, release.version, file_version)
     requested = list(dict.fromkeys(term_ids))
     file_terms = await asyncio.to_thread(read_ontology, ontology)  # sync parse, keep off the loop
     for term_id in requested:

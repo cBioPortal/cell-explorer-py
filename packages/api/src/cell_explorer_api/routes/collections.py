@@ -22,7 +22,7 @@ from cell_explorer_api.db.models import (
     DatasetStoreMetadata,
     Datasource,
 )
-from cell_explorer_api.routes.datasets import DatasetResponse, _dataset_to_response
+from cell_explorer_api.routes.datasets import DEFER_FACTS, DatasetResponse, _dataset_to_response
 from cell_explorer_api.services.access import user_can_access
 from cell_explorer_api.services.dataset_stores import ACTIVE_STORE_JOIN
 from cell_explorer_api.services.fields import load_all_bindings, load_fields
@@ -79,6 +79,7 @@ async def _accessible_by_collection(
         .outerjoin(Collection)
         .outerjoin(DatasetStoreMetadata, DatasetStoreMetadata.store_id == DatasetStore.id)
         .order_by(Dataset.created_at, Dataset.id)
+        .options(*DEFER_FACTS)
     )
     if collection_id is not None:
         statement = statement.where(Dataset.collection_id == collection_id)

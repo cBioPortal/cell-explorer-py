@@ -52,8 +52,8 @@ def tags(columns, bindings, fields=FIELDS):
 # --- ported resolver cases ---
 
 def test_eligibility():
-    assert is_eligible("cell_type", "categorical", 100)
-    assert not is_eligible("cell_type", "categorical", 101)
+    assert is_eligible("cell_type", "categorical", 1000)
+    assert not is_eligible("cell_type", "categorical", 1001)
     assert not is_eligible("cell_type", "categorical", None)
     assert not is_eligible("total_counts", "numeric", None)
     assert not is_eligible("cell_type_ontology_term_id", "categorical", 5)
@@ -88,7 +88,7 @@ def test_set_column_missing_feeds_nothing():
     )
 
 def test_set_column_no_longer_eligible_feeds_nothing():
-    cols = [cat("author_cell_type", 500)]
+    cols = [cat("author_cell_type", 1500)]
     assert tags(cols, {"cell_type": ("author_cell_type", None)}) == {}
     assert resolve(cols, {"cell_type": ("author_cell_type", None)})["cell_type"] == Resolved(
         "cell_type", "column", "author_cell_type", None, None, "ineligible",
@@ -281,7 +281,7 @@ async def test_load_bindings(filter_db):
 
 
 def test_a_problem_names_the_bound_column_but_never_feeds_a_filter():
-    cols = [cat("author_cell_type", 500, values=["T"])]
+    cols = [cat("author_cell_type", 1500, values=["T"])]
     bindings = {"cell_type": ("author_cell_type", None), "tissue": ("gone", None)}
     resolved = resolve(cols, bindings)
     assert (resolved["cell_type"].column, resolved["cell_type"].problem) == (

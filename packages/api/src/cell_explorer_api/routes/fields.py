@@ -12,7 +12,8 @@ from sqlmodel import select
 
 from cell_explorer_api.auth.admin import require_admin
 from cell_explorer_api.db import get_db
-from cell_explorer_api.db.models import Field, Filter, utcnow
+from cell_explorer_api.db.models import Field, Filter, ReferenceRelease, utcnow
+from cell_explorer_api.reference.fields import field_reference
 from cell_explorer_api.services.fields import load_fields
 
 admin_router = APIRouter(prefix="/admin/fields", tags=["admin"], dependencies=[Depends(require_admin)])
@@ -35,6 +36,8 @@ class FieldAdminResponse(BaseModel):
     suggested: list[str]
     description: str | None
     filter: FieldFilterInfo | None
+    ontologies: list[str]
+    release: str | None  # "<ontology> <version>", joined with ", "; None without ontologies
 
 
 class FieldListAdmin(BaseModel):
@@ -127,27 +130,52 @@ async def _all_fields(db: AsyncSession) -> list[Field]:
     return list((await db.exec(select(Field))).all())
 
 
+async def _ontologies(
+    db: AsyncSession, key: str, kind: str, versions: dict[str, str] | None = None,
+) -> tuple[list[str], str | None]:
+    """A schema field's ontologies and their active release versions, e.g. "CL v2026-03-26"."""
+    reference = field_reference(key) if kind == "schema" else None
+    if reference is None or not reference.ontologies:
+        return [], None
+    if versions is None:
+        versions = await _active_versions(db)
+    names = list(reference.ontologies)
+    return names, ", ".join(f"{n} {versions[n]}" for n in names if n in versions) or None
+
+
+async def _active_versions(db: AsyncSession) -> dict[str, str]:
+    rows = (await db.exec(select(ReferenceRelease).where(
+        ReferenceRelease.kind == "ontology", ReferenceRelease.active == True,  # noqa: E712
+    ))).all()
+    return {r.name: r.version for r in rows}
+
+
 async def _response(db: AsyncSession, field: Field) -> FieldAdminResponse:
     row = await db.get(Filter, field.key)
+    ontologies, release = await _ontologies(db, field.key, field.kind)
     return FieldAdminResponse(
         key=field.key, label=field.label, kind=field.kind, canonical=field.canonical,
         suggested=list(field.suggested), description=field.description,
         filter=FieldFilterInfo(order=row.order, enabled=row.enabled) if row else None,
+        ontologies=ontologies, release=release,
     )
 
 
 @admin_router.get("", response_model=FieldListAdmin)
 async def list_fields(db: AsyncSession = Depends(get_db)):
     by_key = {f.key: f for f in await _all_fields(db)}
-    return FieldListAdmin(fields=[
-        FieldAdminResponse(
+    versions = await _active_versions(db)
+    out = []
+    for d in await load_fields(db):
+        ontologies, release = await _ontologies(db, d.key, d.kind, versions)
+        out.append(FieldAdminResponse(
             key=d.key, label=d.label, kind=d.kind, canonical=d.canonical,
             suggested=list(d.suggested), description=by_key[d.key].description,
             filter=None if d.filter_order is None
             else FieldFilterInfo(order=d.filter_order, enabled=d.filter_enabled),
-        )
-        for d in await load_fields(db)
-    ])
+            ontologies=ontologies, release=release,
+        ))
+    return FieldListAdmin(fields=out)
 
 
 @admin_router.post("", response_model=FieldAdminResponse, status_code=201)
