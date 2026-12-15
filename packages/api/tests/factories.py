@@ -8,7 +8,9 @@ from cell_explorer_api.db.models import (
     DatasetStore,
     DatasetStoreMetadata,
     Datasource,
+    ReferenceRelease,
 )
+from cell_explorer_api.reference.releases import REFERENCES
 
 
 async def make_dataset(
@@ -47,3 +49,12 @@ async def make_dataset(
     if bindings:
         await session.flush()
     return dataset
+
+
+async def seed_reference_releases(session) -> None:
+    """One active release per vendored reference file, as the migration seeds them."""
+    for ref in REFERENCES:
+        session.add(ReferenceRelease(
+            kind=ref.kind, name=ref.name, organism=ref.organism, version=ref.version, active=True,
+        ))
+    await session.flush()
