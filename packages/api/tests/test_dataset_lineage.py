@@ -10,14 +10,15 @@ from pathlib import Path
 import pytest
 import pytest_asyncio
 from fastapi.testclient import TestClient
+from httpx import ASGITransport, AsyncClient
 from sqlmodel import SQLModel
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from cell_explorer_api.config import Settings
 from cell_explorer_api.db import create_engine
-from cell_explorer_api.db.models import Datasource, DatasourceType
+from cell_explorer_api.db.models import DatasetLineage, Datasource, DatasourceType
 from cell_explorer_api.main import create_app
-from factories import make_dataset
+from factories import count_queries, make_dataset
 
 API_KEY = "test-admin-key"
 AUTH = {"Authorization": f"Bearer {API_KEY}"}
@@ -129,6 +130,44 @@ def test_derived_delete_removes_lineage_rows(client):
     _put(client, "a", {"primary_status": "derived", "derived_from": ["b"]})
     assert client.delete("/api/admin/datasets/a", headers=AUTH).status_code == 204
     assert _get(client, "b")["derived_from"] == []
+
+
+async def _list_with(n: int) -> tuple[list[dict], int]:
+    """GET /api/admin/datasets over `n` datasets, each but the first derived from the first."""
+    engine = create_engine("sqlite+aiosqlite://")
+    async with engine.begin() as conn:
+        await conn.run_sync(SQLModel.metadata.create_all)
+    async with AsyncSession(engine, expire_on_commit=False) as session:
+        ds = Datasource(name="CDN", type=DatasourceType.S3_CLOUDFRONT, base_url="https://cdn")
+        session.add(ds)
+        await session.flush()
+        first = None
+        for i in range(n):
+            d = await make_dataset(session, datasource=ds, slug=f"d{i}", metadata=dict(status="ok"),
+                                   primary_status="primary" if first is None else "derived")
+            if first is None:
+                first = d
+            else:
+                session.add(DatasetLineage(dataset_id=d.id, derived_from_dataset_id=first.id))
+        await session.commit()
+    app = create_app(Settings(database_url="sqlite+aiosqlite://", admin_api_key=API_KEY))
+    app.state.db_engine = engine
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
+            with count_queries(engine) as counter:
+                r = await c.get("/api/admin/datasets", headers=AUTH)
+        assert r.status_code == 200, r.text
+        return r.json()["datasets"], counter["n"]
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_list_loads_lineage_once():
+    few, few_queries = await _list_with(2)
+    many, many_queries = await _list_with(6)
+    assert [r["derived_from"] for r in many] == [[]] + [["d0"]] * 5
+    assert len(few) == 2 and many_queries == few_queries
 
 
 def test_migration_sets_existing_rows_primary(tmp_path):

@@ -287,12 +287,15 @@ async def _dataset_to_admin_response(
     metadata: DatasetStoreMetadata | None,
     fields: Sequence[FieldDef] | None = None,
     bindings: Bindings | None = None,
+    derived_from: list[str] | None = None,
 ) -> DatasetAdminResponse:
-    """`fields` and `bindings` (the dataset's rows) are loaded when not given."""
+    """`fields`, `bindings` (the dataset's rows) and `derived_from` are loaded when not given."""
     if fields is None:
         fields = await load_fields(db)
     if bindings is None:
         bindings = await load_bindings(db, dataset.id)
+    if derived_from is None:
+        derived_from = (await load_lineage(db, [dataset.id])).get(dataset.id, [])
     resolved = resolve_for_dataset(metadata, bindings, fields)
     return DatasetAdminResponse(
         id=str(dataset.id),
@@ -310,7 +313,7 @@ async def _dataset_to_admin_response(
         anonymous_chat=dataset.anonymous_chat,
         mcp_enabled=dataset.mcp_enabled,
         primary_status=dataset.primary_status,
-        derived_from=(await load_lineage(db, [dataset.id])).get(dataset.id, []),
+        derived_from=derived_from,
         bindings=[binding_response(r) for r in resolved.values()],
         metadata=_metadata_response(metadata, column_tags(resolved, fields)),
     )
@@ -416,8 +419,10 @@ async def list_datasets_admin(
     rows = (await db.exec(statement)).all()
     fields = await load_fields(db)
     bindings = await load_all_bindings(db, (d.id for d, _, _ in rows))
+    lineage = await load_lineage(db, [d.id for d, _, _ in rows])
     return DatasetAdminListResponse(datasets=[
-        await _dataset_to_admin_response(db, d, s, m, fields, bindings[d.id]) for d, s, m in rows
+        await _dataset_to_admin_response(db, d, s, m, fields, bindings[d.id], lineage.get(d.id, []))
+        for d, s, m in rows
     ])
 
 
