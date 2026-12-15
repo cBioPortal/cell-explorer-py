@@ -1,0 +1,127 @@
+"""Value facts: the values, counts and id pairs a harvest records for value mapping."""
+
+import shutil
+
+import pytest
+import pytest_asyncio
+import zarr
+from sqlmodel import SQLModel
+from sqlmodel.ext.asyncio.session import AsyncSession
+
+from cell_explorer_api.db import create_engine
+from cell_explorer_api.db.models import Datasource, DatasourceType
+from cell_explorer_api.services.dataset_stores import get_active_store
+from cell_explorer_api.services.metadata_harvest import (
+    harvest_and_store,
+    harvest_store_metadata,
+)
+from factories import make_dataset
+from log_events import log_events
+
+pytestmark = pytest.mark.asyncio(loop_scope="session")
+
+
+@pytest_asyncio.fixture(loop_scope="session")
+async def parts(zarr_server, seed_filters):
+    engine = create_engine("sqlite+aiosqlite://")
+    async with engine.begin() as conn:
+        await conn.run_sync(SQLModel.metadata.create_all)
+    async with AsyncSession(engine, expire_on_commit=False) as session:
+        ds = Datasource(name="Fixture", type=DatasourceType.S3_CLOUDFRONT, base_url=zarr_server)
+        session.add(ds)
+        seed_filters(session)
+        await session.flush()
+        dataset = await make_dataset(
+            session, datasource=ds, slug="vf", path="value_facts_v3.zarr", is_public=True
+        )
+        store = await get_active_store(session, dataset.id)
+        yield session, dataset, store, ds
+    await engine.dispose()
+
+
+async def test_records_values_counts_and_pairs(parts):
+    session, dataset, store, ds = parts
+    row = await harvest_and_store(session, dataset, store, ds)
+    assert row.status == "ok"
+    ct = row.value_facts["cell_type"]
+    assert sorted(ct["values"]) == ["B", "NK", "T"]
+    assert ct["counts"] == {"T": 40, "B": 40, "NK": 40}
+    assert ct["id_column"] == "cell_type_ontology_term_id"
+    assert {k: sorted(v) for k, v in ct["id_pairs"].items()} == {
+        "T": ["CL:1"], "B": ["CL:2"], "NK": ["CL:3", "CL:4"],
+    }
+
+
+async def test_id_column_has_values_but_is_not_a_pair_source(parts):
+    session, dataset, store, ds = parts
+    row = await harvest_and_store(session, dataset, store, ds)
+    ids = row.value_facts["cell_type_ontology_term_id"]
+    assert sorted(ids["values"]) == ["CL:1", "CL:2", "CL:3", "CL:4"]
+    assert ids["counts"] is None and ids["id_pairs"] is None
+
+
+async def test_big_column_has_values_only_in_value_facts(parts):
+    session, dataset, store, ds = parts
+    row = await harvest_and_store(session, dataset, store, ds)
+    assert row.obs_facets["big"]["cardinality"] == 300
+    assert row.obs_facets["big"]["values"] is None
+    big = row.value_facts["big"]
+    assert len(big["values"]) == 300
+    # not feeding a schema field: not counted
+    assert big["counts"] is None and big["id_pairs"] is None and big["id_column"] is None
+
+
+async def test_uns_facts(parts):
+    session, dataset, store, ds = parts
+    row = await harvest_and_store(session, dataset, store, ds)
+    assert row.uns_facts == {
+        "schema_version": "5.2.0", "organism_ontology_term_id": "NCBITaxon:9606",
+    }
+
+
+async def test_uns_facts_absent_are_none(parts):
+    session, dataset, store, ds = parts
+    store.path = "chat_obs_v3.zarr"
+    row = await harvest_and_store(session, dataset, store, ds)
+    assert row.uns_facts == {"schema_version": None, "organism_ontology_term_id": None}
+
+
+async def test_missing_codes_leave_counts_none_and_status_ok(parts, zarr_fixtures, caplog):
+    session, dataset, store, ds = parts
+    broken = zarr_fixtures / "value_facts_nocodes_v3.zarr"
+    shutil.copytree(zarr_fixtures / "value_facts_v3.zarr", broken)
+    shutil.rmtree(broken / "obs" / "cell_type" / "codes")
+    zarr.consolidate_metadata(str(broken))
+    store.path = "value_facts_nocodes_v3.zarr"
+    row = await harvest_and_store(session, dataset, store, ds)
+    assert row.status == "ok"
+    ct = row.value_facts["cell_type"]
+    assert sorted(ct["values"]) == ["B", "NK", "T"]
+    assert ct["counts"] is None and ct["id_pairs"] is None
+    assert any(e["event"] == "harvest.value_counts_failed" for e in log_events(caplog))
+
+
+async def test_count_columns_failure_does_not_fail_harvest(parts):
+    session, dataset, store, ds = parts
+
+    def boom(_md):
+        raise RuntimeError("no bindings")
+
+    outcome = await harvest_store_metadata(dataset, store, ds, count_columns=boom)
+    assert outcome.status == "ok"
+    assert outcome.metadata.value_facts["cell_type"]["counts"] is None
+
+
+async def test_no_count_columns_means_no_counts(parts):
+    session, dataset, store, ds = parts
+    outcome = await harvest_store_metadata(dataset, store, ds)
+    assert outcome.metadata.value_facts["cell_type"]["counts"] is None
+    assert outcome.metadata.value_facts["cell_type"]["id_column"] == "cell_type_ontology_term_id"
+
+
+async def test_read_blocks_are_chunk_aligned():
+    from cell_explorer_api.services.value_facts import _blocks
+
+    assert list(_blocks(10, 4, target=1)) == [slice(0, 4), slice(4, 8), slice(8, 10)]
+    assert list(_blocks(10, 4, target=8)) == [slice(0, 8), slice(8, 10)]
+    assert list(_blocks(0, 4, target=8)) == []

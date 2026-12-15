@@ -7,7 +7,8 @@ triggered the harvest still succeeds.
 
 import time
 import uuid
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, replace
 
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import select
@@ -22,7 +23,17 @@ from cell_explorer_api.db.models import (
     utcnow,
 )
 from cell_explorer_api.services.credentials import credential_to_headers, mint_credentials
+from cell_explorer_api.services.fields import (
+    ColumnFacts,
+    load_bindings,
+    load_fields,
+    resolve_bindings,
+)
 from cell_explorer_api.services.store_metadata import StoreMetadata, extract_store_metadata
+from cell_explorer_api.services.value_facts import count_and_pair, sibling_id_column
+
+# Columns to count -> the canonical name of the schema field each feeds.
+CountColumns = Callable[[StoreMetadata], Mapping[str, str]]
 
 log = structlog.get_logger(__name__)
 
@@ -37,10 +48,38 @@ class HarvestOutcome:
     error: str | None = None
 
 
+async def _add_counts(
+    zarr_store: ZarrStore, metadata: StoreMetadata, count_columns: CountColumns, ds: str
+) -> StoreMetadata:
+    """Fill counts and id pairs for the columns `count_columns` names; never raises."""
+    try:
+        wanted = dict(count_columns(metadata))
+    except Exception as exc:
+        log.warning("harvest.count_columns_failed", ds=ds, error=str(exc))
+        return metadata
+    facts = {column: dict(entry) for column, entry in metadata.value_facts.items()}
+    obs_columns = set(metadata.obs_columns)
+    for column, canonical in wanted.items():
+        entry = facts.get(column)
+        if entry is None:
+            continue
+        id_column = entry["id_column"] or sibling_id_column(column, obs_columns, canonical)
+        if id_column not in facts:
+            id_column = None
+        counts, pairs = await count_and_pair(zarr_store, column, id_column)
+        entry.update(counts=counts, id_pairs=pairs, id_column=id_column)
+    return replace(metadata, value_facts=facts)
+
+
 async def harvest_store_metadata(
-    dataset: Dataset, store: DatasetStore, datasource: Datasource
+    dataset: Dataset,
+    store: DatasetStore,
+    datasource: Datasource,
+    count_columns: CountColumns | None = None,
 ) -> HarvestOutcome:
     """Fetch metadata for one store of `dataset`. Never raises.
+
+    `count_columns`, when given, names the columns to count (see CountColumns).
 
     `dataset` supplies access (is_public) and the log label; the URL and the
     credentials come from the store's path.
@@ -69,6 +108,8 @@ async def harvest_store_metadata(
     try:
         zarr_store = await ZarrStore.open(url, headers=headers)
         metadata = await extract_store_metadata(zarr_store, url, ds=dataset.slug)
+        if count_columns is not None:
+            metadata = await _add_counts(zarr_store, metadata, count_columns, dataset.slug)
     except Exception as exc:
         log.warning("harvest.open_failed", ds=dataset.slug, error=str(exc))
         message = f"{type(exc).__name__}: {exc}"
@@ -123,6 +164,8 @@ async def store_harvest_result(
         row.x_encoding = md.x_encoding
         row.strata = md.strata
         row.descriptors = dict(md.descriptors)
+        row.value_facts = dict(md.value_facts)
+        row.uns_facts = dict(md.uns_facts)
         row.fetched_at = now
         row.error = None
     else:
@@ -140,7 +183,28 @@ async def harvest_and_store(
 ) -> DatasetStoreMetadata:
     """Harvest one store and persist the result. Does not commit."""
     started = time.monotonic()
-    outcome = await harvest_store_metadata(dataset, store, datasource)
+
+    # Counts are only worth their reads for the columns feeding schema fields.
+    field_defs = await load_fields(db)
+    bindings = await load_bindings(db, dataset.id)
+
+    def count_columns(md: StoreMetadata) -> dict[str, str]:
+        columns = [
+            ColumnFacts(
+                name, f.dtype, f.cardinality,
+                tuple(f.values) if f.values is not None else None,
+            )
+            for name, f in md.obs_facets.items()
+        ]
+        resolved = resolve_bindings(columns, bindings, field_defs)
+        canonical = {f.key: f.canonical for f in field_defs if f.kind == "schema"}
+        return {
+            r.column: canonical[key]
+            for key, r in resolved.items()
+            if key in canonical and r.column is not None and r.problem is None
+        }
+
+    outcome = await harvest_store_metadata(dataset, store, datasource, count_columns)
     ms = round((time.monotonic() - started) * 1000)
     if outcome.status == "ok":
         log.info("harvest.ok", ds=dataset.slug, store=store.path, ms=ms)

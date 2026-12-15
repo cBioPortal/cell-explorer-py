@@ -45,6 +45,10 @@ SCHEMA_FIELDS: tuple[tuple[str, str, str], ...] = (
 # its values would dominate the catalogue response.
 FACET_VALUE_CAP = 100
 
+# A column with up to this many categories can be bound to a field (its values
+# are kept for value mapping, not shipped in the catalogue).
+MAP_VALUE_CAP = 1000
+
 
 @dataclass(frozen=True)
 class ColumnFacts:
@@ -59,7 +63,7 @@ def is_eligible(name: str, dtype: str | None, cardinality: int | None) -> bool:
     return (
         dtype == "categorical"
         and cardinality is not None
-        and cardinality <= FACET_VALUE_CAP
+        and cardinality <= MAP_VALUE_CAP
         # Ontology ids duplicate a readable column and are never useful labels.
         and not name.endswith("_ontology_term_id")
     )

@@ -19,7 +19,9 @@ import structlog
 from zarr_access import AnnDataStore, StrataStore, ZarrStore
 
 from cell_explorer_api.services.descriptors import detect_descriptors
-from cell_explorer_api.services.fields import is_eligible
+from cell_explorer_api.services import fields
+from cell_explorer_api.services import value_facts as vf
+from cell_explorer_api.services.value_facts import ID_SUFFIX, read_categories
 
 log = structlog.get_logger(__name__)
 
@@ -54,6 +56,10 @@ class StoreMetadata:
     obsm_ncols: dict[str, int] = field(default_factory=dict)
     # x_value_type, gene_symbol_column, gene_id_type, gene_reference.
     descriptors: dict = field(default_factory=dict)
+    # column -> {"values", "counts", "id_pairs", "id_column"}; see value_facts.
+    value_facts: dict = field(default_factory=dict)
+    # schema_version, organism_ontology_term_id from uns scalars.
+    uns_facts: dict = field(default_factory=dict)
 
 
 async def _layer_keys(zarr_store: ZarrStore) -> list[str]:
@@ -186,13 +192,13 @@ def discover_obs_facets(zarr_store: ZarrStore, obs_columns: list[str]) -> dict[s
 
 
 def _eligible_for_values(column: str, facet: ObsFacet) -> bool:
-    return is_eligible(column, facet.dtype, facet.cardinality)
-
-
-async def read_categories(zarr_store: ZarrStore, column: str) -> list[str]:
-    """Read one column's category labels. Small: cardinality is already capped."""
-    arr = await zarr_store.get_array(f"obs/{column}/categories")
-    return [str(v) for v in await arr.getitem(slice(None))]
+    # The facet cap, not the binding cap: obs_facets values ship in the catalogue.
+    return (
+        facet.dtype == "categorical"
+        and facet.cardinality is not None
+        and facet.cardinality <= fields.FACET_VALUE_CAP
+        and not column.endswith(ID_SUFFIX)
+    )
 
 
 async def _harvest_obs_facets(
@@ -209,6 +215,33 @@ async def _harvest_obs_facets(
             continue
         facets[column] = ObsFacet(facet.dtype, facet.cardinality, values)
     return facets
+
+
+async def _harvest_value_facts(
+    zarr_store: ZarrStore, obs_columns: list[str], facets: dict[str, ObsFacet]
+) -> dict[str, dict]:
+    """Values for every categorical column up to MAP_VALUE_CAP; counts and pairs come later."""
+    present = set(obs_columns)
+    out: dict[str, dict] = {}
+    for column, facet in facets.items():
+        if (
+            facet.dtype != "categorical"
+            or facet.cardinality is None
+            or facet.cardinality > fields.MAP_VALUE_CAP
+        ):
+            continue
+        try:
+            values = await vf.read_categories(zarr_store, column)
+        except Exception:
+            continue
+        id_column = vf.sibling_id_column(column, present)
+        out[column] = {
+            "values": values, "counts": None, "id_pairs": None, "id_column": id_column,
+        }
+    for entry in out.values():
+        if entry["id_column"] not in out:
+            entry["id_column"] = None
+    return out
 
 
 async def _strata_summary(zarr_store: ZarrStore, source: str | None = None) -> dict | None:
@@ -260,6 +293,7 @@ async def extract_store_metadata(
     obs_columns = list(anndata.obs_columns)
     obs_facets = await _harvest_obs_facets(zarr_store, obs_columns)
     obsm_keys = list(anndata.obsm_keys)
+    value_facts = await _harvest_value_facts(zarr_store, obs_columns, obs_facets)
 
     return StoreMetadata(
         n_obs=anndata.n_obs,
@@ -275,4 +309,6 @@ async def extract_store_metadata(
         strata=await _strata_summary(zarr_store, source),
         obsm_ncols=await obsm_ncols(zarr_store, obsm_keys),
         descriptors=await detect_descriptors(zarr_store, anndata, source=source, ds=ds),
+        value_facts=value_facts,
+        uns_facts=await vf.read_uns_facts(zarr_store),
     )

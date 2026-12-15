@@ -172,7 +172,7 @@ def test_change_warns_field_loses_its_column():
 
 
 def test_change_warns_column_no_longer_usable():
-    candidate = _store_meta({"tissue": _cat(500), "cell_type": _cat(), "donor": _cat()})
+    candidate = _store_meta({"tissue": _cat(1500), "cell_type": _cat(), "donor": _cat()})
     warnings = store_change_warnings(ACTIVE, candidate, {}, FIELDS)
     assert warnings == ["Tissue would lose its column"]
 
