@@ -8,7 +8,7 @@ from cell_explorer_api.db.models import Dataset, Datasource, DatasourceType, Dat
 from cell_explorer_api.reference.terms import active_release
 from cell_explorer_api.services.value_map import store
 from cell_explorer_api.services.value_map.store import (
-    Change, InvalidTarget, apply_changes, apply_suggestions, validate_target,
+    Change, InvalidTarget, apply_changes, apply_suggestions, check_target,
 )
 from cell_explorer_api.services.value_map.suggest import Suggestion
 from factories import make_dataset, seed_reference_releases
@@ -79,8 +79,8 @@ async def test_invalid_target_writes_nothing(db):
 
 async def test_placeholders(db):
     with pytest.raises(InvalidTarget):
-        await validate_target(db, "tissue", "na")
-    assert await validate_target(db, "cancer_type", "na") is None
+        await check_target("tissue", "na")
+    assert await check_target("cancer_type", "na") is None
     await apply_changes(db, db.dataset_id, [_set("cancer_type", "n/a", "na")], actor="a", action="set")
     entries, _ = await _rows(db)
     assert entries[0].release_id is None
@@ -88,10 +88,10 @@ async def test_placeholders(db):
 
 async def test_is_primary_and_unreferenced_field(db):
     with pytest.raises(InvalidTarget):
-        await validate_target(db, "is_primary", "yes")
-    assert await validate_target(db, "is_primary", "true") is None
+        await check_target("is_primary", "yes")
+    assert await check_target("is_primary", "true") is None
     with pytest.raises(InvalidTarget):
-        await validate_target(db, "custom_field", "true")
+        await check_target("custom_field", "true")
 
 
 async def test_clear_removes_entry_and_logs(db):
@@ -181,3 +181,37 @@ async def test_given_batch_id_is_shared_across_calls(db):
     _, history = await _rows(db)
     assert first == second == batch
     assert [(h.batch_id, h.action) for h in history] == [(batch, "set"), (batch, "clear")]
+
+
+@pytest.fixture()
+def ontology_reads(monkeypatch):
+    """Names of the ontologies `ensure_terms` parsed from disk."""
+    from cell_explorer_api.reference import terms
+
+    calls: list[str] = []
+    real = terms.read_ontology
+
+    def spy(name):
+        calls.append(name)
+        return real(name)
+
+    monkeypatch.setattr(terms, "read_ontology", spy)
+    return calls
+
+
+async def test_a_batch_reads_each_ontology_once(db, ontology_reads):
+    targets = ["CL:0000236", "CL:0000084", "CL:0000623", "CL:0000625", "CL:0000624"]
+    changes = [_set("cell_type", f"v{i}", t) for i, t in enumerate(targets)]
+    _, applied = await apply_changes(db, db.dataset_id, changes, actor="a", action="set")
+    assert len(applied) == 5
+    assert ontology_reads == ["CL"]
+    terms = (await db.exec(select(OntologyTerm.term_id).where(
+        OntologyTerm.term_id.in_(targets)))).all()
+    assert sorted(terms) == sorted(targets)
+
+
+async def test_two_ontologies_one_read_each(db, ontology_reads):
+    changes = [_set("disease", "a", "MONDO:0004992"), _set("disease", "b", "MONDO:0005015"),
+               _set("disease", "healthy", "PATO:0000461")]
+    await apply_changes(db, db.dataset_id, changes, actor="a", action="set")
+    assert sorted(ontology_reads) == ["MONDO", "PATO"]

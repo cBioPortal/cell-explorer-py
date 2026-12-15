@@ -246,6 +246,19 @@ async def test_confirm_skips_a_target_no_longer_allowed(client, monkeypatch):
     assert [rows[v]["entry"]["status"] for v in ("T", "B", "NK")] == ["confirmed", "confirmed", "suggested"]
 
 
+async def test_confirm_reads_each_ontology_once(client, monkeypatch):
+    from cell_explorer_api.reference import terms
+
+    await _refresh(client)
+    await client.post(f"{BASE}/suggest", json={"field": "cell_type"})
+    calls: list[str] = []
+    real = terms.read_ontology
+    monkeypatch.setattr(terms, "read_ontology", lambda name: calls.append(name) or real(name))
+    res = await client.post(f"{BASE}/cell_type/confirm", json={"values": None})
+    assert res.json()["applied"] == 3
+    assert calls == ["CL"]
+
+
 async def test_put_invalid_target_changes_nothing(client):
     await _refresh(client)
     res = await _put(client, ("T", T_CELL), ("B", "UBERON:0000029"))

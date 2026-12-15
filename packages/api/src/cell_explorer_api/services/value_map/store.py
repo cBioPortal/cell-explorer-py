@@ -38,10 +38,11 @@ class InvalidTarget(ValueError):
         self.target = target
 
 
-async def validate_target(db: AsyncSession, field_key: str, target: str) -> int | None:
-    """The release id of an allowed target (None for placeholders, booleans and organism ids).
+async def check_target(field_key: str, target: str) -> str | None:
+    """The ontology an allowed target is loaded from (None for placeholders, booleans, organism ids).
 
-    Loads the term and its ancestors into the catalog. Raises InvalidTarget otherwise.
+    Raises InvalidTarget for anything else. Reads only the field's cached
+    term index, never an ontology file, so it is cheap per target.
     """
     invalid = InvalidTarget(field_key, "", target)
     if field_key == "is_primary":
@@ -58,21 +59,29 @@ async def validate_target(db: AsyncSession, field_key: str, target: str) -> int 
         raise invalid
     if not ref.ontologies:
         return None  # organism: a fixed list of ids, no ontology file to load from
-    await ensure_terms(db, entry.ontology, [target])
-    return (await active_release(db, "ontology", entry.ontology)).id
+    return entry.ontology
 
 
 async def _validated(db: AsyncSession, changes: Sequence[Change]) -> dict[tuple[str, str], int | None]:
-    releases: dict[tuple[str, str], int | None] = {}
+    """Each target's release id; loads the terms with one `ensure_terms` per ontology."""
+    ontologies: dict[tuple[str, str], str | None] = {}
     for change in changes:
-        if change.target is None or (change.field_key, change.target) in releases:
+        key = (change.field_key, change.target)
+        if change.target is None or key in ontologies:
             continue
         try:
-            releases[(change.field_key, change.target)] = await validate_target(
-                db, change.field_key, change.target)
+            ontologies[key] = await check_target(change.field_key, change.target)
         except InvalidTarget as e:
             raise InvalidTarget(change.field_key, change.source_value, change.target) from e
-    return releases
+    by_ontology: dict[str, list[str]] = {}
+    for (_, target), ontology in ontologies.items():
+        if ontology is not None:
+            by_ontology.setdefault(ontology, []).append(target)
+    release_ids: dict[str, int] = {}
+    for ontology, term_ids in by_ontology.items():
+        await ensure_terms(db, ontology, term_ids)
+        release_ids[ontology] = (await active_release(db, "ontology", ontology)).id
+    return {key: release_ids[o] if o is not None else None for key, o in ontologies.items()}
 
 
 async def _current(db: AsyncSession, dataset_id: uuid.UUID, change: Change) -> DatasetValueMap | None:
@@ -177,7 +186,7 @@ async def _revert(
     for change in wanted:
         if change.target is not None:
             try:
-                await validate_target(db, change.field_key, change.target)
+                await check_target(change.field_key, change.target)
             except InvalidTarget:
                 skipped.append(Skipped(change.field_key, change.source_value, "no longer allowed"))
                 continue

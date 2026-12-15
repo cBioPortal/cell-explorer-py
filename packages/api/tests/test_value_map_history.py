@@ -105,14 +105,14 @@ async def test_undo_everything_changed_returns_none_batch(db):
 async def test_undo_target_no_longer_allowed_is_skipped(db, monkeypatch):
     await apply_changes(db, db.dataset_id, [_set("cell_type", "B", "CL:0000236")], actor="a", action="set")
     batch, _ = await apply_changes(db, db.dataset_id, [Change("cell_type", "B", None, None)], actor="a", action="clear")
-    real = store.validate_target
+    real = store.check_target
 
-    async def fake(db_, field_key, target):
+    async def fake(field_key, target):
         if target == "CL:0000236":
             raise store.InvalidTarget(field_key, "", target)
-        return await real(db_, field_key, target)
+        return await real(field_key, target)
 
-    monkeypatch.setattr(store, "validate_target", fake)
+    monkeypatch.setattr(store, "check_target", fake)
     undo, skipped = await undo_batch(db, db.dataset_id, batch, actor="u")
     assert undo is None and skipped == [Skipped("cell_type", "B", "no longer allowed")]
     assert await _entries(db) == {}
@@ -178,3 +178,20 @@ async def test_caller_held_objects_stay_usable(db):
     batch, _ = await apply_changes(db, db.dataset_id, [_set("cell_type", "B", "CL:0000236")], actor="a", action="set")
     await undo_batch(db, db.dataset_id, batch, actor="u")
     assert ds.slug == "d"
+
+
+async def test_undo_reads_each_ontology_once(db, monkeypatch):
+    from cell_explorer_api.reference import terms
+
+    changes = [_set("cell_type", v, t) for v, t in (
+        ("B", "CL:0000236"), ("T", "CL:0000084"), ("NK", "CL:0000623"))]
+    await apply_changes(db, db.dataset_id, changes, actor="a", action="set")
+    batch, _ = await apply_changes(
+        db, db.dataset_id, [Change("cell_type", v, None, None) for v in ("B", "T", "NK")],
+        actor="a", action="clear")
+    calls: list[str] = []
+    real = terms.read_ontology
+    monkeypatch.setattr(terms, "read_ontology", lambda name: calls.append(name) or real(name))
+    undo, skipped = await undo_batch(db, db.dataset_id, batch, actor="u")
+    assert undo is not None and skipped == []
+    assert calls == ["CL"]

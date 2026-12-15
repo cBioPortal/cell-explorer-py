@@ -39,8 +39,8 @@ from cell_explorer_api.services.value_map.store import (
     apply_changes,
     apply_suggestions,
     restore_as_of,
+    check_target,
     undo_batch,
-    validate_target,
 )
 from cell_explorer_api.services.value_map.view import (
     HistoryBatch,
@@ -214,7 +214,7 @@ async def confirm_suggestions(
             continue
         if e.target not in allowed:
             try:
-                await validate_target(db, field, e.target)
+                await check_target(field, e.target)
                 allowed[e.target] = True
             except InvalidTarget:
                 allowed[e.target] = False
