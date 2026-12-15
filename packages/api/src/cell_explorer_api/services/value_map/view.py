@@ -21,7 +21,7 @@ from cell_explorer_api.db.models import (
     OntologyTerm,
     ReferenceRelease,
 )
-from cell_explorer_api.reference.fields import field_reference
+from cell_explorer_api.reference.fields import ORGANISM_LABELS, field_reference
 from cell_explorer_api.services.fields import FieldDef, Resolved
 
 HISTORY_ROWS_PER_BATCH = 20
@@ -160,6 +160,8 @@ async def build_value_map(
                 flag, replaced_by = "deprecated", now.replaced_by
             elif current is None or current.id != release.id:
                 flag = "older_release"
+        elif e.field_key == "organism":
+            label = ORGANISM_LABELS.get(e.target)
         return Entry(
             target=e.target, label=label, status=e.status, source=e.suggestion_source,
             release=_release_name(release) if release else None, flag=flag,

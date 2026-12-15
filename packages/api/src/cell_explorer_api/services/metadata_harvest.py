@@ -186,25 +186,32 @@ async def _auto_suggest(
 ) -> None:
     """Suggest targets for every resolving schema field that has no map entries yet.
 
-    Flushes only. Runs in a SAVEPOINT, so a failure drops just the suggestions
-    and the caller still commits the harvest. Never raises.
+    Flushes only. Each field runs in its own SAVEPOINT (all under one batch
+    id), so a failure drops just that field's suggestions and the caller
+    still commits the harvest. Never raises.
     """
     try:
         resolved = resolve_for_dataset(row, bindings, field_defs)
         facts = row.value_facts or {}
         batch_id = uuid.uuid4()
-        async with db.begin_nested():
-            started = (await db.exec(select(DatasetValueMap.field_key).where(
-                DatasetValueMap.dataset_id == dataset.id).distinct())).all()
-            for f in mapped_fields(resolved, field_defs):
-                recorded = recorded_values(resolved[f.key], facts)
-                if f.key in started or recorded is None:
-                    continue
-                values, id_pairs = recorded
+        started = (await db.exec(select(DatasetValueMap.field_key).where(
+            DatasetValueMap.dataset_id == dataset.id).distinct())).all()
+        listed = mapped_fields(resolved, field_defs)
+    except Exception as exc:
+        log.warning("value_map.auto_suggest_failed", ds=dataset.slug, error=str(exc), exc_info=True)
+        return
+    for f in listed:
+        recorded = recorded_values(resolved[f.key], facts)
+        if f.key in started or recorded is None:
+            continue
+        values, id_pairs = recorded
+        try:
+            async with db.begin_nested():
                 await apply_suggestions(
                     db, dataset.id, f.key, values, id_pairs, actor="system", batch_id=batch_id)
-    except Exception as exc:
-        log.warning("value_map.auto_suggest_failed", ds=dataset.slug, error=str(exc))
+        except Exception as exc:
+            log.warning("value_map.auto_suggest_failed", ds=dataset.slug, field=f.key,
+                        error=str(exc), exc_info=True)
 
 
 async def harvest_and_store(

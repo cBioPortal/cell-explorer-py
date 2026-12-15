@@ -395,3 +395,52 @@ async def test_unknown_dataset_and_field_are_404(client):
     assert (await client.post(f"{BASE}/suggest", json={"field": "nope"})).status_code == 404
     res = await client.post(f"{BASE}/restore", json={"at": "2026-01-01T00:00:00", "field": "nope"})
     assert res.status_code == 404
+
+
+# --- organism: a fixed list of NCBITaxon ids, not a vendored ontology ---
+
+
+async def _set_facts(client, column, **changes):
+    async with AsyncSession(client.engine) as s:
+        row = (await s.exec(select(DatasetStoreMetadata))).one()
+        facts = {k: dict(v) for k, v in row.value_facts.items()}
+        facts[column].update(changes)
+        row.value_facts = facts
+        s.add(row)
+        await s.commit()
+
+
+async def test_organism_constant_suggest_confirm_and_label(client):
+    await _refresh(client)
+    res = await client.put("/api/admin/datasets/vf/fields/organism",
+                           json={"state": "constant", "constant": "Homo sapiens"})
+    assert res.status_code == 200, res.text
+    res = await client.post(f"{BASE}/suggest", json={"field": "organism"})
+    assert res.status_code == 200, res.text
+    assert res.json()["applied"] == 1
+    entry = (await _field(client, "organism"))["values"][0]["entry"]
+    assert (entry["target"], entry["status"], entry["source"], entry["release"]) == (
+        "NCBITaxon:9606", "suggested", "term_match", None)
+    res = await client.post(f"{BASE}/organism/confirm", json={"values": None})
+    assert res.status_code == 200, res.text
+    assert res.json()["applied"] == 1 and res.json()["skipped"] == []
+    entry = (await _field(client, "organism"))["values"][0]["entry"]
+    assert (entry["target"], entry["status"], entry["label"], entry["flag"]) == (
+        "NCBITaxon:9606", "confirmed", "Homo sapiens", None)
+
+
+async def test_organism_set_by_hand_and_from_file_ids(client):
+    await _refresh(client)
+    res = await client.put("/api/admin/datasets/vf/fields/organism",
+                           json={"state": "column", "column": "big"})
+    assert res.status_code == 200, res.text
+    await _set_facts(client, "big", id_pairs={"b0": ["NCBITaxon:10090"]})
+    res = await client.post(f"{BASE}/suggest", json={"field": "organism"})
+    assert res.status_code == 200, res.text
+    b0 = _rows(await _field(client, "organism"))["b0"]["entry"]
+    assert (b0["target"], b0["source"], b0["label"]) == ("NCBITaxon:10090", "file_ids", "Mus musculus")
+    res = await _put(client, ("b1", "NCBITaxon:9606"), field="organism")
+    assert res.status_code == 200, res.text
+    assert _rows(await _field(client, "organism"))["b1"]["entry"]["label"] == "Homo sapiens"
+    res = await _put(client, ("b2", "NCBITaxon:7227"), field="organism")
+    assert res.status_code == 422

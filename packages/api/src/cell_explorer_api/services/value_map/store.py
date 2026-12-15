@@ -39,7 +39,7 @@ class InvalidTarget(ValueError):
 
 
 async def validate_target(db: AsyncSession, field_key: str, target: str) -> int | None:
-    """The release id of an allowed target (None for placeholders and booleans).
+    """The release id of an allowed target (None for placeholders, booleans and organism ids).
 
     Loads the term and its ancestors into the catalog. Raises InvalidTarget otherwise.
     """
@@ -56,6 +56,8 @@ async def validate_target(db: AsyncSession, field_key: str, target: str) -> int 
     entry = await asyncio.to_thread(allowed_term, field_key, target)
     if entry is None:
         raise invalid
+    if not ref.ontologies:
+        return None  # organism: a fixed list of ids, no ontology file to load from
     await ensure_terms(db, entry.ontology, [target])
     return (await active_release(db, "ontology", entry.ontology)).id
 

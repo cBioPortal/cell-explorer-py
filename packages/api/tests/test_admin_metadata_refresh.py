@@ -300,3 +300,43 @@ async def test_partial_suggestions_roll_back_but_harvest_is_kept(suggest_app, mo
     assert await _all(suggest_app, DatasetValueMapHistory) == []
     (stored,) = await _all(suggest_app, DatasetStoreMetadata)
     assert stored.status == "ok" and stored.n_obs == 120
+
+
+async def _bind_organism(app):
+    from cell_explorer_api.db.models import DatasetFieldBinding
+
+    async with AsyncSession(app.state.db_engine) as s:
+        dataset = (await s.exec(select(Dataset).where(Dataset.slug == "vf"))).one()
+        s.add(DatasetFieldBinding(
+            dataset_id=dataset.id, field_key="organism", source_column=None, constant="Homo sapiens"))
+        await s.commit()
+
+
+async def test_refresh_with_organism_bound_suggests_every_field(suggest_app):
+    await _bind_organism(suggest_app)
+    await _refresh_vf(suggest_app)
+    rows = await _all(suggest_app, DatasetValueMap)
+    by_field = {}
+    for r in rows:
+        by_field.setdefault(r.field_key, {})[r.source_value] = r.target
+    assert by_field["organism"] == {"Homo sapiens": "NCBITaxon:9606"}
+    assert set(by_field["cell_type"]) == {"T", "B", "NK"}
+    assert len({h.batch_id for h in await _all(suggest_app, DatasetValueMapHistory)}) == 1
+
+
+async def test_one_field_failing_keeps_the_others(suggest_app, monkeypatch, caplog):
+    await _bind_organism(suggest_app)
+    real = metadata_harvest.apply_suggestions
+
+    async def cell_type_fails(db, dataset_id, field_key, values, id_pairs, **kwargs):
+        if field_key == "cell_type":
+            raise RuntimeError("cell_type exploded")
+        return await real(db, dataset_id, field_key, values, id_pairs, **kwargs)
+
+    monkeypatch.setattr(metadata_harvest, "apply_suggestions", cell_type_fails)
+    await _refresh_vf(suggest_app)
+    rows = await _all(suggest_app, DatasetValueMap)
+    assert {(r.field_key, r.source_value) for r in rows} == {("organism", "Homo sapiens")}
+    failed = [e for e in log_events(caplog) if e["event"] == "value_map.auto_suggest_failed"]
+    assert [e["field"] for e in failed] == ["cell_type"]
+    assert "cell_type exploded" in failed[0]["exception"], "logged with the traceback"
