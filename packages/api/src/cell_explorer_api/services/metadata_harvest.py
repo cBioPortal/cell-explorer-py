@@ -272,5 +272,5 @@ async def harvest_and_store(
 
 
 async def suggest_on_activation(db: AsyncSession, dataset: Dataset, row: DatasetStoreMetadata) -> None:
-    """Automatic suggestions from a store's harvest once it is the active store. Never raises."""
+    """Automatic suggestions from a store's harvest once it is the active store; failures are logged."""
     await _auto_suggest(db, dataset, row, await load_fields(db), await load_bindings(db, dataset.id))
