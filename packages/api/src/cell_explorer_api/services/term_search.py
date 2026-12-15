@@ -27,7 +27,7 @@ from cell_explorer_api.db.models import (
     TermAncestor,
 )
 from cell_explorer_api.reference.fields import ORGANISM_LABELS, field_reference
-from cell_explorer_api.services.conformance import conformance
+from cell_explorer_api.services.conformance import conformance, load_active_stores
 from cell_explorer_api.services.fields import load_all_bindings, load_fields, resolve_for_dataset
 from cell_explorer_api.services.lineage import load_lineage
 from cell_explorer_api.services.value_map.view import mapped_fields
@@ -121,11 +121,7 @@ async def search_datasets(
         .outerjoin(Collection, Collection.id == Dataset.collection_id)
         .where(col(Dataset.id).in_(candidates))
     )).all()
-    stores = {store.dataset_id: (store, md) for store, md in (await db.exec(
-        select(DatasetStore, DatasetStoreMetadata)
-        .outerjoin(DatasetStoreMetadata, DatasetStoreMetadata.store_id == DatasetStore.id)
-        .where(col(DatasetStore.dataset_id).in_(candidates), col(DatasetStore.is_active).is_(True))
-    )).all()}
+    stores = await load_active_stores(db, candidates)
     fields = await load_fields(db)
     bindings = await load_all_bindings(db, candidates)
 

@@ -8,6 +8,7 @@ from collections.abc import Mapping, Sequence
 from typing import Literal
 
 from pydantic import BaseModel
+from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from cell_explorer_api.db.models import Dataset, DatasetStore, DatasetStoreMetadata
@@ -32,6 +33,20 @@ class Conformance(BaseModel):
     schema_version: str
     level: Level
     missing: dict[Literal["explorable", "described", "harmonised"], list[MissingItem]]
+
+
+async def load_active_stores(
+    db: AsyncSession, dataset_ids: Sequence,
+) -> dict:
+    """Active store and its metadata (None when never harvested) per dataset, in one query."""
+    if not dataset_ids:
+        return {}
+    rows = (await db.exec(
+        select(DatasetStore, DatasetStoreMetadata)
+        .outerjoin(DatasetStoreMetadata, DatasetStoreMetadata.store_id == DatasetStore.id)
+        .where(col(DatasetStore.dataset_id).in_(list(dataset_ids)), col(DatasetStore.is_active).is_(True))
+    )).all()
+    return {store.dataset_id: (store, md) for store, md in rows}
 
 
 def _values(n: int) -> str:
