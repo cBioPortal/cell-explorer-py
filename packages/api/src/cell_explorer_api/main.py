@@ -221,6 +221,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         create_admin_reference_router,
         create_admin_router,
         create_admin_users_router,
+        create_admin_value_map_router,
         create_admin_stores_router,
         create_auth_router,
     )
@@ -230,6 +231,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(create_admin_filters_router(), prefix="/api")
     app.include_router(create_admin_fields_router(), prefix="/api")
     app.include_router(create_admin_bindings_router(), prefix="/api")
+    app.include_router(create_admin_value_map_router(), prefix="/api")
     app.include_router(create_admin_users_router(), prefix="/api")
     app.include_router(create_admin_logs_router(), prefix="/api")
     app.include_router(create_admin_stores_router(), prefix="/api")
