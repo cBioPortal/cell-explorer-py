@@ -1,4 +1,4 @@
-"""Detect dataset descriptors (X value type, gene columns, gene reference) from a store.
+"""Detect dataset descriptors (X value type, gene columns, gene reference, resolved share) from a store.
 
 Detection samples a bounded amount of data and never fails a harvest: each
 descriptor is read separately, and a read error yields that descriptor's
@@ -7,11 +7,15 @@ descriptor is read separately, and a read error yields that descriptor's
 
 import re
 from collections.abc import Sequence
+from typing import Literal
 
 import numpy as np
 import structlog
 from pydantic import BaseModel
 from zarr_access import AnnDataStore, ZarrStore
+
+from cell_explorer_api.reference.files import read_gene_ids
+from cell_explorer_api.reference.releases import reference_file
 
 log = structlog.get_logger(__name__)
 
@@ -209,6 +213,58 @@ async def _detect_gene_reference(zarr_store: ZarrStore) -> str:
     return f"cellxgene:{version}" if version else "unknown"
 
 
+class ResolvedShare(BaseModel):
+    share: float
+    organism: Literal["human", "mouse"]
+    release: str
+
+
+def resolved_share(ids: Sequence[str]) -> dict | None:
+    """Share of all `ids` found in the pinned GENCODE release of their organism.
+
+    None when no id looks like an Ensembl gene id. Ids that do not resolve
+    (spike-ins, symbols, retired genes) count against the share.
+    """
+    if not ids:
+        return None
+    stripped = [i.split(".", 1)[0] for i in ids]
+    matching = [i for i in ids if _ENSEMBL_RE.match(i)]
+    if not matching:
+        return None
+    human = sum(i.startswith("ENSG") for i in matching)
+    mouse = sum(i.startswith("ENSMUSG") for i in matching)
+    if human * 2 > len(matching):
+        organism = "human"
+    elif mouse * 2 > len(matching):
+        organism = "mouse"
+    else:
+        return None
+    known = read_gene_ids(organism)
+    ref = reference_file("genes", "GENCODE", organism)
+    return {
+        "share": round(sum(i in known for i in stripped) / len(ids), 4),
+        "organism": organism,
+        "release": f"{ref.name} {ref.version}",
+    }
+
+
+async def _detect_resolved_share(zarr_store: ZarrStore, anndata: AnnDataStore) -> dict | None:
+    """Share of the Ensembl-id column's ids found in GENCODE; every id is read."""
+    if anndata.n_vars == 0:
+        return None
+    index_name = await _var_index_name(zarr_store)
+    ids = await _read_strings(zarr_store, f"var/{index_name}", anndata.n_vars)
+    if classify_gene_ids(ids) != "ensembl":
+        present = set(anndata.var_columns)
+        column = next((c for c in GENE_ID_COLUMNS if c in present), None)
+        if column is None:
+            return None
+        ids = await _read_var_column(anndata, column, anndata.n_vars)
+        if classify_gene_ids(ids) != "ensembl":
+            return None
+    return resolved_share(ids)
+
+
 async def detect_descriptors(
     zarr_store: ZarrStore,
     anndata: AnnDataStore,
@@ -216,7 +272,7 @@ async def detect_descriptors(
     source: str | None = None,
     ds: str | None = None,
 ) -> dict:
-    """All four descriptors; a failed read yields that descriptor's unknown/None."""
+    """All five descriptors; a failed read yields that descriptor's unknown/None."""
 
     async def x_value_type() -> str:
         samples = await _sample_x(zarr_store, anndata)
@@ -230,6 +286,7 @@ async def detect_descriptors(
         "gene_symbol_column": (gene_symbol_column, None),
         "gene_id_type": (lambda: _detect_gene_id_type(zarr_store, anndata), "unknown"),
         "gene_reference": (lambda: _detect_gene_reference(zarr_store), "unknown"),
+        "ensembl_resolved_share": (lambda: _detect_resolved_share(zarr_store, anndata), None),
     }
     result: dict = {}
     for name, (detect, fallback) in detectors.items():
@@ -256,18 +313,22 @@ class Descriptors(BaseModel):
     gene_symbol_column: str | None
     gene_id_type: str
     gene_reference: str
+    ensembl_resolved_share: ResolvedShare | None = None
 
 
 def effective_descriptors(detected: dict | None, overrides: dict) -> dict:
-    """All four descriptors: override if its key is present, else detected, else default.
+    """All five descriptors: override if its key is present, else detected, else default.
 
     An override of None for gene_symbol_column is a value (the var index), not
-    "no override".
+    "no override". ensembl_resolved_share is a measurement and is never overridden.
     """
     detected = detected or {}
     return {
-        name: overrides[name] if name in overrides else detected.get(name, _DEFAULTS[name])
-        for name in DESCRIPTOR_NAMES
+        **{
+            name: overrides[name] if name in overrides else detected.get(name, _DEFAULTS[name])
+            for name in DESCRIPTOR_NAMES
+        },
+        "ensembl_resolved_share": detected.get("ensembl_resolved_share"),
     }
 
 

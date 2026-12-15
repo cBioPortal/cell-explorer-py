@@ -25,6 +25,9 @@ from cell_explorer_api.config import Settings
 from cell_explorer_api.db import create_engine
 from cell_explorer_api.db.copy_to_postgres import CopyError, copy
 from cell_explorer_api.db.models import (
+    ReferenceRelease,
+    OntologyTerm,
+    TermAncestor,
     ChatFeedback,
     ChatMessageRow,
     ChatThread,
@@ -40,6 +43,7 @@ from cell_explorer_api.db.models import (
 )
 from cell_explorer_api.db.user_models import UserAccount, UserAudit, UserRole
 from cell_explorer_api.main import create_app
+from cell_explorer_api.reference.terms import ensure_terms
 from cell_explorer_api.services.dataset_stores import activate_store, add_store, get_active_store
 from factories import make_dataset
 
@@ -295,6 +299,12 @@ async def test_copy_from_sqlite(sqlite_url, migrated_url):
             await session.flush()
             session.add(UserRole(user_id=user.id, role="admin"))
             session.add(UserAudit(action="grant_role", target_user_id=user.id, detail={"role": "admin"}))
+            # An extra release (explicit id) and a loaded term, so both copy and the sequence matter.
+            session.add(ReferenceRelease(
+                id=11, kind="ontology", name="CL", version="v-old", active=False,
+            ))
+            await session.flush()
+            await ensure_terms(session, "OncoTree", ["HGSOC"])
             await session.commit()
     finally:
         await source.dispose()
@@ -306,12 +316,13 @@ async def test_copy_from_sqlite(sqlite_url, migrated_url):
         "oauth_clients": 0, "mcp_resources": 0, "oauth_pending_authorizations": 0,
         "oauth_grants": 0, "oauth_codes": 0, "oauth_tokens": 0, "fields": 10, "filters": 5,
         "dataset_field_bindings": 1,
+        "reference_releases": 11, "ontology_terms": 4, "term_ancestors": 3,
         "users": 1, "user_roles": 1, "user_audit": 1, "roles": 0,
     }
 
     target = create_engine(migrated_url)
     try:
-        async with AsyncSession(target) as session:
+        async with AsyncSession(target, expire_on_commit=False) as session:
             copied = await session.get(Dataset, dataset.id)
             assert copied.collection_id == collection.id
             assert copied.default_view == {"pointSize": 3}
@@ -324,11 +335,64 @@ async def test_copy_from_sqlite(sqlite_url, migrated_url):
             assert (await session.get(UserAccount, user.id)).provider_roles == ["lab-a"]
             roles = (await session.exec(select(UserRole.role).where(UserRole.user_id == user.id))).all()
             assert roles == ["admin"]
+            # The sequence moved past the copied ids: a new release gets 12, not a collision.
+            fresh = ReferenceRelease(kind="ontology", name="CL", version="v-new", active=False)
+            session.add(fresh)
+            await session.commit()
+            assert fresh.id == 12
     finally:
         await target.dispose()
 
     with pytest.raises(CopyError, match="not empty"):
         await copy(sqlite_url, migrated_url)
+
+
+async def test_new_release_after_migration_gets_a_fresh_id(migrated_url):
+    engine = create_engine(migrated_url)
+    try:
+        async with AsyncSession(engine, expire_on_commit=False) as session:
+            release = ReferenceRelease(kind="ontology", name="CL", version="v-new", active=False)
+            session.add(release)
+            await session.commit()
+            assert release.id == 11
+    finally:
+        await engine.dispose()
+
+
+async def test_ensure_terms_survives_a_concurrent_load_of_the_same_term(migrated_url):
+    """B loads a term while A has flushed it but not committed: B waits, then both commit."""
+    engine = create_engine(migrated_url)
+    gate = asyncio.Event()
+    try:
+        async def admin_a():
+            async with AsyncSession(engine) as session:
+                await ensure_terms(session, "CL", ["CL:0000084"])
+                await gate.wait()
+                await session.commit()
+
+        async def admin_b():
+            async with AsyncSession(engine) as session:
+                await ensure_terms(session, "CL", ["CL:0000084"])
+                await session.commit()
+
+        async def release_a():
+            await asyncio.sleep(1.5)  # B is now blocked on A's uncommitted rows
+            gate.set()
+
+        task_a = asyncio.create_task(admin_a())
+        await asyncio.sleep(1.0)  # A has flushed
+        task_b = asyncio.create_task(admin_b())
+        await asyncio.gather(release_a(), task_a, task_b)
+
+        async with AsyncSession(engine) as session:
+            terms = (await session.exec(select(OntologyTerm.term_id))).all()
+            links = (await session.exec(
+                select(TermAncestor.term_id, TermAncestor.ancestor_id)
+            )).all()
+        assert len(terms) == len(set(terms)) and "CL:0000084" in terms
+        assert len(links) == len(set(links)) and links
+    finally:
+        await engine.dispose()
 
 
 async def test_copy_refuses_orphaned_rows(sqlite_url, migrated_url):

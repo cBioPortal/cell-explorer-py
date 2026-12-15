@@ -11,7 +11,10 @@ from cell_explorer_api.services.descriptors import (
     classify_values,
     detect_descriptors,
     pick_gene_symbol_column,
+    resolved_share,
+    validate_override,
 )
+from cell_explorer_api.reference.files import read_gene_ids
 
 @pytest.mark.parametrize(
     "values, expected",
@@ -60,6 +63,7 @@ async def test_detect_dense_counts(zarr_server):
         "gene_symbol_column": "feature_name",
         "gene_id_type": "ensembl",
         "gene_reference": "cellxgene:5.2.0",
+        "ensembl_resolved_share": {"share": 0.4, "organism": "human", "release": "GENCODE v44"},
     }
 
 
@@ -199,3 +203,46 @@ async def test_housekeeping_gene_found_in_categorical_symbol_column(zarr_server)
     store, ad_store = await _open(zarr_server, "categorical_symbols_v3.zarr")
     assert 3 not in descriptors._evenly_spaced(40, 8)
     assert (await detect_descriptors(store, ad_store))["x_value_type"] == "scaled"
+
+
+def test_resolved_share_strips_versions():
+    assert resolved_share(["ENSG00000000003.15", "ENSG00000000005"]) == {
+        "share": 1.0,
+        "organism": "human",
+        "release": "GENCODE v44",
+    }
+
+
+def test_resolved_share_counts_unresolved_and_spike_ins():
+    r = resolved_share(["ENSG00000000003", "ENSG00000000001", "ERCC-00002", "ENSG00000000005"])
+    assert r["share"] == 0.5 and r["organism"] == "human"
+
+
+def test_resolved_share_mouse():
+    mouse_id = sorted(read_gene_ids("mouse"))[0]
+    assert resolved_share([mouse_id])["release"] == "GENCODE vM33"
+
+
+def test_resolved_share_none_without_ensembl_ids():
+    assert resolved_share(["CD3E", "MS4A1"]) is None
+    assert resolved_share([]) is None
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_resolved_share_failure_does_not_fail_harvest(zarr_server, monkeypatch, caplog):
+    store, ad_store = await _open(zarr_server, "counts_v3.zarr")
+
+    def boom(_ids):
+        raise OSError("reference unreadable")
+
+    monkeypatch.setattr(descriptors, "resolved_share", boom)
+    result = await detect_descriptors(store, ad_store, source="counts_v3")
+    assert result["ensembl_resolved_share"] is None
+    assert result["gene_id_type"] == "ensembl"
+    (event,) = [e for e in log_events(caplog) if e["event"] == "harvest.descriptor_failed"]
+    assert event["descriptor"] == "ensembl_resolved_share"
+
+
+def test_resolved_share_is_not_overridable():
+    with pytest.raises(ValueError, match="Unknown descriptor"):
+        validate_override("ensembl_resolved_share", 0.9, [])
