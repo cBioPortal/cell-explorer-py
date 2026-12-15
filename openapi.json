@@ -1870,6 +1870,70 @@
         }
       }
     },
+    "/api/admin/datasets/{slug}/conformance": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Get Conformance",
+        "operationId": "get_conformance_api_admin_datasets__slug__conformance_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Slug"
+            }
+          },
+          {
+            "name": "store",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Store"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Conformance"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/admin/users": {
       "get": {
         "tags": [
@@ -3415,21 +3479,28 @@
         ],
         "parameters": [
           {
-            "name": "field",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Field"
-            }
-          },
-          {
             "name": "q",
             "in": "query",
             "required": true,
             "schema": {
               "type": "string",
               "title": "Q"
+            }
+          },
+          {
+            "name": "field",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Field"
             }
           },
           {
@@ -3483,6 +3554,93 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ReferenceResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/admin/term-search": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Term Search",
+        "operationId": "term_search_api_admin_term_search_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "term",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "default": [],
+              "title": "Term"
+            }
+          },
+          {
+            "name": "include_suggested",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Include Suggested"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TermSearchResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/coverage": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Mapping Coverage",
+        "operationId": "mapping_coverage_api_admin_coverage_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CoverageResponse"
                 }
               }
             }
@@ -5216,6 +5374,48 @@
         "type": "object",
         "title": "ConfirmRequest"
       },
+      "Conformance": {
+        "properties": {
+          "schema_version": {
+            "type": "string",
+            "title": "Schema Version"
+          },
+          "level": {
+            "type": "string",
+            "enum": [
+              "not_explorable",
+              "explorable",
+              "described",
+              "harmonised"
+            ],
+            "title": "Level"
+          },
+          "missing": {
+            "additionalProperties": {
+              "items": {
+                "$ref": "#/components/schemas/MissingItem"
+              },
+              "type": "array"
+            },
+            "propertyNames": {
+              "enum": [
+                "explorable",
+                "described",
+                "harmonised"
+              ]
+            },
+            "type": "object",
+            "title": "Missing"
+          }
+        },
+        "type": "object",
+        "required": [
+          "schema_version",
+          "level",
+          "missing"
+        ],
+        "title": "Conformance"
+      },
       "ContextResponse": {
         "properties": {
           "slug": {
@@ -5276,6 +5476,104 @@
           "permission"
         ],
         "title": "ContextResponse"
+      },
+      "CoverageResponse": {
+        "properties": {
+          "datasets": {
+            "items": {
+              "$ref": "#/components/schemas/CoverageRow"
+            },
+            "type": "array",
+            "title": "Datasets"
+          }
+        },
+        "type": "object",
+        "required": [
+          "datasets"
+        ],
+        "title": "CoverageResponse"
+      },
+      "CoverageRow": {
+        "properties": {
+          "slug": {
+            "type": "string",
+            "title": "Slug"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "collection": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collection"
+          },
+          "primary_status": {
+            "type": "string",
+            "title": "Primary Status"
+          },
+          "derived_from": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Derived From"
+          },
+          "level": {
+            "type": "string",
+            "title": "Level"
+          },
+          "missing": {
+            "items": {
+              "$ref": "#/components/schemas/MissingItem"
+            },
+            "type": "array",
+            "title": "Missing"
+          },
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/FieldCoverage"
+            },
+            "type": "array",
+            "title": "Fields"
+          },
+          "unconfirmed": {
+            "type": "integer",
+            "title": "Unconfirmed"
+          },
+          "last_change": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Change"
+          }
+        },
+        "type": "object",
+        "required": [
+          "slug",
+          "name",
+          "collection",
+          "primary_status",
+          "derived_from",
+          "level",
+          "missing",
+          "fields",
+          "unconfirmed",
+          "last_change"
+        ],
+        "title": "CoverageRow"
       },
       "DatasetAccess": {
         "properties": {
@@ -5435,6 +5733,17 @@
             "type": "boolean",
             "title": "Mcp Enabled"
           },
+          "primary_status": {
+            "type": "string",
+            "title": "Primary Status"
+          },
+          "derived_from": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Derived From"
+          },
           "bindings": {
             "items": {
               "$ref": "#/components/schemas/FieldBindingResponse"
@@ -5469,6 +5778,8 @@
           "chat_enabled",
           "anonymous_chat",
           "mcp_enabled",
+          "primary_status",
+          "derived_from",
           "bindings"
         ],
         "title": "DatasetAdminResponse"
@@ -6132,6 +6443,35 @@
               }
             ],
             "title": "Collection Id"
+          },
+          "primary_status": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "primary",
+                  "derived"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Primary Status"
+          },
+          "derived_from": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Derived From"
           }
         },
         "type": "object",
@@ -6687,6 +7027,66 @@
         ],
         "title": "FieldBindingResponse"
       },
+      "FieldCoverage": {
+        "properties": {
+          "field": {
+            "type": "string",
+            "title": "Field"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "bound": {
+            "type": "boolean",
+            "title": "Bound"
+          },
+          "total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total"
+          },
+          "mapped": {
+            "type": "integer",
+            "title": "Mapped"
+          },
+          "suggested": {
+            "type": "integer",
+            "title": "Suggested"
+          },
+          "unmapped": {
+            "type": "integer",
+            "title": "Unmapped"
+          },
+          "flagged": {
+            "type": "integer",
+            "title": "Flagged"
+          },
+          "orphaned": {
+            "type": "integer",
+            "title": "Orphaned"
+          }
+        },
+        "type": "object",
+        "required": [
+          "field",
+          "label",
+          "bound",
+          "total",
+          "mapped",
+          "suggested",
+          "unmapped",
+          "flagged",
+          "orphaned"
+        ],
+        "title": "FieldCoverage"
+      },
       "FieldCreate": {
         "properties": {
           "key": {
@@ -6728,6 +7128,49 @@
           "canonical"
         ],
         "title": "FieldCreate"
+      },
+      "FieldDrift": {
+        "properties": {
+          "field": {
+            "type": "string",
+            "title": "Field"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "unmapped": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unmapped"
+          },
+          "orphaned": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Orphaned"
+          }
+        },
+        "type": "object",
+        "required": [
+          "field",
+          "label",
+          "unmapped",
+          "orphaned"
+        ],
+        "title": "FieldDrift",
+        "description": "Value-map drift for one field; None counts = the candidate's values are not recorded."
       },
       "FieldFilterInfo": {
         "properties": {
@@ -7583,6 +8026,41 @@
         ],
         "title": "McpResourceResponse"
       },
+      "MissingItem": {
+        "properties": {
+          "text": {
+            "type": "string",
+            "title": "Text"
+          },
+          "tab": {
+            "type": "string",
+            "enum": [
+              "fields",
+              "ontology",
+              "overview",
+              "stores"
+            ],
+            "title": "Tab"
+          },
+          "field": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Field"
+          }
+        },
+        "type": "object",
+        "required": [
+          "text",
+          "tab"
+        ],
+        "title": "MissingItem"
+      },
       "ObsColumnInfo": {
         "properties": {
           "name": {
@@ -7658,6 +8136,14 @@
             },
             "type": "array",
             "title": "Warnings"
+          },
+          "drift": {
+            "items": {
+              "$ref": "#/components/schemas/FieldDrift"
+            },
+            "type": "array",
+            "title": "Drift",
+            "default": []
           }
         },
         "type": "object",
@@ -8267,6 +8753,64 @@
         "type": "object",
         "title": "SuggestRequest"
       },
+      "TermHit": {
+        "properties": {
+          "cells": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cells"
+          },
+          "values": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Values"
+          },
+          "suggested": {
+            "type": "boolean",
+            "title": "Suggested"
+          }
+        },
+        "type": "object",
+        "required": [
+          "cells",
+          "values",
+          "suggested"
+        ],
+        "title": "TermHit"
+      },
+      "TermLabel": {
+        "properties": {
+          "term_id": {
+            "type": "string",
+            "title": "Term Id"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          }
+        },
+        "type": "object",
+        "required": [
+          "term_id",
+          "label"
+        ],
+        "title": "TermLabel"
+      },
       "TermResult": {
         "properties": {
           "term_id": {
@@ -8302,10 +8846,78 @@
         ],
         "title": "TermResult"
       },
+      "TermSearchDataset": {
+        "properties": {
+          "slug": {
+            "type": "string",
+            "title": "Slug"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "collection": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collection"
+          },
+          "is_public": {
+            "type": "boolean",
+            "title": "Is Public"
+          },
+          "primary_status": {
+            "type": "string",
+            "title": "Primary Status"
+          },
+          "derived_from": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Derived From"
+          },
+          "level": {
+            "type": "string",
+            "title": "Level"
+          },
+          "per_term": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/TermHit"
+            },
+            "type": "object",
+            "title": "Per Term"
+          }
+        },
+        "type": "object",
+        "required": [
+          "slug",
+          "name",
+          "collection",
+          "is_public",
+          "primary_status",
+          "derived_from",
+          "level",
+          "per_term"
+        ],
+        "title": "TermSearchDataset"
+      },
       "TermSearchResponse": {
         "properties": {
           "field": {
-            "type": "string",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Field"
           },
           "results": {
@@ -8322,6 +8934,30 @@
           "results"
         ],
         "title": "TermSearchResponse"
+      },
+      "TermSearchResult": {
+        "properties": {
+          "terms": {
+            "items": {
+              "$ref": "#/components/schemas/TermLabel"
+            },
+            "type": "array",
+            "title": "Terms"
+          },
+          "datasets": {
+            "items": {
+              "$ref": "#/components/schemas/TermSearchDataset"
+            },
+            "type": "array",
+            "title": "Datasets"
+          }
+        },
+        "type": "object",
+        "required": [
+          "terms",
+          "datasets"
+        ],
+        "title": "TermSearchResult"
       },
       "ThreadDetailResponse": {
         "properties": {
