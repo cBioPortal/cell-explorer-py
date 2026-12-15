@@ -340,3 +340,55 @@ async def test_one_field_failing_keeps_the_others(suggest_app, monkeypatch, capl
     failed = [e for e in log_events(caplog) if e["event"] == "value_map.auto_suggest_failed"]
     assert [e["field"] for e in failed] == ["cell_type"]
     assert "cell_type exploded" in failed[0]["exception"], "logged with the traceback"
+
+
+# --- suggestions follow the active store, not a candidate ---
+
+
+@pytest.fixture()
+def copy_path(zarr_fixtures):
+    """An explorable copy of the value facts store (it gains a UMAP), for a candidate store of `vf`."""
+    import shutil
+
+    import zarr
+
+    name = "value_facts_copy_v3.zarr"
+    if not (zarr_fixtures / name).exists():
+        shutil.copytree(zarr_fixtures / "value_facts_v3.zarr", zarr_fixtures / name)
+        root = zarr.open_group(str(zarr_fixtures / name), mode="r+")
+        umap = root["obsm"].create_array("X_umap", shape=(120, 2), dtype="float32")
+        umap.attrs.update({"encoding-type": "array", "encoding-version": "0.2.0"})
+        zarr.consolidate_metadata(str(zarr_fixtures / name))
+    return name
+
+
+async def test_candidate_store_harvest_suggests_nothing_until_activated(suggest_app, copy_path):
+    async with AsyncSession(suggest_app.state.db_engine) as s:
+        datasource_id = (await s.exec(select(Datasource.id))).one()
+    async with AsyncClient(transport=ASGITransport(app=suggest_app), base_url="http://test",
+                           headers=AUTH_HEADER) as client:
+        res = await client.post("/api/admin/datasets/vf/stores",
+                                json={"datasource_id": str(datasource_id), "path": copy_path})
+        assert res.status_code == 201, res.text
+        store_id = res.json()["id"]
+        assert res.json()["metadata"]["status"] == "ok"
+        assert await _all(suggest_app, DatasetValueMap) == [], "a candidate's values are not the dataset's"
+        res = await client.post(f"/api/admin/datasets/vf/stores/{store_id}/refresh")
+        assert res.status_code == 200, res.text
+        assert await _all(suggest_app, DatasetValueMap) == []
+
+        res = await client.post(f"/api/admin/datasets/vf/stores/{store_id}/activate")
+        assert res.status_code == 200, res.text
+    rows = await _all(suggest_app, DatasetValueMap)
+    assert {r.source_value for r in rows if r.field_key == "cell_type"} == {"T", "B", "NK"}
+    assert {r.updated_by for r in rows} == {"system"}
+
+
+async def test_path_switch_suggests_for_the_new_active_store(suggest_app, copy_path):
+    async with AsyncClient(transport=ASGITransport(app=suggest_app), base_url="http://test",
+                           headers=AUTH_HEADER) as client:
+        res = await client.put("/api/admin/datasets/vf", json={"path": copy_path})
+        assert res.status_code == 200, res.text
+        assert res.json()["path"] == copy_path
+    rows = await _all(suggest_app, DatasetValueMap)
+    assert {r.source_value for r in rows if r.field_key == "cell_type"} == {"T", "B", "NK"}

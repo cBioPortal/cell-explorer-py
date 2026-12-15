@@ -250,6 +250,12 @@ async def harvest_and_store(
     else:
         log.warning("harvest.failed", ds=dataset.slug, store=store.path, error=outcome.error)
     row = await store_harvest_result(db, store.id, outcome)
-    if outcome.status == "ok":
+    # A candidate store's values are not the dataset's yet: suggest when it is activated.
+    if outcome.status == "ok" and store.is_active:
         await _auto_suggest(db, dataset, row, field_defs, bindings)
     return row
+
+
+async def suggest_on_activation(db: AsyncSession, dataset: Dataset, row: DatasetStoreMetadata) -> None:
+    """Automatic suggestions from a store's harvest once it is the active store. Never raises."""
+    await _auto_suggest(db, dataset, row, await load_fields(db), await load_bindings(db, dataset.id))

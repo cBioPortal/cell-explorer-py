@@ -45,7 +45,7 @@ from cell_explorer_api.services.fields import (
     load_fields,
     resolve_for_dataset,
 )
-from cell_explorer_api.services.metadata_harvest import harvest_and_store
+from cell_explorer_api.services.metadata_harvest import harvest_and_store, suggest_on_activation
 from cell_explorer_api.services.store_checks import explorable_problems, not_explorable
 
 router = APIRouter(prefix="/admin", tags=["admin"], dependencies=[Depends(require_admin)])
@@ -603,7 +603,9 @@ async def update_dataset(
             raise not_explorable(problems)
         await db.refresh(dataset)
         await db.refresh(target)
+        await db.refresh(target_metadata)
         await activate_store(db, dataset, target)
+        await suggest_on_activation(db, dataset, target_metadata)
         store = target
 
     for key, value in updates.items():
