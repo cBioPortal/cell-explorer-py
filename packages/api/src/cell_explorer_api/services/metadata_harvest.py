@@ -7,7 +7,7 @@ triggered the harvest still succeeds.
 
 import time
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -19,18 +19,23 @@ from cell_explorer_api.db.models import (
     Dataset,
     DatasetStore,
     DatasetStoreMetadata,
+    DatasetValueMap,
     Datasource,
     utcnow,
 )
 from cell_explorer_api.services.credentials import credential_to_headers, mint_credentials
 from cell_explorer_api.services.fields import (
     ColumnFacts,
+    FieldDef,
     load_bindings,
     load_fields,
     resolve_bindings,
+    resolve_for_dataset,
 )
 from cell_explorer_api.services.store_metadata import StoreMetadata, extract_store_metadata
 from cell_explorer_api.services.value_facts import count_and_pair, sibling_id_column
+from cell_explorer_api.services.value_map.store import apply_suggestions
+from cell_explorer_api.services.value_map.view import mapped_fields, recorded_values
 
 # Columns to count -> the canonical name of the schema field each feeds.
 CountColumns = Callable[[StoreMetadata], Mapping[str, str]]
@@ -175,6 +180,33 @@ async def store_harvest_result(
     return row
 
 
+async def _auto_suggest(
+    db: AsyncSession, dataset: Dataset, row: DatasetStoreMetadata,
+    field_defs: Sequence[FieldDef], bindings: Mapping[str, tuple[str | None, str | None]],
+) -> None:
+    """Suggest targets for every resolving schema field that has no map entries yet.
+
+    Flushes only. Runs in a SAVEPOINT, so a failure drops just the suggestions
+    and the caller still commits the harvest. Never raises.
+    """
+    try:
+        resolved = resolve_for_dataset(row, bindings, field_defs)
+        facts = row.value_facts or {}
+        batch_id = uuid.uuid4()
+        async with db.begin_nested():
+            started = (await db.exec(select(DatasetValueMap.field_key).where(
+                DatasetValueMap.dataset_id == dataset.id).distinct())).all()
+            for f in mapped_fields(resolved, field_defs):
+                recorded = recorded_values(resolved[f.key], facts)
+                if f.key in started or recorded is None:
+                    continue
+                values, id_pairs = recorded
+                await apply_suggestions(
+                    db, dataset.id, f.key, values, id_pairs, actor="system", batch_id=batch_id)
+    except Exception as exc:
+        log.warning("value_map.auto_suggest_failed", ds=dataset.slug, error=str(exc))
+
+
 async def harvest_and_store(
     db: AsyncSession,
     dataset: Dataset,
@@ -210,4 +242,7 @@ async def harvest_and_store(
         log.info("harvest.ok", ds=dataset.slug, store=store.path, ms=ms)
     else:
         log.warning("harvest.failed", ds=dataset.slug, store=store.path, error=outcome.error)
-    return await store_harvest_result(db, store.id, outcome)
+    row = await store_harvest_result(db, store.id, outcome)
+    if outcome.status == "ok":
+        await _auto_suggest(db, dataset, row, field_defs, bindings)
+    return row

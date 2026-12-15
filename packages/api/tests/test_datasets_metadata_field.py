@@ -299,3 +299,43 @@ def test_never_harvested_dataset_with_a_constant(seeded_app, edit_filter):
     assert _by_slug(TestClient(seeded_app))["never"]["filter_values"] == {
         "organism": ["Homo sapiens"],
     }
+
+
+def test_catalogue_does_not_load_value_facts(seeded_app, monkeypatch):
+    """Value facts can be large and the public response never uses them: both queries defer them."""
+    import asyncio
+
+    from sqlalchemy import inspect
+    from sqlmodel import select
+
+    from cell_explorer_api.db.models import DatasetStoreMetadata
+    from cell_explorer_api.routes import datasets as routes
+
+    async def add_facts():
+        async with AsyncSession(seeded_app.state.db_engine) as s:
+            row = (await s.exec(select(DatasetStoreMetadata).where(
+                DatasetStoreMetadata.n_obs == 12))).first()
+            row.value_facts = {"cell_type": {"values": ["SECRET-VALUE"]}}
+            row.uns_facts = {"schema_version": "SECRET-UNS"}
+            s.add(row)
+            await s.commit()
+
+    asyncio.run(add_facts())
+    client = TestClient(seeded_app)
+    before = client.get("/api/datasets").json()
+
+    seen = []
+    original = routes._dataset_to_response
+
+    def spy(dataset, store, datasource, metadata, *args, **kwargs):
+        if metadata is not None:
+            seen.append(inspect(metadata).unloaded)
+        return original(dataset, store, datasource, metadata, *args, **kwargs)
+
+    monkeypatch.setattr(routes, "_dataset_to_response", spy)
+    listing = client.get("/api/datasets")
+    single = client.get("/api/datasets/harvested")
+    assert listing.json() == before
+    assert single.status_code == 200
+    assert seen and all({"value_facts", "uns_facts"} <= unloaded for unloaded in seen)
+    assert "SECRET" not in listing.text + single.text

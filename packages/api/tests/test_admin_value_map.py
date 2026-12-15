@@ -26,6 +26,7 @@ from cell_explorer_api.db.models import (
     ReferenceRelease,
 )
 from cell_explorer_api.main import create_app
+from cell_explorer_api.services import metadata_harvest
 from cell_explorer_api.services.value_map import store
 from factories import make_dataset, seed_reference_releases
 
@@ -68,6 +69,15 @@ async def client(app):
     ) as c:
         c.engine = app.state.db_engine  # for direct reads and edits in tests
         yield c
+
+
+@pytest.fixture(autouse=True)
+def no_auto_suggest(monkeypatch):
+    """These tests start from an empty map; automatic suggestions after harvest have their own."""
+    async def skip(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr(metadata_harvest, "_auto_suggest", skip)
 
 
 async def _refresh(client, real_pairs=True):

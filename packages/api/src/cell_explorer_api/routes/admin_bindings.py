@@ -116,7 +116,7 @@ async def set_binding(
         if not facts:
             raise _invalid("refresh this dataset's metadata first")
         if column not in {c.name for c in facts if is_eligible(c.name, c.dtype, c.cardinality)}:
-            raise _invalid(f"{column} is not a categorical column with recorded values")
+            raise _invalid(f"{column} is not a categorical column with at most 1,000 categories")
         labels = {f.key: f.label for f in fields}
         for other_key, (other_column, _) in stored.items():
             if other_key != key and other_column == column:

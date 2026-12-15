@@ -122,7 +122,7 @@ def test_put_unknown_dataset(seeded_app):
 def test_put_rejects_ineligible_column(seeded_app, column):
     res = _col(seeded_app, "full", "tissue", column)
     assert res.status_code == 422
-    assert res.json()["detail"] == f"{column} is not a categorical column with recorded values"
+    assert res.json()["detail"] == f"{column} is not a categorical column with at most 1,000 categories"
 
 
 def test_put_accepts_column_over_facet_cap_without_values(seeded_app):

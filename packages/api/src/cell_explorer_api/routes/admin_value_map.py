@@ -49,6 +49,7 @@ from cell_explorer_api.services.value_map.view import (
     build_value_map,
     list_batches,
     mapped_fields,
+    recorded_values,
     value_history,
 )
 
@@ -243,13 +244,10 @@ async def suggest_values(
     facts = (ctx.metadata.value_facts if ctx.metadata is not None else None) or {}
     batch_id, applied = uuid.uuid4(), 0
     for f in listed:
-        r = ctx.resolved[f.key]
-        if r.constant is not None:
-            values, id_pairs = [r.constant], None
-        elif r.column in facts:
-            values, id_pairs = facts[r.column]["values"], facts[r.column].get("id_pairs")
-        else:
+        recorded = recorded_values(ctx.resolved[f.key], facts)
+        if recorded is None:
             continue  # values not recorded yet
+        values, id_pairs = recorded
         _, n = await apply_suggestions(
             db, ctx.dataset_id, f.key, values, id_pairs, actor=actor.label, batch_id=batch_id)
         applied += n

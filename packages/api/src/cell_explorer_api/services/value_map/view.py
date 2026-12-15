@@ -105,6 +105,17 @@ def mapped_fields(resolved: Mapping[str, Resolved], fields: Sequence[FieldDef]) 
     return out
 
 
+def recorded_values(
+    r: Resolved, facts: Mapping[str, Mapping],
+) -> tuple[list[str], Mapping[str, Sequence[str]] | None] | None:
+    """The values a resolved field maps and their id pairs; None when not recorded yet."""
+    if r.constant is not None:
+        return [r.constant], None
+    if r.column in facts:
+        return facts[r.column]["values"], facts[r.column].get("id_pairs")
+    return None
+
+
 def _release_name(release: ReferenceRelease) -> str:
     return f"{release.name} {release.version}"
 

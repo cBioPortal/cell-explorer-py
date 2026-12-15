@@ -18,10 +18,18 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 from log_events import log_events
 from cell_explorer_api.config import Settings
 from cell_explorer_api.db import create_engine
-from cell_explorer_api.db.models import Dataset, DatasetStoreMetadata, Datasource, DatasourceType
+from cell_explorer_api.db.models import (
+    Dataset,
+    DatasetStoreMetadata,
+    DatasetValueMap,
+    DatasetValueMapHistory,
+    Datasource,
+    DatasourceType,
+)
 from cell_explorer_api.main import create_app
+from cell_explorer_api.services import metadata_harvest
 from cell_explorer_api.services.dataset_stores import get_active_store
-from factories import make_dataset
+from factories import make_dataset, seed_reference_releases
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -190,3 +198,105 @@ async def test_harvest_result_logged(seeded_app, caplog):
     assert [e["ds"] for e in failed] == ["broken"]
     assert failed[0]["level"] == "warning"
     assert failed[0]["error"]
+
+
+# --- automatic value map suggestions after a harvest ---
+
+
+@pytest_asyncio.fixture(loop_scope="session")
+async def suggest_app(zarr_server, seed_filters):
+    """One readable dataset with the schema fields and reference releases seeded."""
+    app = create_app(Settings(database_url="sqlite+aiosqlite://", admin_api_key=API_KEY))
+    engine = create_engine("sqlite+aiosqlite://")
+    async with engine.begin() as conn:
+        await conn.run_sync(SQLModel.metadata.create_all)
+    async with AsyncSession(engine, expire_on_commit=False) as session:
+        ds = Datasource(name="Fixture", type=DatasourceType.S3_CLOUDFRONT, base_url=zarr_server)
+        session.add(ds)
+        seed_filters(session)
+        await seed_reference_releases(session)
+        await session.flush()
+        await make_dataset(session, datasource=ds, slug="vf", path="value_facts_v3.zarr",
+                           is_public=True)
+        await session.commit()
+    app.state.db_engine = engine
+    yield app
+    await engine.dispose()
+
+
+async def _refresh_vf(app):
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        res = await client.post("/api/admin/datasets/vf/metadata/refresh", headers=AUTH_HEADER)
+    assert res.status_code == 200, res.text
+    return res.json()
+
+
+async def _all(app, model):
+    async with AsyncSession(app.state.db_engine) as s:
+        return (await s.exec(select(model).execution_options(populate_existing=True))).all()
+
+
+async def test_refresh_suggests_for_unmapped_fields(suggest_app):
+    body = await _refresh_vf(suggest_app)
+    assert body["metadata"]["status"] == "ok"
+    rows = await _all(suggest_app, DatasetValueMap)
+    cell_type = {r.source_value: r for r in rows if r.field_key == "cell_type"}
+    assert set(cell_type) == {"T", "B", "NK"}
+    assert {r.status for r in rows} == {"suggested"}
+    assert {r.updated_by for r in rows} == {"system"}
+    history = await _all(suggest_app, DatasetValueMapHistory)
+    assert {h.action for h in history} == {"suggest"}
+    assert len({h.batch_id for h in history}) == 1, "one batch for the whole harvest"
+
+
+async def test_refresh_skips_fields_that_already_have_entries(suggest_app):
+    await _refresh_vf(suggest_app)
+    async with AsyncSession(suggest_app.state.db_engine) as s:
+        confirmed = (await s.exec(select(DatasetValueMap).where(
+            DatasetValueMap.field_key == "cell_type", DatasetValueMap.source_value == "T"))).one()
+        confirmed.status = "confirmed"
+        s.add(confirmed)
+        dropped = (await s.exec(select(DatasetValueMap).where(
+            DatasetValueMap.field_key == "cell_type", DatasetValueMap.source_value == "B"))).one()
+        await s.delete(dropped)
+        await s.commit()
+    before = len(await _all(suggest_app, DatasetValueMapHistory))
+    await _refresh_vf(suggest_app)
+    values = {r.source_value for r in await _all(suggest_app, DatasetValueMap)
+              if r.field_key == "cell_type"}
+    assert values == {"T", "NK"}, "a field with entries is left alone, even for values it lacks"
+    assert len(await _all(suggest_app, DatasetValueMapHistory)) == before
+
+
+async def test_harvest_ok_when_suggesting_fails(suggest_app, monkeypatch, caplog):
+    async def boom(*args, **kwargs):
+        raise RuntimeError("suggest exploded")
+
+    monkeypatch.setattr(metadata_harvest, "apply_suggestions", boom)
+    body = await _refresh_vf(suggest_app)
+    events = log_events(caplog)
+    assert body["metadata"]["status"] == "ok"
+    assert body["metadata"]["n_obs"] == 120
+    assert any(e["event"] == "value_map.auto_suggest_failed" for e in events)
+    assert await _all(suggest_app, DatasetValueMap) == []
+
+
+async def test_partial_suggestions_roll_back_but_harvest_is_kept(suggest_app, monkeypatch):
+    real = metadata_harvest.apply_suggestions
+
+    async def write_one_then_fail(db, dataset_id, field_key, values, id_pairs, **kwargs):
+        if field_key == "cell_type":
+            db.add(DatasetValueMap(
+                dataset_id=dataset_id, field_key=field_key, source_value="T", target="CL:0000084",
+                status="suggested", updated_by="system"))
+            await db.flush()
+            raise RuntimeError("fails after a flush")
+        return await real(db, dataset_id, field_key, values, id_pairs, **kwargs)
+
+    monkeypatch.setattr(metadata_harvest, "apply_suggestions", write_one_then_fail)
+    body = await _refresh_vf(suggest_app)
+    assert body["metadata"]["status"] == "ok"
+    assert await _all(suggest_app, DatasetValueMap) == [], "no partial suggestion rows"
+    assert await _all(suggest_app, DatasetValueMapHistory) == []
+    (stored,) = await _all(suggest_app, DatasetStoreMetadata)
+    assert stored.status == "ok" and stored.n_obs == 120

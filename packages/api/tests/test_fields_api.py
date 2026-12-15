@@ -10,7 +10,7 @@ from cell_explorer_api.config import Settings
 from cell_explorer_api.db import create_engine
 from cell_explorer_api.db.models import Datasource, DatasourceType, Field, utcnow
 from cell_explorer_api.main import create_app
-from factories import make_dataset
+from factories import make_dataset, seed_reference_releases
 
 API_KEY = "test-admin-key"
 AUTH = {"Authorization": f"Bearer {API_KEY}"}
@@ -32,6 +32,7 @@ async def app(seed_filters):
                         base_url="https://cdn.example.com")
         session.add(ds)
         seed_filters(session)
+        await seed_reference_releases(session)
         await session.flush()
         await make_dataset(session, datasource=ds, slug="d", is_public=True, metadata=dict(
             n_obs=8, n_vars=3, zarr_version=3, obsm_keys=[],
@@ -65,7 +66,9 @@ def test_list_puts_filters_first(client):
         "key": "tissue", "label": "Tissue", "kind": "schema", "canonical": "tissue",
         "suggested": ["organ", "tissue_site"], "description": None,
         "filter": {"order": 10, "enabled": True},
+        "ontologies": ["UBERON"], "release": first["release"],
     }
+    assert first["release"].startswith("UBERON ")
     assert res.json()["fields"][-1]["filter"] is None
 
 
@@ -78,7 +81,8 @@ def test_endpoints_require_admin(client):
 def test_create_custom_field(client):
     res = client.post("/api/admin/fields", json={**NEW, "description": "Tumour grade"}, headers=AUTH)
     assert res.status_code == 201, res.text
-    assert res.json() == {**NEW, "kind": "custom", "description": "Tumour grade", "filter": None}
+    assert res.json() == {**NEW, "kind": "custom", "description": "Tumour grade", "filter": None,
+                           "ontologies": [], "release": None}
     assert "grade" in _keys(client.get("/api/admin/fields", headers=AUTH))
     assert "grade" not in [f["key"] for f in client.get("/api/filters").json()["filters"]]
 
@@ -249,3 +253,20 @@ def test_concurrent_create_with_same_key_is_409(client, monkeypatch):
     monkeypatch.setattr(routes, "_all_fields", racing)
     res = client.post("/api/admin/fields", json=NEW, headers=AUTH)
     assert res.status_code == 409, res.text
+
+
+def test_list_shows_ontologies_and_release(client):
+    fields = {f["key"]: f for f in client.get("/api/admin/fields", headers=AUTH).json()["fields"]}
+    assert fields["cell_type"]["ontologies"] == ["CL"]
+    assert fields["cell_type"]["release"].startswith("CL ")
+    assert fields["disease"]["ontologies"] == ["MONDO", "PATO"]
+    assert fields["disease"]["release"].startswith("MONDO ") and ", PATO " in fields["disease"]["release"]
+    for key in ("is_primary", "organism"):
+        assert fields[key]["ontologies"] == [] and fields[key]["release"] is None
+
+
+def test_custom_field_has_no_ontology(client):
+    res = client.post("/api/admin/fields", json=NEW, headers=AUTH)
+    assert res.json()["ontologies"] == [] and res.json()["release"] is None
+    listed = {f["key"]: f for f in client.get("/api/admin/fields", headers=AUTH).json()["fields"]}
+    assert listed["grade"]["ontologies"] == [] and listed["grade"]["release"] is None
