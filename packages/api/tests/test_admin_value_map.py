@@ -457,3 +457,33 @@ async def test_organism_set_by_hand_and_from_file_ids(client):
     assert _rows(await _field(client, "organism"))["b1"]["entry"]["label"] == "Homo sapiens"
     res = await _put(client, ("b2", "NCBITaxon:7227"), field="organism")
     assert res.status_code == 422
+
+
+# --- catalog errors are client errors, not 500s ---
+
+
+async def test_release_mismatch_is_409(client):
+    await _refresh(client)
+    async with AsyncSession(client.engine) as s:
+        cl = (await s.exec(select(ReferenceRelease).where(
+            ReferenceRelease.name == "CL", ReferenceRelease.active == True))).one()  # noqa: E712
+        cl.version = "v2000-01-01"
+        s.add(cl)
+        await s.commit()
+    for res in (await _put(client, ("T", T_CELL)),
+                await client.post(f"{BASE}/suggest", json={"field": "cell_type"})):
+        assert res.status_code == 409, res.text
+        assert res.json()["detail"].startswith("ontology release mismatch: CL release")
+    assert await _db_rows(client, DatasetValueMap) == []
+
+
+async def test_unknown_term_is_422(client, monkeypatch):
+    from cell_explorer_api.reference.search import SearchEntry
+
+    await _refresh(client)
+    allowed = store.allowed_term
+    monkeypatch.setattr(store, "allowed_term", lambda field, term: (
+        SearchEntry(term, "ghost", (), "CL") if term == "CL:9999999" else allowed(field, term)))
+    res = await _put(client, ("T", "CL:9999999"))
+    assert res.status_code == 422, res.text
+    assert res.json()["detail"] == "unknown term: CL:9999999"

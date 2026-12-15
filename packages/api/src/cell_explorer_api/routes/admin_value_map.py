@@ -7,6 +7,8 @@ one undo reverts the whole request.
 """
 
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Literal
@@ -24,6 +26,7 @@ from cell_explorer_api.db.models import (
     DatasetValueMap,
     DatasetValueMapHistory,
 )
+from cell_explorer_api.reference.terms import ReleaseMismatchError, UnknownTermError
 from cell_explorer_api.services.dataset_stores import get_active_store
 from cell_explorer_api.services.fields import (
     FieldDef,
@@ -135,6 +138,17 @@ def _schema_field(fields: tuple[FieldDef, ...], key: str) -> FieldDef:
     return field
 
 
+@contextmanager
+def _catalog_errors() -> Iterator[None]:
+    """Loading terms into the catalog can fail on the release or the term: say which."""
+    try:
+        yield
+    except ReleaseMismatchError as e:
+        raise HTTPException(status_code=409, detail=f"ontology release mismatch: {e}") from e
+    except UnknownTermError as e:
+        raise HTTPException(status_code=422, detail=f"unknown term: {e.term_id}") from e
+
+
 def _naive_utc(at: datetime) -> datetime:
     if at.tzinfo is None:
         return at
@@ -178,8 +192,9 @@ async def set_values(
         if not changes:
             continue
         try:
-            _, done = await apply_changes(
-                db, dataset.id, changes, actor=actor.label, action=action, batch_id=batch_id)
+            with _catalog_errors():
+                _, done = await apply_changes(
+                    db, dataset.id, changes, actor=actor.label, action=action, batch_id=batch_id)
         except InvalidTarget as e:
             raise HTTPException(
                 status_code=422,
@@ -225,7 +240,9 @@ async def confirm_suggestions(
     done: list[Change] = []
     batch_id = None
     if changes:
-        batch_id, done = await apply_changes(db, dataset.id, changes, actor=actor.label, action="confirm")
+        with _catalog_errors():
+            batch_id, done = await apply_changes(
+                db, dataset.id, changes, actor=actor.label, action="confirm")
         await db.commit()
     return BatchResponse(batch_id=batch_id if done else None, applied=len(done), skipped=_skipped(skipped))
 
@@ -248,8 +265,9 @@ async def suggest_values(
         if recorded is None:
             continue  # values not recorded yet
         values, id_pairs = recorded
-        _, n = await apply_suggestions(
-            db, ctx.dataset_id, f.key, values, id_pairs, actor=actor.label, batch_id=batch_id)
+        with _catalog_errors():
+            _, n = await apply_suggestions(
+                db, ctx.dataset_id, f.key, values, id_pairs, actor=actor.label, batch_id=batch_id)
         applied += n
     await db.commit()
     return BatchResponse(batch_id=batch_id if applied else None, applied=applied, skipped=[])
@@ -287,7 +305,8 @@ async def undo(
     """Undo a batch; entries changed since are skipped and reported."""
     dataset = await _dataset(db, slug)
     try:
-        batch_id, skipped = await undo_batch(db, dataset.id, body.batch_id, actor=actor.label)
+        with _catalog_errors():
+            batch_id, skipped = await undo_batch(db, dataset.id, body.batch_id, actor=actor.label)
     except LookupError as e:
         raise HTTPException(status_code=404, detail="Batch not found") from e
     applied = await _batch_size(db, batch_id)
@@ -304,8 +323,9 @@ async def restore(
     dataset = await _dataset(db, slug)
     if body.field is not None:
         _schema_field(await load_fields(db), body.field)
-    batch_id, skipped = await restore_as_of(
-        db, dataset.id, _naive_utc(body.at), field_key=body.field, actor=actor.label)
+    with _catalog_errors():
+        batch_id, skipped = await restore_as_of(
+            db, dataset.id, _naive_utc(body.at), field_key=body.field, actor=actor.label)
     applied = await _batch_size(db, batch_id)
     await db.commit()
     return BatchResponse(batch_id=batch_id, applied=applied, skipped=_skipped(skipped))
