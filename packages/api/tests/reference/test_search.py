@@ -61,11 +61,17 @@ def test_ties_shorter_label_then_term_id(monkeypatch):
 
     def prep(term_id, label):
         e = search.SearchEntry(term_id, label, (), "X")
-        return search._Prepared(e, term_id.casefold(), label.casefold(), ())
+        return search._Prepared(e, term_id.casefold(), label.casefold(), (),
+                                label.casefold(), ())
 
     rows = (prep("X:3", "alpha cell"), prep("X:2", "alpha"), prep("X:1", "alpha b"),
             prep("X:0", "alpha c"))
     monkeypatch.setattr(search, "_prepared", lambda field: rows)
-    # all but X:2 are rank 3 (label starts with); X:2 is rank 1 (equal)
+    # all but X:2 are rank 4 (label starts with); X:2 is rank 1 (equal)
     assert [h.term_id for h in search.search_terms("cell_type", "alpha")] == [
         "X:2", "X:0", "X:1", "X:3"]
+
+
+def test_tolerant_plural_and_symbol_forms():
+    assert search_terms("cell_type", "B cells")[0].term_id == "CL:0000236"
+    assert search_terms("cell_type", "CD14+ monocytes")[0].term_id == "CL:0001054"
