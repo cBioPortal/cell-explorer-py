@@ -326,3 +326,43 @@ class DatasetFieldBinding(SQLModel, table=True):
     field_key: str = SQLField(foreign_key="fields.key")
     source_column: str | None = None
     constant: str | None = None
+
+
+class ReferenceRelease(SQLModel, table=True):
+    """One loaded version of a vendored reference file (an ontology or a gene list)."""
+
+    __tablename__ = "reference_releases"
+    __table_args__ = (
+        UniqueConstraint("kind", "name", "organism", "version", name="uq_reference_releases_version"),
+    )
+
+    id: int | None = SQLField(default=None, primary_key=True)
+    kind: str  # "ontology" or "genes"
+    name: str
+    organism: str | None = None
+    version: str
+    active: bool = True
+    loaded_at: datetime = SQLField(default_factory=utcnow)
+
+
+class OntologyTerm(SQLModel, table=True):
+    """A term of one ontology release, loaded when a dataset first uses it."""
+
+    __tablename__ = "ontology_terms"
+
+    release_id: int = SQLField(foreign_key="reference_releases.id", primary_key=True)
+    term_id: str = SQLField(primary_key=True)
+    label: str
+    deprecated: bool = False
+    replaced_by: str | None = None
+
+
+class TermAncestor(SQLModel, table=True):
+    """One ancestor of a term within a release."""
+
+    __tablename__ = "term_ancestors"
+    __table_args__ = (Index("ix_term_ancestors_ancestor_term", "ancestor_id", "term_id"),)
+
+    release_id: int = SQLField(foreign_key="reference_releases.id", primary_key=True)
+    term_id: str = SQLField(primary_key=True)
+    ancestor_id: str = SQLField(primary_key=True)

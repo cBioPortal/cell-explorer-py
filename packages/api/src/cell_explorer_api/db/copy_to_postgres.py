@@ -31,7 +31,7 @@ from cell_explorer_api.db import models  # noqa: F401 — register tables
 
 BATCH_SIZE = 500
 # Tables `alembic upgrade head` fills with default rows; the source's rows replace them.
-SEEDED = {"fields", "filters"}
+SEEDED = {"fields", "filters", "reference_releases"}
 
 
 class CopyError(Exception):
