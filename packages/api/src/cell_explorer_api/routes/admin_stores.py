@@ -2,7 +2,6 @@
 activate, delete."""
 
 import uuid
-from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
@@ -424,7 +423,7 @@ async def delete_store(
     if metadata is not None:
         await db.delete(metadata)
         await db.flush()
-    await db.execute(
+    await db.exec(
         delete(DatasetFieldBinding).where(DatasetFieldBinding.store_id == store.id)
     )
     await db.delete(store)
