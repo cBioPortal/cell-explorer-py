@@ -145,10 +145,27 @@ def entry_flag(
     return None
 
 
+def store_values(
+    metadata: DatasetStoreMetadata | None, resolved: Mapping[str, Resolved], fields: Sequence[FieldDef],
+) -> dict[str, set[str]]:
+    """Per listed field, the values one store records (fields not recorded yet are left out)."""
+    facts = (metadata.value_facts if metadata is not None else None) or {}
+    out: dict[str, set[str]] = {}
+    for f in mapped_fields(resolved, fields):
+        recorded = recorded_values(resolved[f.key], facts)
+        if recorded is not None:
+            out[f.key] = set(recorded[0])
+    return out
+
+
 async def build_value_map(
     db: AsyncSession, dataset_id: uuid.UUID, metadata: DatasetStoreMetadata | None,
     resolved: Mapping[str, Resolved], fields: Sequence[FieldDef],
+    kept: Mapping[str, set[str]] | None = None,
 ) -> ValueMapResponse:
+    """`kept`: per field, values another store (the active one) still records; their
+    entries are shared, so they are not orphaned even when this store lacks them."""
+    kept = kept or {}
     facts = (metadata.value_facts if metadata is not None else None) or {}
     listed = mapped_fields(resolved, fields)
     keys = [f.key for f in listed]
@@ -213,7 +230,7 @@ async def build_value_map(
         rows = [ValueRow(value=v, cells=counts.get(v),
                          entry=entry(field_entries[v]) if v in field_entries else None)
                 for v in values]
-        present = set(values)
+        present = set(values) | kept.get(f.key, set())
         orphaned = [ValueRow(value=v, cells=None, entry=entry(e))
                     for v, e in sorted(field_entries.items()) if known and v not in present]
         statuses = [row.entry.status if row.entry else None for row in rows]

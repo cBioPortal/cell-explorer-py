@@ -22,13 +22,14 @@ from cell_explorer_api.auth.admin import AdminActor, require_admin
 from cell_explorer_api.db import get_db
 from cell_explorer_api.db.models import (
     Dataset,
+    DatasetStore,
     DatasetStoreMetadata,
     DatasetValueMap,
     DatasetValueMapHistory,
 )
 from cell_explorer_api.reference.terms import ReleaseMismatchError, UnknownTermError
 from cell_explorer_api.services.conformance import Conformance, conformance
-from cell_explorer_api.services.dataset_stores import store_of
+from cell_explorer_api.services.dataset_stores import get_active_store, store_of
 from cell_explorer_api.services.fields import (
     FieldDef,
     Resolved,
@@ -54,6 +55,7 @@ from cell_explorer_api.services.value_map.view import (
     list_batches,
     mapped_fields,
     recorded_values,
+    store_values,
     value_history,
 )
 
@@ -113,6 +115,7 @@ class _Context:
     metadata: DatasetStoreMetadata | None
     fields: tuple[FieldDef, ...]
     resolved: dict[str, Resolved]
+    live_values: dict[str, set[str]]  # the active store's values, when `store` is another one
 
 
 async def _dataset(db: AsyncSession, slug: str) -> Dataset:
@@ -123,14 +126,25 @@ async def _dataset(db: AsyncSession, slug: str) -> Dataset:
 
 
 async def _context(db: AsyncSession, slug: str, store_id: uuid.UUID | None) -> _Context:
-    """The dataset's map key, and one store's values and links (default: the active store's)."""
+    """The dataset's map key, and one store's values and links (default: the active store's).
+
+    For a store other than the active one, also the active store's recorded values:
+    the map is shared, so an entry the live store still uses is not orphaned.
+    """
     dataset = await _dataset(db, slug)
     store = await store_of(db, dataset, store_id)
-    metadata = (await db.exec(
-        select(DatasetStoreMetadata).where(DatasetStoreMetadata.store_id == store.id))).first()
     fields = await load_fields(db)
-    resolved = resolve_for_dataset(metadata, await load_store_bindings(db, store.id), fields)
-    return _Context(dataset.id, metadata, fields, resolved)
+
+    async def values_and_links(s: DatasetStore) -> tuple[DatasetStoreMetadata | None, dict[str, Resolved]]:
+        md = await db.get(DatasetStoreMetadata, s.id)
+        return md, resolve_for_dataset(md, await load_store_bindings(db, s.id), fields)
+
+    metadata, resolved = await values_and_links(store)
+    live_values: dict[str, set[str]] = {}
+    if not store.is_active:
+        live_md, live_resolved = await values_and_links(await get_active_store(db, dataset.id))
+        live_values = store_values(live_md, live_resolved, fields)
+    return _Context(dataset.id, metadata, fields, resolved, live_values)
 
 
 def _schema_field(fields: tuple[FieldDef, ...], key: str) -> FieldDef:
@@ -174,7 +188,8 @@ async def get_value_map(
 ) -> ValueMapResponse:
     """Each bound schema field's recorded values with their entries, orphaned entries and flags."""
     ctx = await _context(db, slug, store)
-    return await build_value_map(db, ctx.dataset_id, ctx.metadata, ctx.resolved, ctx.fields)
+    return await build_value_map(
+        db, ctx.dataset_id, ctx.metadata, ctx.resolved, ctx.fields, kept=ctx.live_values)
 
 
 @router.put("/datasets/{slug}/value-map/{field}")
