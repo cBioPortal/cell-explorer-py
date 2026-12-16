@@ -3504,6 +3504,22 @@
             }
           },
           {
+            "name": "ontology",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Ontology"
+            }
+          },
+          {
             "name": "limit",
             "in": "query",
             "required": false,
@@ -3523,6 +3539,53 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/TermSearchResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/terms/{term_id}": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Get Term",
+        "operationId": "get_term_api_admin_terms__term_id__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "term_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Term Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TermDetailResponse"
                 }
               }
             }
@@ -7891,6 +7954,24 @@
         "title": "MapCounts",
         "description": "Over `values` only: mapped + suggested + unmapped = len(values); flagged is a subset."
       },
+      "MappingCounts": {
+        "properties": {
+          "confirmed": {
+            "type": "integer",
+            "title": "Confirmed"
+          },
+          "suggested": {
+            "type": "integer",
+            "title": "Suggested"
+          }
+        },
+        "type": "object",
+        "required": [
+          "confirmed",
+          "suggested"
+        ],
+        "title": "MappingCounts"
+      },
       "McpGrant": {
         "properties": {
           "id": {
@@ -8168,12 +8249,20 @@
             },
             "type": "array",
             "title": "Fields"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/SourceResponse"
+            },
+            "type": "array",
+            "title": "Sources"
           }
         },
         "type": "object",
         "required": [
           "releases",
-          "fields"
+          "fields",
+          "sources"
         ],
         "title": "ReferenceResponse"
       },
@@ -8245,6 +8334,34 @@
           "active"
         ],
         "title": "ReleaseResponse"
+      },
+      "ReleaseUse": {
+        "properties": {
+          "version": {
+            "type": "string",
+            "title": "Version"
+          },
+          "active": {
+            "type": "boolean",
+            "title": "Active"
+          },
+          "confirmed": {
+            "type": "integer",
+            "title": "Confirmed"
+          },
+          "suggested": {
+            "type": "integer",
+            "title": "Suggested"
+          }
+        },
+        "type": "object",
+        "required": [
+          "version",
+          "active",
+          "confirmed",
+          "suggested"
+        ],
+        "title": "ReleaseUse"
       },
       "ResolvedShare": {
         "properties": {
@@ -8525,6 +8642,162 @@
         ],
         "title": "SkippedEntry"
       },
+      "SourceResponse": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "kind": {
+            "type": "string",
+            "title": "Kind"
+          },
+          "organism": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Organism"
+          },
+          "full_name": {
+            "type": "string",
+            "title": "Full Name"
+          },
+          "publisher": {
+            "type": "string",
+            "title": "Publisher"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          },
+          "licence": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Licence"
+          },
+          "licence_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Licence Url"
+          },
+          "download_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Download Url"
+          },
+          "download_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Download Sha256"
+          },
+          "built": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Built"
+          },
+          "term_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Term Count"
+          },
+          "term_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Term Url"
+          },
+          "fields": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Fields"
+          },
+          "mappings": {
+            "$ref": "#/components/schemas/MappingCounts"
+          },
+          "releases": {
+            "items": {
+              "$ref": "#/components/schemas/ReleaseUse"
+            },
+            "type": "array",
+            "title": "Releases"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "kind",
+          "organism",
+          "full_name",
+          "publisher",
+          "version",
+          "licence",
+          "licence_url",
+          "download_url",
+          "download_sha256",
+          "built",
+          "term_count",
+          "term_url",
+          "fields",
+          "mappings",
+          "releases"
+        ],
+        "title": "SourceResponse"
+      },
       "StoreCreate": {
         "properties": {
           "datasource_id": {
@@ -8753,6 +9026,94 @@
         "type": "object",
         "title": "SuggestRequest"
       },
+      "TermDetailResponse": {
+        "properties": {
+          "term_id": {
+            "type": "string",
+            "title": "Term Id"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "ontology": {
+            "type": "string",
+            "title": "Ontology"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "synonyms": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Synonyms"
+          },
+          "deprecated": {
+            "type": "boolean",
+            "title": "Deprecated"
+          },
+          "replaced_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Replaced By"
+          },
+          "parents": {
+            "items": {
+              "$ref": "#/components/schemas/TermRefResponse"
+            },
+            "type": "array",
+            "title": "Parents"
+          },
+          "fields": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Fields"
+          },
+          "term_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Term Url"
+          }
+        },
+        "type": "object",
+        "required": [
+          "term_id",
+          "label",
+          "ontology",
+          "description",
+          "synonyms",
+          "deprecated",
+          "replaced_by",
+          "parents",
+          "fields",
+          "term_url"
+        ],
+        "title": "TermDetailResponse"
+      },
       "TermHit": {
         "properties": {
           "cells": {
@@ -8811,6 +9172,24 @@
         ],
         "title": "TermLabel"
       },
+      "TermRefResponse": {
+        "properties": {
+          "term_id": {
+            "type": "string",
+            "title": "Term Id"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          }
+        },
+        "type": "object",
+        "required": [
+          "term_id",
+          "label"
+        ],
+        "title": "TermRefResponse"
+      },
       "TermResult": {
         "properties": {
           "term_id": {
@@ -8835,6 +9214,25 @@
               }
             ],
             "title": "Matched"
+          },
+          "deprecated": {
+            "type": "boolean",
+            "title": "Deprecated",
+            "default": false
+          },
+          "fields": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fields"
           }
         },
         "type": "object",

@@ -22,6 +22,8 @@ class RawTerm:
     deprecated: bool
     replaced_by: str | None
     ancestors: tuple[str, ...]  # nearest first
+    description: str | None = None
+    parents: tuple[str, ...] = ()  # distance-1 ancestors
 
 
 def files_root():
@@ -37,7 +39,11 @@ def _read_oncotree(raw: bytes) -> dict[str, RawTerm]:
         while parent and parent != "TISSUE" and parent in nodes:
             ancestors.append(parent)
             parent = nodes[parent].get("parent")
-        terms[code] = RawTerm(code, node["name"], (), False, None, tuple(ancestors))
+        p = node.get("parent")
+        parents = (p,) if p and p != "TISSUE" and p in nodes else ()
+        terms[code] = RawTerm(
+            code, node["name"], (), False, None, tuple(ancestors), None, parents
+        )
     return terms
 
 
@@ -57,6 +63,8 @@ def read_ontology(name: str) -> dict[str, RawTerm]:
             deprecated=bool(entry.get("deprecated")),
             replaced_by=entry.get("replaced_by") or None,
             ancestors=tuple(a for a, _ in ancestors),
+            description=entry.get("description") or None,
+            parents=tuple(sorted(a for a, d in ancestors if d == 1)),
         )
     return terms
 
