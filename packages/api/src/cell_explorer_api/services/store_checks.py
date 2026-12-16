@@ -62,10 +62,10 @@ def default_view_warnings(
     obs_columns = set(meta.obs_columns or []) if meta is not None else set()
     facets = (meta.obs_facets or {}) if meta is not None else {}
 
-    for key in ("category", "categoryLabelsObsColumn"):
+    for key, role in (("category", "colour"), ("categoryLabelsObsColumn", "label")):
         column = default_view.get(key)
         if column and column not in obs_columns:
-            warnings.append(f"{key} column '{column}' not in store")
+            warnings.append(f"The default view's {role} column, '{column}', does not exist in this version.")
 
     category = default_view.get("category")
     highlighted = default_view.get("highlightedCategories")
@@ -75,15 +75,18 @@ def default_view_warnings(
             missing = [v for v in highlighted if v not in set(recorded)]
             if missing:
                 warnings.append(
-                    f"highlightedCategories not in column '{category}': {', '.join(map(str, missing))}"
+                    f"The default view highlights values that do not occur in column '{category}': "
+                    f"{', '.join(map(str, missing))}."
                 )
 
     gene = default_view.get("gene")
     if gene:
         if gene_names is None:
-            warnings.append("could not check gene: store genes unavailable")
+            warnings.append(
+                "The default view's gene could not be checked: this version's gene list is unavailable."
+            )
         elif gene not in gene_names:
-            warnings.append(f"gene '{gene}' not in store")
+            warnings.append(f"The default view's gene, '{gene}', does not exist in this version.")
     return warnings
 
 
@@ -135,15 +138,12 @@ def store_change_warnings(
         old, new = before.get(field.key), after.get(field.key)
         if old is None or old == new:
             continue
-        was = old[1] if old[0] == "column" else f"the constant '{old[1]}'"
+        was = f"column '{old[1]}'" if old[0] == "column" else f"the constant '{old[1]}'"
         if new is None:
-            warnings.append(
-                f"{field.label} would lose its "
-                + ("column" if old[0] == "column" else f"constant '{old[1]}'")
-            )
+            warnings.append(f"The {field.label} field would have no column assigned; it reads from {was} in the live version.")
         else:
-            now = new[1] if new[0] == "column" else f"the constant '{new[1]}'"
-            warnings.append(f"{field.label} would switch from {was} to {now}")
+            now = f"column '{new[1]}'" if new[0] == "column" else f"the constant '{new[1]}'"
+            warnings.append(f"The {field.label} field would read from {now} instead of {was}.")
 
     candidate_columns = set(candidate.obs_columns or [])
     missing = [c for c in active.obs_columns or [] if c not in candidate_columns]
@@ -151,13 +151,16 @@ def store_change_warnings(
         shown = ", ".join(missing[:MISSING_COLUMNS_SHOWN])
         more = len(missing) - MISSING_COLUMNS_SHOWN
         warnings.append(
-            f"obs columns not in store: {shown}" + (f" (+{more} more)" if more > 0 else "")
+            f"Cell metadata columns in the live version that this version lacks: {shown}"
+            + (f", and {more} more." if more > 0 else ".")
         )
 
     candidate_obsm = set(candidate.obsm_keys or [])
     missing_obsm = [k for k in active.obsm_keys or [] if k not in candidate_obsm]
     if missing_obsm:
-        warnings.append(f"obsm keys not in store: {', '.join(missing_obsm)}")
+        warnings.append(
+            f"Embeddings in the live version that this version lacks: {', '.join(missing_obsm)}."
+        )
     return warnings
 
 

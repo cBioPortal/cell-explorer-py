@@ -182,8 +182,8 @@ async def test_missing_lists_next_level(engine):
     assert missing("m-unharvested") == [("not harvested", "stores", None)]
     assert rows["m-explorable"]["level"] == "explorable"
     assert missing("m-explorable") == [
-        ("Tissue: not bound", "fields", "tissue"), ("Disease: not bound", "fields", "disease"),
-        ("Assay: not bound", "fields", "assay"), ("Organism: not bound", "fields", "organism"),
+        ("Tissue: no column assigned", "fields", "tissue"), ("Disease: no column assigned", "fields", "disease"),
+        ("Assay: no column assigned", "fields", "assay"), ("Organism: no column assigned", "fields", "organism"),
         ("Refresh metadata to record descriptors", "overview", None)]
     assert rows["m-described"]["level"] == "described"
     assert missing("m-described") == [

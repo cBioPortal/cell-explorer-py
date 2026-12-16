@@ -162,7 +162,7 @@ async def test_explorable_missing_core_binding(seeded):
     c = await _run(seeded, slug)
     assert c.level == "explorable"
     assert c.missing["explorable"] == []
-    item = next(i for i in c.missing["described"] if i.text == "Assay: not bound")
+    item = next(i for i in c.missing["described"] if i.text == "Assay: no column assigned")
     assert (item.tab, item.field) == ("fields", "assay")
 
 

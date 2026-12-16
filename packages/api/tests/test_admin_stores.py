@@ -289,8 +289,9 @@ async def test_preflight_warns_what_visitors_lose(app_with_datasource):
         )
     assert res.status_code == 200
     assert res.json()["warnings"] == [
-        "obs columns not in store: tissue, tissue_ontology_term_id, observation_joinid",
-        "obsm keys not in store: X_umap",
+        "Cell metadata columns in the live version that this version lacks: "
+        "tissue, tissue_ontology_term_id, observation_joinid.",
+        "Embeddings in the live version that this version lacks: X_umap.",
     ]
 
 
@@ -330,10 +331,11 @@ async def test_stores_and_preflight_follow_bindings(app_with_fields):
     assert tags["tiny_v3.zarr"]["tissue"] == "tissue"
     assert tags["chat_obs_v3.zarr"]["cell_type"] is None, "the bound column is missing there"
     assert res.json()["warnings"] == [
-        "Tissue would lose its column",
-        "Cell type would lose its column",
-        "obs columns not in store: tissue, tissue_ontology_term_id, observation_joinid",
-        "obsm keys not in store: X_umap",
+        "The Tissue field would have no column assigned; it reads from column 'tissue' in the live version.",
+        "The Cell type field would have no column assigned; it reads from column 'observation_joinid' in the live version.",
+        "Cell metadata columns in the live version that this version lacks: "
+        "tissue, tissue_ontology_term_id, observation_joinid.",
+        "Embeddings in the live version that this version lacks: X_umap.",
     ]
 
 
@@ -651,7 +653,7 @@ async def test_preflight_checks_the_draft_view(app_with_datasource):
         await _set_store_view(app, str(await _active_id(app)), {"category": "live_only_col"})
         await _set_store_view(app, store["id"], {"category": "nope_col"})
         warnings = (await _preflight(client, store["id"]))["warnings"]
-    assert "category column 'nope_col' not in store" in warnings
+    assert "The default view's colour column, 'nope_col', does not exist in this version." in warnings
     assert not any("live_only_col" in w for w in warnings)
 
 
