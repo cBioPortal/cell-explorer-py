@@ -261,7 +261,7 @@ async def test_load_bindings(filter_db):
         ds = Dataset(datasource_id=source.id, name=slug, slug=slug, path=slug)
         filter_db.add(ds)
         await filter_db.flush()
-        store = DatasetStore(dataset_id=ds.id, datasource_id=source.id, path=slug, is_active=True)
+        store = DatasetStore(dataset_id=ds.id, datasource_id=source.id, path=slug, version=1, is_active=True)
         filter_db.add(store)
         await filter_db.flush()
         ids.append(ds.id)

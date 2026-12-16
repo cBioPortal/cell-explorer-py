@@ -85,6 +85,7 @@ class DatasetStore(SQLModel, table=True):
     __tablename__ = "dataset_stores"
     __table_args__ = (
         UniqueConstraint("dataset_id", "datasource_id", "path", name="uq_dataset_stores_location"),
+        UniqueConstraint("dataset_id", "version", name="uq_dataset_stores_dataset_version"),
         Index(
             "uq_dataset_stores_one_active",
             "dataset_id",
@@ -99,7 +100,11 @@ class DatasetStore(SQLModel, table=True):
     datasource_id: uuid.UUID = SQLField(foreign_key="datasources.id")
     path: str
     label: str | None = None
+    # v1, v2… within the dataset, in the order stores are added; never reused.
+    version: int
     is_active: bool = SQLField(default=False)
+    # When the store last became the live one; None = never live.
+    last_live_at: datetime | None = None
     # Unused until a later phase.
     descriptor_overrides: dict = SQLField(
         default_factory=dict,
@@ -140,6 +145,8 @@ class Dataset(SQLModel, table=True):
     primary_status: str = SQLField(
         default="primary", sa_column_kwargs={"server_default": "primary"}
     )
+    # The highest store version handed out, so a deleted store's number is never reused.
+    last_store_version: int = SQLField(default=0, sa_column_kwargs={"server_default": "0"})
     created_at: datetime = SQLField(default_factory=utcnow)
     updated_at: datetime = SQLField(default_factory=utcnow)
 

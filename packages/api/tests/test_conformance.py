@@ -408,7 +408,7 @@ async def test_route_selected_store(seeded, client):
         d = (await s.exec(select(Dataset).where(Dataset.slug == slug))).one()
         active = (await s.exec(select(DatasetStore).where(DatasetStore.dataset_id == d.id))).one()
         other = DatasetStore(dataset_id=d.id, datasource_id=active.datasource_id,
-                             path="other.zarr", is_active=False)
+                             path="other.zarr", version=2, is_active=False)
         s.add(other)
         await s.flush()
         s.add(DatasetStoreMetadata(store_id=other.id, **_metadata(n_obs=0)))

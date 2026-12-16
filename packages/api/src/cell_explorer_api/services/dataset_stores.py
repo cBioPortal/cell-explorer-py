@@ -3,7 +3,7 @@
 import uuid
 
 from fastapi import HTTPException
-from sqlalchemy import and_
+from sqlalchemy import and_, update
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
@@ -46,8 +46,9 @@ async def add_store(
     label: str | None = None,
     copy_from: DatasetStore | None = None,
 ) -> DatasetStore:
-    """Add an inactive store that starts as a copy of `copy_from`'s field bindings
-    and default view (default: the dataset's active store, if any). Flushed, not committed."""
+    """Add an inactive store, numbered with the dataset's next version, that starts
+    as a copy of `copy_from`'s field bindings and default view (default: the
+    dataset's active store, if any). Flushed, not committed."""
     existing = (
         await db.exec(
             select(DatasetStore).where(
@@ -67,8 +68,17 @@ async def add_store(
                 )
             )
         ).first()
+    # One statement takes the next number, so two stores added at once differ.
+    version = (
+        await db.exec(
+            update(Dataset)
+            .where(Dataset.id == dataset.id)
+            .values(last_store_version=Dataset.last_store_version + 1)
+            .returning(Dataset.last_store_version)
+        )
+    ).scalar_one()
     store = DatasetStore(
-        dataset_id=dataset.id, datasource_id=datasource_id, path=path, label=label,
+        dataset_id=dataset.id, datasource_id=datasource_id, path=path, label=label, version=version,
         default_view=dict(copy_from.default_view) if copy_from and copy_from.default_view else None,
     )
     db.add(store)
@@ -129,6 +139,7 @@ async def activate_store(db: AsyncSession, dataset: Dataset, store: DatasetStore
         # be written before the new one.
         await db.flush()
     store.is_active = True
+    store.last_live_at = utcnow()
     db.add(store)
     dataset.datasource_id = store.datasource_id
     dataset.path = store.path

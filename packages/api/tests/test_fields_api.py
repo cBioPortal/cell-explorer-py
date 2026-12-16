@@ -285,7 +285,7 @@ async def test_load_bindings_reads_the_active_store(app):
         active = (await session.exec(
             select(DatasetStore).where(DatasetStore.dataset_id == dataset.id))).one()
         inactive = DatasetStore(dataset_id=dataset.id, datasource_id=active.datasource_id,
-                                path="d-v2.zarr")
+                                path="d-v2.zarr", version=2)
         session.add(inactive)
         await session.flush()
         session.add(DatasetFieldBinding(store_id=active.id, field_key="cell_type", source_column="a"))

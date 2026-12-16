@@ -62,12 +62,13 @@ async def _dataset(session) -> Dataset:
 
 async def test_second_active_store_rejected(session):
     dataset = await _dataset(session)
-    for path in ("a.zarr", "b.zarr"):
+    for version, path in ((2, "a.zarr"), (3, "b.zarr")):
         session.add(
             DatasetStore(
                 dataset_id=dataset.id,
                 datasource_id=dataset.datasource_id,
                 path=path,
+                version=version,
                 is_active=True,
             )
         )
@@ -263,3 +264,41 @@ async def test_add_store_copies_the_live_links_and_view(session):
     live_rows = (await session.exec(
         select(DatasetFieldBinding).where(DatasetFieldBinding.store_id == live.id))).all()
     assert [r.source_column for r in live_rows] == ["ct"]
+
+
+async def test_add_store_numbers_versions(session):
+    dataset = await _dataset(session)
+    live = await get_active_store(session, dataset.id)
+    b = await add_store(session, dataset, datasource_id=dataset.datasource_id, path="a.zarr")
+    c = await add_store(session, dataset, datasource_id=dataset.datasource_id, path="b.zarr")
+    assert (live.version, b.version, c.version) == (1, 2, 3)
+    await session.rollback()
+
+
+async def test_version_not_reused_after_delete(session):
+    dataset = await _dataset(session)
+    await add_store(session, dataset, datasource_id=dataset.datasource_id, path="a.zarr")
+    newest = await add_store(session, dataset, datasource_id=dataset.datasource_id, path="b.zarr")
+    assert newest.version == 3
+    await session.delete(newest)
+    await session.flush()
+    again = await add_store(session, dataset, datasource_id=dataset.datasource_id, path="c.zarr")
+    assert again.version == 4
+    await session.rollback()
+
+
+async def test_activate_sets_last_live_at(session):
+    dataset = await _dataset(session)
+    v1 = await get_active_store(session, dataset.id)
+    first = v1.last_live_at
+    assert first is not None
+    v2 = await add_store(session, dataset, datasource_id=dataset.datasource_id, path="a.zarr")
+    assert v2.last_live_at is None
+    await asyncio.sleep(0.01)
+    await activate_store(session, dataset, v2)
+    assert v2.last_live_at is not None
+    await asyncio.sleep(0.01)
+    await activate_store(session, dataset, v1)
+    assert v1.last_live_at > first
+    assert v2.last_live_at is not None and not v2.is_active
+    await session.rollback()

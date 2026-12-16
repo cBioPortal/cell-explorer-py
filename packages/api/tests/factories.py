@@ -12,6 +12,7 @@ from cell_explorer_api.db.models import (
     DatasetStoreMetadata,
     Datasource,
     ReferenceRelease,
+    utcnow,
 )
 from cell_explorer_api.reference.releases import REFERENCES
 
@@ -36,12 +37,14 @@ async def make_dataset(
     """
     path = path if path is not None else f"{slug}.zarr"
     fields.setdefault("name", slug)
-    dataset = Dataset(datasource_id=datasource.id, slug=slug, path=path, **fields)
+    dataset = Dataset(
+        datasource_id=datasource.id, slug=slug, path=path, last_store_version=1, **fields
+    )
     session.add(dataset)
     await session.flush()
     store = DatasetStore(
-        dataset_id=dataset.id, datasource_id=datasource.id, path=path, is_active=True,
-        default_view=default_view,
+        dataset_id=dataset.id, datasource_id=datasource.id, path=path, version=1, is_active=True,
+        last_live_at=utcnow(), default_view=default_view,
     )
     session.add(store)
     await session.flush()

@@ -108,6 +108,28 @@ def test_retired_columns_stay_one_release(migrated):
     assert "dataset_id" not in DatasetFieldBinding.__table__.c
 
 
+def test_versions_backfilled(migrated):
+    db, _, ids, stores = migrated
+    conn = sqlite3.connect(db)
+    versions = dict(conn.execute("SELECT id, version FROM dataset_stores").fetchall())
+    counters = dict(conn.execute("SELECT id, last_store_version FROM datasets").fetchall())
+    conn.close()
+    live, *others = stores["A"]
+    assert versions[live] == 1
+    assert [versions[s] for s in sorted(others)] == [2, 3]
+    assert versions[stores["B"][0]] == 1
+    assert counters == {ids["A"]: 3, ids["B"]: 1}
+
+
+def test_live_store_marked_live(migrated):
+    db, _, _, stores = migrated
+    conn = sqlite3.connect(db)
+    live_at = dict(conn.execute("SELECT id, last_live_at FROM dataset_stores").fetchall())
+    conn.close()
+    assert live_at[stores["A"][0]] is not None and live_at[stores["B"][0]] is not None
+    assert live_at[stores["A"][1]] is None and live_at[stores["A"][2]] is None
+
+
 def test_downgrade_keeps_the_live_store(migrated):
     db, url, ids, stores = migrated
     # Edits made after the upgrade: a row the new app wrote (no dataset_id), a changed view.
@@ -133,3 +155,9 @@ def test_downgrade_keeps_the_live_store(migrated):
     ])
     assert json.loads(views[ids["A"]]) == VIEW
     assert json.loads(views[ids["B"]]) == {"pointSize": 3}
+    conn = sqlite3.connect(db)
+    store_cols = {r[1] for r in conn.execute("PRAGMA table_info(dataset_stores)")}
+    dataset_cols = {r[1] for r in conn.execute("PRAGMA table_info(datasets)")}
+    conn.close()
+    assert not {"version", "last_live_at"} & store_cols
+    assert "last_store_version" not in dataset_cols

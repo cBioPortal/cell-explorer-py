@@ -1,4 +1,4 @@
-"""field bindings and the default view belong to a store
+"""field bindings and the default view belong to a store; stores get versions
 
 Revision ID: a7c3e5f9b1d4
 Revises: b9d2f6a8c4e1
@@ -6,6 +6,7 @@ Create Date: 2026-12-16 12:00:00.000000
 
 """
 import uuid
+from datetime import datetime, timezone
 from typing import Sequence, Union
 
 from alembic import op
@@ -23,6 +24,11 @@ stores_t = sa.table(
     "dataset_stores",
     sa.column("id", sa.Uuid()), sa.column("dataset_id", sa.Uuid()),
     sa.column("is_active", sa.Boolean), sa.column("default_view", sa.JSON),
+    sa.column("created_at", sa.DateTime()), sa.column("version", sa.Integer),
+    sa.column("last_live_at", sa.DateTime()),
+)
+datasets_counter_t = sa.table(
+    "datasets", sa.column("id", sa.Uuid()), sa.column("last_store_version", sa.Integer)
 )
 bindings_t = sa.table(
     "dataset_field_bindings",
@@ -87,6 +93,47 @@ def upgrade() -> None:
         )
     # A later contract migration drops datasets.default_view and dataset_field_bindings.dataset_id.
 
+    _add_versions(conn)
+
+
+def _add_versions(conn) -> None:
+    """Number each dataset's stores (v1 = oldest; on a tie the live one first),
+    mark the live stores as live now, and start each dataset's counter at its store count."""
+    op.add_column("dataset_stores", sa.Column("version", sa.Integer(), nullable=True))
+    op.add_column("dataset_stores", sa.Column("last_live_at", sa.DateTime(), nullable=True))
+    op.add_column(
+        "datasets",
+        sa.Column("last_store_version", sa.Integer(), nullable=False, server_default="0"),
+    )
+    counts: dict = {}
+    for row in conn.execute(
+        sa.select(stores_t.c.id, stores_t.c.dataset_id).order_by(
+            stores_t.c.dataset_id, stores_t.c.created_at,
+            stores_t.c.is_active.desc(), stores_t.c.id,
+        )
+    ):
+        counts[row.dataset_id] = counts.get(row.dataset_id, 0) + 1
+        conn.execute(
+            stores_t.update().where(stores_t.c.id == row.id).values(version=counts[row.dataset_id])
+        )
+    for dataset_id, n in counts.items():
+        conn.execute(
+            datasets_counter_t.update()
+            .where(datasets_counter_t.c.id == dataset_id)
+            .values(last_store_version=n)
+        )
+    conn.execute(
+        stores_t.update().where(stores_t.c.is_active == sa.true()).values(
+            # Naive UTC, like every other timestamp the app writes.
+            last_live_at=datetime.now(timezone.utc).replace(tzinfo=None)
+        )
+    )
+    with op.batch_alter_table("dataset_stores") as batch:
+        batch.alter_column("version", existing_type=sa.Integer(), nullable=False)
+        batch.create_unique_constraint(
+            "uq_dataset_stores_dataset_version", ["dataset_id", "version"]
+        )
+
 
 def downgrade() -> None:
     """Downgrade schema: the dataset keeps its active store's rows and view; drafts' are lost.
@@ -94,6 +141,13 @@ def downgrade() -> None:
     The retired columns are still there; they are rewritten from the active
     store, so edits made after the upgrade survive.
     """
+    with op.batch_alter_table("dataset_stores") as batch:
+        batch.drop_constraint("uq_dataset_stores_dataset_version", type_="unique")
+        batch.drop_column("last_live_at")
+        batch.drop_column("version")
+    with op.batch_alter_table("datasets") as batch:
+        batch.drop_column("last_store_version")
+
     conn = op.get_bind()
     active = stores_t.c.is_active == sa.true()
     conn.execute(datasets_t.update().values(default_view=(

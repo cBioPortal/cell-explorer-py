@@ -495,7 +495,7 @@ async def _drift_preflight(engine, candidate_cols, *, recorded=None, entries=("T
                                   target="CL:1", status="confirmed", release_id=rel.id,
                                   updated_by="t"))
         cand = DatasetStore(dataset_id=d.id, datasource_id=ds.id, path="cand.zarr",
-                            is_active=False)
+                            version=2, is_active=False)
         s.add(cand)
         await s.flush()
         s.add(DatasetStoreMetadata(store_id=cand.id, **_metadata(candidate_cols, recorded=recorded)))
