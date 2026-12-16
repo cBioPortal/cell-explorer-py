@@ -91,31 +91,37 @@ def default_view_warnings(
 MISSING_COLUMNS_SHOWN = 10
 
 
-def _field_columns(
+def _field_sources(
     meta: DatasetStoreMetadata,
     bindings: Mapping[str, tuple[str | None, str | None]],
     fields: Sequence[FieldDef],
-) -> dict[str, str | None]:
-    """Field key -> the obs column feeding it in this store (None: no usable column)."""
+) -> dict[str, tuple[str, str] | None]:
+    """Field key -> ("column", name) or ("constant", value) in this store (None: neither)."""
     resolved = resolve_bindings(metadata_columns(meta), bindings, fields)
-    return {
-        key: r.column if r.problem is None else None
-        for key, r in resolved.items()
-    }
+    out: dict[str, tuple[str, str] | None] = {}
+    for key, r in resolved.items():
+        if r.problem is None and r.column is not None:
+            out[key] = ("column", r.column)
+        elif r.constant is not None:
+            out[key] = ("constant", r.constant)
+        else:
+            out[key] = None
+    return out
 
 
 def store_change_warnings(
     active: DatasetStoreMetadata | None,
     candidate: DatasetStoreMetadata | None,
-    bindings: Mapping[str, tuple[str | None, str | None]],
+    active_bindings: Mapping[str, tuple[str | None, str | None]],
+    candidate_bindings: Mapping[str, tuple[str | None, str | None]],
     fields: Sequence[FieldDef],
 ) -> list[str]:
     """What would change if `candidate` replaced the `active` store.
 
-    Every field, in fields order, whose column would be lost or switched (a
-    constant has no column, so it never warns); then obs columns and obsm keys
-    the candidate lacks. Additions are not reported. Empty unless both stores
-    have been harvested successfully at least once.
+    Each store is read with its own links. Every field, in fields order, whose
+    column would be lost or switched (to another column or to a constant); then
+    obs columns and obsm keys the candidate lacks. Additions are not reported.
+    Empty unless both stores have been harvested successfully at least once.
     """
     if active is None or candidate is None:
         return []
@@ -123,16 +129,20 @@ def store_change_warnings(
         return []
     warnings: list[str] = []
 
-    before = _field_columns(active, bindings, fields)
-    after = _field_columns(candidate, bindings, fields)
+    before = _field_sources(active, active_bindings, fields)
+    after = _field_sources(candidate, candidate_bindings, fields)
     for field in fields:
         old, new = before.get(field.key), after.get(field.key)
-        if old is None or old == new:
+        if old is None or old[0] != "column" or old == new:
             continue
         if new is None:
             warnings.append(f"{field.label} would lose its column")
+        elif new[0] == "constant":
+            warnings.append(
+                f"{field.label} would switch from {old[1]} to the constant '{new[1]}'"
+            )
         else:
-            warnings.append(f"{field.label} would switch from {old} to {new}")
+            warnings.append(f"{field.label} would switch from {old[1]} to {new[1]}")
 
     candidate_columns = set(candidate.obs_columns or [])
     missing = [c for c in active.obs_columns or [] if c not in candidate_columns]

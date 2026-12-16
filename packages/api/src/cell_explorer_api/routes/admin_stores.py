@@ -48,7 +48,6 @@ from cell_explorer_api.services.fields import (
     Bindings,
     FieldDef,
     column_tags,
-    load_bindings,
     load_bindings_for_stores,
     load_fields,
     load_store_bindings,
@@ -156,18 +155,6 @@ def _store_descriptors(
         overrides=overrides,
         effective=effective_descriptors(detected, overrides),
     )
-
-
-@dataclass(frozen=True)
-class _Bindings:
-    """A dataset's fields and binding rows, loaded once per request."""
-
-    fields: tuple[FieldDef, ...]
-    bindings: Bindings
-
-    @classmethod
-    async def load(cls, db: AsyncSession, dataset: Dataset) -> "_Bindings":
-        return cls(await load_fields(db), await load_bindings(db, dataset.id))
 
 
 def _store_response(
@@ -349,12 +336,16 @@ async def delete_descriptor(
 
 
 async def _value_map_drift(
-    db: AsyncSession, dataset: Dataset, metadata: DatasetStoreMetadata | None, b: _Bindings,
+    db: AsyncSession, dataset: Dataset, metadata: DatasetStoreMetadata | None,
+    bindings: Bindings, fields: tuple[FieldDef, ...],
 ) -> list[FieldDrift]:
-    """Fields whose map would have new values or orphaned entries on this store."""
-    resolved = resolve_for_dataset(metadata, b.bindings, b.fields)
-    view = await build_value_map(db, dataset.id, metadata, resolved, b.fields)
-    labels = {f.key: f.label for f in b.fields}
+    """Fields whose map would have new values or orphaned entries on this store.
+
+    `bindings` are the candidate store's own links.
+    """
+    resolved = resolve_for_dataset(metadata, bindings, fields)
+    view = await build_value_map(db, dataset.id, metadata, resolved, fields)
+    labels = {f.key: f.label for f in fields}
     facts = (metadata.value_facts if metadata is not None else None) or {}
     out = []
     for fm in view.fields:
@@ -379,14 +370,17 @@ async def preflight_store(
     if (store.default_view or {}).get("gene"):
         gene_names = await load_gene_names(dataset, store, await _datasource(db, store))
     active = await get_active_store(db, dataset.id)
-    bindings = await _Bindings.load(db, dataset)
+    fields = await load_fields(db)
+    links = await load_bindings_for_stores(db, [active.id, store.id])
     change = store_change_warnings(
-        await _metadata(db, active.id), metadata, bindings.bindings, bindings.fields
+        await _metadata(db, active.id), metadata, links[active.id], links[store.id], fields
     )
+    if active.id != store.id and (store.default_view or None) != (active.default_view or None):
+        change.append("default view differs from the live store's")
     return PreflightResponse(
         explorable_problems=explorable_problems(metadata),
         warnings=default_view_warnings(store.default_view, metadata, gene_names) + change,
-        drift=await _value_map_drift(db, dataset, metadata, bindings),
+        drift=await _value_map_drift(db, dataset, metadata, links[store.id], fields),
     )
 
 

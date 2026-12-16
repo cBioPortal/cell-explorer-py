@@ -276,7 +276,7 @@ async def test_preflight_reports_default_view_warning(app_with_datasource):
         ok = await client.get(
             f"/api/admin/datasets/tiny/stores/{store['id']}/preflight", headers=AUTH_HEADER
         )
-    assert ok.json()["warnings"] == []
+    assert ok.json()["warnings"] == ["default view differs from the live store's"]
 
 
 async def test_preflight_warns_what_visitors_lose(app_with_datasource):
@@ -473,12 +473,13 @@ async def drift_engine(seed_filters):
     await engine.dispose()
 
 
-async def _drift_preflight(engine, candidate_cols, *, recorded=None, entries=("T",)):
+async def _drift_preflight(engine, candidate_cols, *, recorded=None, entries=("T",),
+                           draft_links=None):
     """Active store has cell_type {T, B}; `entries` = values with a confirmed map entry.
 
     Returns the preflight response for a candidate store with `candidate_cols`.
     """
-    from cell_explorer_api.db.models import DatasetStore, DatasetValueMap
+    from cell_explorer_api.db.models import DatasetFieldBinding, DatasetStore, DatasetValueMap
     from factories import make_dataset
     from test_term_search import _metadata, _release
 
@@ -498,6 +499,9 @@ async def _drift_preflight(engine, candidate_cols, *, recorded=None, entries=("T
         s.add(cand)
         await s.flush()
         s.add(DatasetStoreMetadata(store_id=cand.id, **_metadata(candidate_cols, recorded=recorded)))
+        for key, (column, constant) in (draft_links or {}).items():
+            s.add(DatasetFieldBinding(store_id=cand.id, field_key=key,
+                                      source_column=column, constant=constant))
         await s.commit()
         store_id = cand.id
     app = create_app(Settings(database_url="sqlite+aiosqlite://", admin_api_key=API_KEY))
@@ -617,3 +621,46 @@ async def test_put_path_keeps_the_links_and_view(app_with_datasource):
     assert await _store_columns(app, new) == [("cell_type", "live_col")]
     async with AsyncSession(app.state.db_engine) as s:
         assert (await s.get(DatasetStore, new)).default_view == {"gene": "CD3E"}
+
+
+async def _preflight(client, store_id):
+    res = await client.get(
+        f"/api/admin/datasets/tiny/stores/{store_id}/preflight", headers=AUTH_HEADER
+    )
+    assert res.status_code == 200, res.text
+    return res.json()
+
+
+async def test_preflight_checks_the_draft_view(app_with_datasource):
+    app, ds = app_with_datasource
+    async with _client_with_dataset(app, ds) as client:
+        store = (await _add_store(client, ds, "tiny_v2.zarr")).json()
+        await _set_store_view(app, str(await _active_id(app)), {"category": "live_only_col"})
+        await _set_store_view(app, store["id"], {"category": "nope_col"})
+        warnings = (await _preflight(client, store["id"]))["warnings"]
+    assert "category column 'nope_col' not in store" in warnings
+    assert not any("live_only_col" in w for w in warnings)
+
+
+async def test_preflight_says_the_view_changes(app_with_datasource):
+    app, ds = app_with_datasource
+    async with _client_with_dataset(app, ds) as client:
+        store = (await _add_store(client, ds, "tiny_v2.zarr")).json()
+        await _set_store_view(app, str(await _active_id(app)), {"colorBy": "gene", "gene": "GENE1"})
+        await _set_store_view(app, store["id"], {"colorBy": "gene", "gene": "GENE2"})
+        differ = (await _preflight(client, store["id"]))["warnings"]
+        await _set_store_view(app, store["id"], {"colorBy": "gene", "gene": "GENE1"})
+        same = (await _preflight(client, store["id"]))["warnings"]
+    assert "default view differs from the live store's" in differ
+    assert "default view differs from the live store's" not in same
+
+
+async def test_drift_uses_the_draft_links(drift_engine):
+    # Active store links cell_type -> cell_type; the draft links it to `ct`,
+    # whose values {T, X} give one unmapped and one orphaned (B).
+    body = await _drift_preflight(
+        drift_engine, {"cell_type": {"T": 1, "B": 1}, "ct": {"T": 1, "X": 1}},
+        entries=("T", "B"), draft_links={"cell_type": ("ct", None)},
+    )
+    assert body["drift"] == [
+        {"field": "cell_type", "label": "Cell type", "unmapped": 1, "orphaned": 1}]
