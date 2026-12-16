@@ -7,6 +7,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel
+from sqlalchemy import delete
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import select
@@ -15,6 +16,7 @@ from cell_explorer_api.auth.admin import require_admin
 from cell_explorer_api.db import get_db
 from cell_explorer_api.db.models import (
     Dataset,
+    DatasetFieldBinding,
     DatasetStore,
     DatasetStoreMetadata,
     Datasource,
@@ -67,6 +69,7 @@ class StoreCreate(BaseModel):
     datasource_id: uuid.UUID
     path: str
     label: str | None = None
+    copy_from: uuid.UUID | None = None
 
 
 class StoreDescriptors(BaseModel):
@@ -216,9 +219,21 @@ async def create_store(
     ).first()
     if datasource is None:
         raise HTTPException(status_code=422, detail="Datasource not found")
+    source = None
+    if payload.copy_from is not None:
+        source = (
+            await db.exec(
+                select(DatasetStore).where(
+                    DatasetStore.id == payload.copy_from, DatasetStore.dataset_id == dataset.id
+                )
+            )
+        ).first()
+        if source is None:
+            raise HTTPException(status_code=422, detail="Store to copy from not found")
     try:
         store = await add_store(
-            db, dataset, datasource_id=datasource.id, path=payload.path, label=payload.label
+            db, dataset, datasource_id=datasource.id, path=payload.path, label=payload.label,
+            copy_from=source,
         )
     except StoreConflict as exc:
         raise HTTPException(status_code=409, detail=str(exc))
@@ -384,6 +399,9 @@ async def delete_store(
     if metadata is not None:
         await db.delete(metadata)
         await db.flush()
+    await db.execute(
+        delete(DatasetFieldBinding).where(DatasetFieldBinding.store_id == store.id)
+    )
     await db.delete(store)
     await db.commit()
     return Response(status_code=204)

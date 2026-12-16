@@ -239,3 +239,27 @@ async def test_readers_ignore_dataset_location_mirror():
                 llm=FakeLLMClient(scripts=[]),
             )
     assert zs.open.call_args.args[0] == "https://real.test/real.zarr"
+
+
+async def test_add_store_copies_the_live_links_and_view(session):
+    from cell_explorer_api.db.models import DatasetFieldBinding, Field
+
+    session.add(Field(key="cell_type", label="Cell type", kind="schema", canonical="cell_type", suggested=[]))
+    await session.flush()
+    view = {"gene": "CD3E"}
+    base = await _dataset(session)
+    dataset = await make_dataset(
+        session, datasource=await session.get(Datasource, base.datasource_id),
+        slug=f"c-{uuid.uuid4().hex[:6]}", bindings={"cell_type": ("ct", None)}, default_view=view,
+    )
+    live = await get_active_store(session, dataset.id)
+    new = await add_store(session, dataset, datasource_id=dataset.datasource_id, path="a.zarr")
+    assert new.default_view == view
+    rows = (await session.exec(
+        select(DatasetFieldBinding).where(DatasetFieldBinding.store_id == new.id))).all()
+    assert [(r.field_key, r.source_column, r.constant) for r in rows] == [("cell_type", "ct", None)]
+    rows[0].source_column = "other"
+    await session.flush()
+    live_rows = (await session.exec(
+        select(DatasetFieldBinding).where(DatasetFieldBinding.store_id == live.id))).all()
+    assert [r.source_column for r in live_rows] == ["ct"]

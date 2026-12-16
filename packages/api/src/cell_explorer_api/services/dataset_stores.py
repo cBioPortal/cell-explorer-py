@@ -6,7 +6,13 @@ from sqlalchemy import and_
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-from cell_explorer_api.db.models import Dataset, DatasetStore, Datasource, utcnow
+from cell_explorer_api.db.models import (
+    Dataset,
+    DatasetFieldBinding,
+    DatasetStore,
+    Datasource,
+    utcnow,
+)
 
 # Join condition from a dataset to its active store. Metadata readers go
 # `.join(DatasetStore, ACTIVE_STORE_JOIN).outerjoin(DatasetStoreMetadata, ...)`.
@@ -37,8 +43,10 @@ async def add_store(
     datasource_id: uuid.UUID,
     path: str,
     label: str | None = None,
+    copy_from: DatasetStore | None = None,
 ) -> DatasetStore:
-    """Add an inactive store. Flushed, not committed."""
+    """Add an inactive store that starts as a copy of `copy_from`'s field bindings
+    and default view (default: the dataset's active store, if any). Flushed, not committed."""
     existing = (
         await db.exec(
             select(DatasetStore).where(
@@ -50,11 +58,30 @@ async def add_store(
     ).first()
     if existing is not None:
         raise StoreConflict(f"Dataset already has a store at {path}")
+    if copy_from is None:
+        copy_from = (
+            await db.exec(
+                select(DatasetStore).where(
+                    DatasetStore.dataset_id == dataset.id, DatasetStore.is_active.is_(True)
+                )
+            )
+        ).first()
     store = DatasetStore(
-        dataset_id=dataset.id, datasource_id=datasource_id, path=path, label=label
+        dataset_id=dataset.id, datasource_id=datasource_id, path=path, label=label,
+        default_view=dict(copy_from.default_view) if copy_from and copy_from.default_view else None,
     )
     db.add(store)
     await db.flush()
+    if copy_from is not None:
+        rows = await db.exec(
+            select(DatasetFieldBinding).where(DatasetFieldBinding.store_id == copy_from.id)
+        )
+        for b in rows:
+            db.add(DatasetFieldBinding(
+                store_id=store.id, field_key=b.field_key,
+                source_column=b.source_column, constant=b.constant,
+            ))
+        await db.flush()
     return store
 
 

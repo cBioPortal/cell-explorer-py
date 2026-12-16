@@ -534,3 +534,86 @@ async def test_preflight_no_drift(drift_engine):
     body = await _drift_preflight(
         drift_engine, {"cell_type": {"T": 1, "B": 1}}, entries=("T", "B"))
     assert body["drift"] == []
+
+
+async def _bind(app, store_id, column, key="cell_type"):
+    from cell_explorer_api.db.models import DatasetFieldBinding, Field
+
+    async with AsyncSession(app.state.db_engine) as s:
+        if await s.get(Field, key) is None:
+            s.add(Field(key=key, label=key, kind="schema", canonical=key, suggested=[]))
+            await s.flush()
+        s.add(DatasetFieldBinding(store_id=uuid.UUID(str(store_id)), field_key=key, source_column=column))
+        await s.commit()
+
+
+async def _store_columns(app, store_id):
+    from cell_explorer_api.db.models import DatasetFieldBinding
+
+    async with AsyncSession(app.state.db_engine) as s:
+        rows = (await s.exec(select(DatasetFieldBinding).where(
+            DatasetFieldBinding.store_id == uuid.UUID(str(store_id))))).all()
+    return sorted((r.field_key, r.source_column) for r in rows)
+
+
+async def _active_id(app):
+    async with AsyncSession(app.state.db_engine) as s:
+        return (await s.exec(select(DatasetStore).where(DatasetStore.is_active.is_(True)))).one().id
+
+
+async def test_create_store_copy_from_a_draft(app_with_datasource):
+    app, ds = app_with_datasource
+    async with _client_with_dataset(app, ds) as client:
+        await _bind(app, await _active_id(app), "live_col")
+        draft = (await _add_store(client, ds, "tiny_v2.zarr")).json()
+        await _bind(app, draft["id"], "draft_col", key="tissue")
+        res = await _add_store(client, ds, "tiny_v4.zarr", copy_from=draft["id"])
+    assert res.status_code == 201, res.text
+    assert await _store_columns(app, res.json()["id"]) == [
+        ("cell_type", "live_col"), ("tissue", "draft_col")]
+
+
+async def test_create_store_copy_from_another_dataset_is_422(app_with_datasource):
+    app, ds = app_with_datasource
+    async with _client_with_dataset(app, ds) as client:
+        other = await client.post(
+            "/api/admin/datasets", json=_payload(ds, "tiny_v2.zarr", slug="other"), headers=AUTH_HEADER)
+        assert other.status_code == 201, other.text
+        stores = (await client.get("/api/admin/datasets/other/stores", headers=AUTH_HEADER)).json()
+        res = await _add_store(client, ds, "tiny_v4.zarr", copy_from=stores["stores"][0]["id"])
+    assert res.status_code == 422
+    assert res.json()["detail"] == "Store to copy from not found"
+
+
+async def test_delete_store_removes_its_links(app_with_datasource):
+    app, ds = app_with_datasource
+    async with _client_with_dataset(app, ds) as client:
+        live = await _active_id(app)
+        await _bind(app, live, "live_col")
+        draft = (await _add_store(client, ds, "tiny_v2.zarr")).json()
+        assert await _store_columns(app, draft["id"]) == [("cell_type", "live_col")]
+        res = await client.delete(
+            f"/api/admin/datasets/tiny/stores/{draft['id']}", headers=AUTH_HEADER)
+    assert res.status_code == 204
+    assert await _store_columns(app, draft["id"]) == []
+    assert await _store_columns(app, live) == [("cell_type", "live_col")]
+
+
+async def test_put_path_keeps_the_links_and_view(app_with_datasource):
+    app, ds = app_with_datasource
+    async with _client_with_dataset(app, ds) as client:
+        live = await _active_id(app)
+        await _bind(app, live, "live_col")
+        async with AsyncSession(app.state.db_engine) as s:
+            store = await s.get(DatasetStore, live)
+            store.default_view = {"gene": "CD3E"}
+            s.add(store)
+            await s.commit()
+        res = await client.put(
+            "/api/admin/datasets/tiny", json={"path": "tiny_v2.zarr"}, headers=AUTH_HEADER)
+        assert res.status_code == 200, res.text
+        new = await _active_id(app)
+        assert new != live
+    assert await _store_columns(app, new) == [("cell_type", "live_col")]
+    async with AsyncSession(app.state.db_engine) as s:
+        assert (await s.get(DatasetStore, new)).default_view == {"gene": "CD3E"}
