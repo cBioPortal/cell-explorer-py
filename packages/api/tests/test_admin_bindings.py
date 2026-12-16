@@ -14,6 +14,7 @@ from sqlmodel import select
 
 from cell_explorer_api.db.models import Dataset, DatasetFieldBinding, Datasource, DatasourceType
 from cell_explorer_api.main import create_app
+from cell_explorer_api.services.dataset_stores import get_active_store
 from factories import make_dataset
 
 API_KEY = "test-admin-key"
@@ -83,7 +84,8 @@ def _rows(app, slug):
         async with AsyncSession(app.state.db_engine) as session:
             ds = (await session.exec(select(Dataset).where(Dataset.slug == slug))).one()
             rows = (await session.exec(
-                select(DatasetFieldBinding).where(DatasetFieldBinding.dataset_id == ds.id)
+                select(DatasetFieldBinding).where(
+                    DatasetFieldBinding.store_id == (await get_active_store(session, ds.id)).id)
             )).all()
             return {r.field_key: (r.source_column, r.constant) for r in rows}, ds.updated_at
 
@@ -227,7 +229,8 @@ def test_bindings_list_every_field_with_problem(seeded_app):
     async def bind():
         async with AsyncSession(seeded_app.state.db_engine) as session:
             ds = (await session.exec(select(Dataset).where(Dataset.slug == "full"))).one()
-            session.add(DatasetFieldBinding(dataset_id=ds.id, field_key="tissue", source_column="gone"))
+            store = await get_active_store(session, ds.id)
+            session.add(DatasetFieldBinding(store_id=store.id, field_key="tissue", source_column="gone"))
             await session.commit()
 
     asyncio.run(bind())

@@ -24,12 +24,14 @@ async def make_dataset(
     path: str | None = None,
     metadata: dict | None = None,
     bindings: Mapping[str, tuple[str | None, str | None]] | None = None,
+    default_view: dict | None = None,
     **fields,
 ) -> Dataset:
     """A dataset with its active store and, if `metadata` is given, that store's metadata row.
 
     `bindings` maps field key -> (source_column, constant): one binding row each
-    ((None, None) = none). The fields must exist. `path` defaults to
+    ((None, None) = none) on the active store, which also gets `default_view`.
+    The fields must exist. `path` defaults to
     "<slug>.zarr" and `name` to the slug. Flushed, not committed.
     """
     path = path if path is not None else f"{slug}.zarr"
@@ -38,7 +40,8 @@ async def make_dataset(
     session.add(dataset)
     await session.flush()
     store = DatasetStore(
-        dataset_id=dataset.id, datasource_id=datasource.id, path=path, is_active=True
+        dataset_id=dataset.id, datasource_id=datasource.id, path=path, is_active=True,
+        default_view=default_view,
     )
     session.add(store)
     await session.flush()
@@ -47,7 +50,7 @@ async def make_dataset(
         await session.flush()
     for key, (column, constant) in (bindings or {}).items():
         session.add(DatasetFieldBinding(
-            dataset_id=dataset.id, field_key=key, source_column=column, constant=constant,
+            store_id=store.id, field_key=key, source_column=column, constant=constant,
         ))
     if bindings:
         await session.flush()

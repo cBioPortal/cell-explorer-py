@@ -128,7 +128,7 @@ async def set_binding(
         row = (
             await db.exec(
                 select(DatasetFieldBinding).where(
-                    DatasetFieldBinding.dataset_id == dataset_id,
+                    DatasetFieldBinding.store_id == store.id,
                     DatasetFieldBinding.field_key == key,
                 )
             )
@@ -137,7 +137,7 @@ async def set_binding(
             await db.delete(row)
         else:
             if row is None:
-                row = DatasetFieldBinding(dataset_id=dataset_id, field_key=key)
+                row = DatasetFieldBinding(store_id=store.id, field_key=key)
             row.source_column, row.constant = new
             db.add(row)
         dataset.updated_at = utcnow()

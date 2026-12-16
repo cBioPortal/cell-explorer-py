@@ -15,7 +15,9 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 from cell_explorer_api.config import Settings
 from cell_explorer_api.db import create_engine
-from cell_explorer_api.db.models import Dataset, DatasetStoreMetadata, Datasource, DatasourceType
+from cell_explorer_api.db.models import (
+    Dataset, DatasetStore, DatasetStoreMetadata, Datasource, DatasourceType,
+)
 from cell_explorer_api.main import create_app
 
 # See test_metadata_harvest.py / test_store_metadata.py for why this marker is
@@ -249,16 +251,20 @@ async def test_refresh_store(app_with_datasource):
     assert res.json()["metadata"]["last_attempt_at"] > store["metadata"]["last_attempt_at"]
 
 
+async def _set_store_view(app, store_id: str, view: dict) -> None:
+    async with AsyncSession(app.state.db_engine) as session:
+        store = await session.get(DatasetStore, uuid.UUID(store_id))
+        store.default_view = view
+        session.add(store)
+        await session.commit()
+
+
 async def test_preflight_reports_default_view_warning(app_with_datasource):
+    """Preflight checks the candidate store's own default view."""
     app, ds = app_with_datasource
     async with _client_with_dataset(app, ds) as client:
-        put = await client.put(
-            "/api/admin/datasets/tiny",
-            json={"default_view": {"colorBy": "gene", "gene": "NOPE"}},
-            headers=AUTH_HEADER,
-        )
-        assert put.status_code == 200, put.text
         store = (await _add_store(client, ds, "tiny_v2.zarr")).json()
+        await _set_store_view(app, store["id"], {"colorBy": "gene", "gene": "NOPE"})
         res = await client.get(
             f"/api/admin/datasets/tiny/stores/{store['id']}/preflight", headers=AUTH_HEADER
         )
@@ -266,11 +272,7 @@ async def test_preflight_reports_default_view_warning(app_with_datasource):
         assert res.json()["explorable_problems"] == []
         assert any("NOPE" in w for w in res.json()["warnings"])
 
-        await client.put(
-            "/api/admin/datasets/tiny",
-            json={"default_view": {"colorBy": "gene", "gene": "GENE1"}},
-            headers=AUTH_HEADER,
-        )
+        await _set_store_view(app, store["id"], {"colorBy": "gene", "gene": "GENE1"})
         ok = await client.get(
             f"/api/admin/datasets/tiny/stores/{store['id']}/preflight", headers=AUTH_HEADER
         )

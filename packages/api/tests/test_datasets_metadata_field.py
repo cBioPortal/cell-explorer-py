@@ -255,12 +255,14 @@ def _bind(app, slug, key, column=None, constant=None):
     from sqlmodel import select
 
     from cell_explorer_api.db.models import Dataset, DatasetFieldBinding
+    from cell_explorer_api.services.dataset_stores import get_active_store
 
     async def run():
         async with AsyncSession(app.state.db_engine) as session:
             ds = (await session.exec(select(Dataset).where(Dataset.slug == slug))).one()
+            store = await get_active_store(session, ds.id)
             session.add(DatasetFieldBinding(
-                dataset_id=ds.id, field_key=key, source_column=column, constant=constant,
+                store_id=store.id, field_key=key, source_column=column, constant=constant,
             ))
             await session.commit()
 

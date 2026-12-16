@@ -7,6 +7,7 @@ import pytest
 from sqlmodel import SQLModel
 
 from cell_explorer_api.db.models import ChatFeedback, Datasource, DatasourceType, Dataset
+from cell_explorer_api.services.dataset_stores import get_active_store
 from factories import make_dataset
 
 
@@ -141,8 +142,8 @@ async def test_dataset_default_view_persists():
         )
         await session.commit()
 
-        result = await session.exec(select(Dataset).where(Dataset.slug == "d"))
-        loaded = result.first()
+        dataset = (await session.exec(select(Dataset).where(Dataset.slug == "d"))).one()
+        loaded = await get_active_store(session, dataset.id)
         assert loaded.default_view == {"colorBy": "category", "category": "cell_type"}
 
 
@@ -166,4 +167,5 @@ async def test_dataset_default_view_defaults_to_none():
         dataset = await make_dataset(session, datasource=ds, name="D", slug="d2", path="d.zarr")
         await session.commit()
         await session.refresh(dataset)
-        assert dataset.default_view is None
+        store = await get_active_store(session, dataset.id)
+        assert store.default_view is None

@@ -307,8 +307,9 @@ async def _bind_organism(app):
 
     async with AsyncSession(app.state.db_engine) as s:
         dataset = (await s.exec(select(Dataset).where(Dataset.slug == "vf"))).one()
+        store = await get_active_store(s, dataset.id)
         s.add(DatasetFieldBinding(
-            dataset_id=dataset.id, field_key="organism", source_column=None, constant="Homo sapiens"))
+            store_id=store.id, field_key="organism", source_column=None, constant="Homo sapiens"))
         await s.commit()
 
 

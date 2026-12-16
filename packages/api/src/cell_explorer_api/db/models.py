@@ -105,6 +105,8 @@ class DatasetStore(SQLModel, table=True):
         default_factory=dict,
         sa_column=Column(JSON, nullable=False, server_default="{}"),
     )
+    # What the viewer opens with; the active store's is the dataset's.
+    default_view: dict | None = SQLField(default=None, sa_column=Column(JSON, nullable=True))
     created_at: datetime = SQLField(default_factory=utcnow)
     updated_at: datetime = SQLField(default_factory=utcnow)
 
@@ -128,7 +130,6 @@ class Dataset(SQLModel, table=True):
     is_public: bool = SQLField(default=False)
     required_roles: list[str] = SQLField(default_factory=list, sa_column=Column(JSON))
     prompt_addendum: str | None = SQLField(default=None, sa_type=Text)
-    default_view: dict | None = SQLField(default=None, sa_column=Column(JSON, nullable=True))
     chat_enabled: bool = SQLField(default=False)
     # Signed-out visitors may chat on this dataset (only with chat_enabled
     # and is_public too). Switched on per event, e.g. a conference.
@@ -331,15 +332,15 @@ class Field(SQLModel, table=True):
 
 
 class DatasetFieldBinding(SQLModel, table=True):
-    """What feeds one field on one dataset; no row = auto.
+    """What feeds one field on one store; no row = auto. The active store's rows are the dataset's.
 
     `source_column` set = that obs column, `constant` set = one value for every
-    cell, both null = none (the field is blocked on this dataset).
+    cell, both null = none (the field is blocked on this store).
     """
 
     __tablename__ = "dataset_field_bindings"
     __table_args__ = (
-        UniqueConstraint("dataset_id", "field_key", name="uq_dataset_field_bindings_dataset_field"),
+        UniqueConstraint("store_id", "field_key", name="uq_dataset_field_bindings_store_field"),
         CheckConstraint(
             "source_column IS NULL OR constant IS NULL",
             name="ck_dataset_field_bindings_one_source",
@@ -347,7 +348,7 @@ class DatasetFieldBinding(SQLModel, table=True):
     )
 
     id: uuid.UUID = SQLField(default_factory=uuid.uuid4, primary_key=True)
-    dataset_id: uuid.UUID = SQLField(foreign_key="datasets.id", ondelete="CASCADE")
+    store_id: uuid.UUID = SQLField(foreign_key="dataset_stores.id", ondelete="CASCADE")
     field_key: str = SQLField(foreign_key="fields.key")
     source_column: str | None = None
     constant: str | None = None

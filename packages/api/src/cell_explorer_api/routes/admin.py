@@ -308,7 +308,7 @@ async def _dataset_to_admin_response(
         is_public=dataset.is_public,
         required_roles=dataset.required_roles,
         prompt_addendum=dataset.prompt_addendum,
-        default_view=dataset.default_view,
+        default_view=store.default_view,
         chat_enabled=dataset.chat_enabled,
         anonymous_chat=dataset.anonymous_chat,
         mcp_enabled=dataset.mcp_enabled,
@@ -441,9 +441,10 @@ async def create_dataset(
             data["collection_id"] = uuid.UUID(data["collection_id"])
         except ValueError:
             raise HTTPException(status_code=422, detail="Invalid collection_id format")
-    if data.get("default_view") is not None:
+    default_view = data.pop("default_view")
+    if default_view is not None:
         try:
-            data["default_view"] = validate_default_view(data["default_view"])
+            default_view = validate_default_view(default_view)
         except DefaultViewError as exc:
             raise HTTPException(status_code=422, detail=f"invalid default_view: {exc}")
     dataset = Dataset(**data)
@@ -456,6 +457,7 @@ async def create_dataset(
     store = await add_store(
         db, dataset, datasource_id=dataset.datasource_id, path=dataset.path
     )
+    store.default_view = default_view
     await activate_store(db, dataset, store)
     await db.commit()
     await db.refresh(dataset)
@@ -578,9 +580,12 @@ async def update_dataset(
             updates["collection_id"] = uuid.UUID(updates["collection_id"])
         except ValueError:
             raise HTTPException(status_code=422, detail="Invalid collection_id format")
-    if updates.get("default_view") is not None:
+    # The view belongs to the live store (after any path switch below).
+    set_view = "default_view" in updates
+    default_view = updates.pop("default_view", None)
+    if default_view is not None:
         try:
-            updates["default_view"] = validate_default_view(updates["default_view"])
+            default_view = validate_default_view(default_view)
         except DefaultViewError as exc:
             raise HTTPException(status_code=422, detail=f"invalid default_view: {exc}")
     store = await get_active_store(db, dataset.id)
@@ -626,6 +631,10 @@ async def update_dataset(
 
     for key, value in updates.items():
         setattr(dataset, key, value)
+    if set_view:
+        store.default_view = default_view
+        store.updated_at = utcnow()
+        db.add(store)
     if new_status is not None or new_parents is not None:
         await set_lineage(
             db, dataset, new_status or dataset.primary_status, new_parents

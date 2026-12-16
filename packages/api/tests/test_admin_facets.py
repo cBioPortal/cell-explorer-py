@@ -10,6 +10,7 @@ from cell_explorer_api.config import Settings
 from cell_explorer_api.db import create_engine
 from cell_explorer_api.db.models import Dataset, DatasetFieldBinding, Datasource, DatasourceType
 from cell_explorer_api.main import create_app
+from cell_explorer_api.services.dataset_stores import get_active_store
 from factories import make_dataset
 
 API_KEY = "test-admin-key"
@@ -67,8 +68,9 @@ def test_unbound_respects_bindings(seeded_app):
     async def _set():
         async with AsyncSession(seeded_app.state.db_engine) as session:
             for d in (await session.exec(select(Dataset))).all():
+                store = await get_active_store(session, d.id)
                 session.add(DatasetFieldBinding(
-                    dataset_id=d.id, field_key="disease", source_column="seurat_clusters"))
+                    store_id=store.id, field_key="disease", source_column="seurat_clusters"))
             await session.commit()
 
     asyncio.run(_set())
@@ -97,7 +99,8 @@ def test_unbound_counts_column_with_a_problem_binding(seeded_app):
     async def _set():
         async with AsyncSession(seeded_app.state.db_engine) as session:
             for d in (await session.exec(select(Dataset))).all():
-                session.add(DatasetFieldBinding(dataset_id=d.id, field_key="tissue", source_column="gone"))
+                store = await get_active_store(session, d.id)
+                session.add(DatasetFieldBinding(store_id=store.id, field_key="tissue", source_column="gone"))
             await session.commit()
 
     asyncio.run(_set())

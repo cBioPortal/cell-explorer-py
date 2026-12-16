@@ -202,7 +202,7 @@ async def test_is_primary_pairs_with_is_primary_data(parts, path):
     from sqlmodel import select
 
     session, dataset, store, ds = parts
-    session.add(DatasetFieldBinding(dataset_id=dataset.id, field_key="is_primary", source_column="primary"))
+    session.add(DatasetFieldBinding(store_id=store.id, field_key="is_primary", source_column="primary"))
     await session.flush()
     store.path = path
     row = await harvest_and_store(session, dataset, store, ds)

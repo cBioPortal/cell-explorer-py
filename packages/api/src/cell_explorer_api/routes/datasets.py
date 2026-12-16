@@ -222,7 +222,7 @@ def _dataset_to_response(
         is_public=dataset.is_public,
         url=url,
         chat_enabled=dataset.chat_enabled,
-        default_view=dataset.default_view,
+        default_view=store.default_view,
         collection=(
             _collection_ref(dataset.collection)
             if dataset.collection is not None

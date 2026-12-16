@@ -330,7 +330,7 @@ async def preflight_store(
     store = await _store_or_404(db, dataset, store_id)
     metadata = await _metadata(db, store.id)
     gene_names = None
-    if (dataset.default_view or {}).get("gene"):
+    if (store.default_view or {}).get("gene"):
         gene_names = await load_gene_names(dataset, store, await _datasource(db, store))
     active = await get_active_store(db, dataset.id)
     bindings = await _Bindings.load(db, dataset)
@@ -339,7 +339,7 @@ async def preflight_store(
     )
     return PreflightResponse(
         explorable_problems=explorable_problems(metadata),
-        warnings=default_view_warnings(dataset.default_view, metadata, gene_names) + change,
+        warnings=default_view_warnings(store.default_view, metadata, gene_names) + change,
         drift=await _value_map_drift(db, dataset, metadata, bindings),
     )
 

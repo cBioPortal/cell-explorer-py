@@ -8,7 +8,9 @@ an absent key is auto.
 import dataclasses
 import uuid
 
-from cell_explorer_api.db.models import Dataset, DatasetFieldBinding, Datasource, DatasourceType
+from cell_explorer_api.db.models import (
+    Dataset, DatasetFieldBinding, DatasetStore, Datasource, DatasourceType,
+)
 from cell_explorer_api.db.models import Field, Filter
 from cell_explorer_api.services.fields import (
     ColumnFacts, FieldDef, Resolved, column_tags, filter_values, is_eligible, load_all_bindings,
@@ -254,16 +256,20 @@ async def test_load_bindings(filter_db):
     source = Datasource(name="d", type=DatasourceType.S3_CLOUDFRONT, base_url="https://x.test")
     filter_db.add(source)
     await filter_db.flush()
-    ids = []
+    ids, stores = [], []
     for slug in ("a", "b"):
         ds = Dataset(datasource_id=source.id, name=slug, slug=slug, path=slug)
         filter_db.add(ds)
         await filter_db.flush()
+        store = DatasetStore(dataset_id=ds.id, datasource_id=source.id, path=slug, is_active=True)
+        filter_db.add(store)
+        await filter_db.flush()
         ids.append(ds.id)
-    filter_db.add(DatasetFieldBinding(dataset_id=ids[0], field_key="tissue", source_column="organ"))
-    filter_db.add(DatasetFieldBinding(dataset_id=ids[0], field_key="organism", constant="Homo sapiens"))
-    filter_db.add(DatasetFieldBinding(dataset_id=ids[0], field_key="disease"))
-    filter_db.add(DatasetFieldBinding(dataset_id=ids[1], field_key="tissue", source_column="x"))
+        stores.append(store.id)
+    filter_db.add(DatasetFieldBinding(store_id=stores[0], field_key="tissue", source_column="organ"))
+    filter_db.add(DatasetFieldBinding(store_id=stores[0], field_key="organism", constant="Homo sapiens"))
+    filter_db.add(DatasetFieldBinding(store_id=stores[0], field_key="disease"))
+    filter_db.add(DatasetFieldBinding(store_id=stores[1], field_key="tissue", source_column="x"))
     await filter_db.commit()
 
     assert await load_bindings(filter_db, ids[0]) == {
