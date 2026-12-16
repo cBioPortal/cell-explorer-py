@@ -87,6 +87,49 @@ class TestStratumKeyWidth:
         assert stratum_keys.dtype.itemsize // 4 >= 40  # U-dtype itemsize is bytes (4 per char in UCS-4)
 
 
+class TestMissingValues:
+    """Missing values (code -1) form their own stratum instead of joining the last category."""
+
+    def _write(self, tmp_path: Path, cell_types: list) -> Path:
+        X = np.arange(len(cell_types), dtype=np.float32).reshape(-1, 1)
+        obs = pd.DataFrame({
+            "cell_type": pd.Categorical(cell_types),
+            "donor": pd.Categorical(["d1", "d2"] * (len(cell_types) // 2)),
+        })
+        var = pd.DataFrame(index=["gene1"])
+        return write_v3_anndata_zarr(tmp_path / "missing.zarr", X, obs, var)
+
+    def test_missing_cells_get_own_stratum(self, tmp_path: Path):
+        path = self._write(tmp_path, ["A", "B", None, "B", None, "A"])
+        root = open_dataset(path)
+        assert (np.asarray(root["obs"]["cell_type"]["codes"]) == -1).sum() == 2
+
+        stratum_keys, cell_to_stratum, n_cells = compute_strata_mapping(
+            root, ["cell_type"]
+        )
+        labels = stratum_keys[:, 0].tolist()
+        assert len(labels) == len(set(labels))
+        counts = dict(zip(labels, n_cells.tolist()))
+        assert counts == {"A": 2, "B": 2, "(missing)": 2}
+        assert stratum_keys[cell_to_stratum[2], 0] == "(missing)"
+        assert stratum_keys[cell_to_stratum[4], 0] == "(missing)"
+
+    def test_stratum_keys_rows_unique_across_axes(self, tmp_path: Path):
+        path = self._write(tmp_path, ["A", "B", "B", None, None, "A"])
+        root = open_dataset(path)
+        stratum_keys, _, n_cells = compute_strata_mapping(root, ["cell_type", "donor"])
+        rows = [tuple(r) for r in stratum_keys.tolist()]
+        assert len(rows) == len(set(rows))
+        assert n_cells.sum() == 6
+
+    def test_label_does_not_collide_with_real_category(self, tmp_path: Path):
+        path = self._write(tmp_path, ["(missing)", "B", None, "B"])
+        root = open_dataset(path)
+        stratum_keys, _, n_cells = compute_strata_mapping(root, ["cell_type"])
+        counts = dict(zip(stratum_keys[:, 0].tolist(), n_cells.tolist()))
+        assert counts == {"(missing)": 1, "B": 2, "(missing 2)": 1}
+
+
 class TestAtomicTableShape:
     def test_dataclass_fields(self):
         table = AtomicTable(
