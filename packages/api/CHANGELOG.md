@@ -2,6 +2,415 @@
 
 <!-- version list -->
 
+## v0.17.0 (2026-12-16)
+
+### Bug Fixes
+
+- **api**: A concurrent store activation is a 409, not a 500
+  ([`58aa173`](https://github.com/cBioPortal/cell-explorer-py/commit/58aa17374f1c64fa226b413829c5cfad328bb48e))
+
+- **api**: A failed latest harvest blocks activation even on a first attempt
+  ([`e8a3987`](https://github.com/cBioPortal/cell-explorer-py/commit/e8a398734ba101ae9928f3d88cf1a784e0d51771))
+
+- **api**: A garbled log line no longer ends history; split-line test
+  ([`184961d`](https://github.com/cBioPortal/cell-explorer-py/commit/184961da53dd5822ca5573779968bad0cb4261b0))
+
+- **api**: Alembic check ignores the retired dataset_metadata table
+  ([`2bebb23`](https://github.com/cBioPortal/cell-explorer-py/commit/2bebb23e084aadd852b792d5066bdef528ed6f63))
+
+- **api**: Audit the legacy MCP revoke endpoint
+  ([`8cc68bb`](https://github.com/cBioPortal/cell-explorer-py/commit/8cc68bb9a28f128a8a2bc21f53063e12d053a1e1))
+
+- **api**: Backfill only roles present in data
+  ([`aa2d933`](https://github.com/cBioPortal/cell-explorer-py/commit/aa2d933002b9c8d0ca425d70b0feab8bbf00179a))
+
+- **api**: Bound the dense X descriptor sample
+  ([`7c8ab15`](https://github.com/cBioPortal/cell-explorer-py/commit/7c8ab15f7f20e034f3d18a8f5f1dc7280ec2144f))
+
+- **api**: Bypass the user cache entirely when its TTL is 0
+  ([`1ec5d92`](https://github.com/cBioPortal/cell-explorer-py/commit/1ec5d92347274608143e81f358fb4177b22e4e85))
+
+- **api**: Chain dataset stores migrations after users and roles
+  ([`60f09ef`](https://github.com/cBioPortal/cell-explorer-py/commit/60f09eff1acc37a1decee71db468ba6a2c1fb5f7))
+
+- **api**: Commit a new store before harvesting it
+  ([`cbc1cc5`](https://github.com/cBioPortal/cell-explorer-py/commit/cbc1cc52ff691e10e90ee92eec09fc69de8fb92d))
+
+- **api**: Configure structlog in the chat CLI so warnings stay on stderr
+  ([`dc9003f`](https://github.com/cBioPortal/cell-explorer-py/commit/dc9003fb972ad6348b522a146b917605e88b8f97))
+
+- **api**: Drop a bad cached download; keep the build date on identical rebuilds; warn on a missing
+  licence
+  ([`343ef76`](https://github.com/cBioPortal/cell-explorer-py/commit/343ef76c7d3e43833536053359853a251f42af6b))
+
+- **api**: Explicit column on an old harvest resolves as missing
+  ([`b424917`](https://github.com/cBioPortal/cell-explorer-py/commit/b4249179e4f45affb2bff241945c1a87af2d0348))
+
+- **api**: Field edits check only the names they change
+  ([`f55d2ae`](https://github.com/cBioPortal/cell-explorer-py/commit/f55d2aeb82333c1fddd64d6d0a8c18c1f2a0c999))
+
+- **api**: Final review fixes for backend logging
+  ([`2ea7659`](https://github.com/cBioPortal/cell-explorer-py/commit/2ea7659007e85f87329f928f1d8c903150826b4a))
+
+- **api**: Gene symbols need a symbol column, symbol ids or an explicit choice
+  ([`81a5be4`](https://github.com/cBioPortal/cell-explorer-py/commit/81a5be4535c3c36e4631f6abbc5c7390e4a6c661))
+
+- **api**: Give seeded datasets an active store
+  ([`862f96c`](https://github.com/cBioPortal/cell-explorer-py/commit/862f96c41e215de56f68e67e83297bc49125b154))
+
+- **api**: Keep dataset_metadata through the rolling deploy (expand, then contract)
+  ([`8a49ae3`](https://github.com/cBioPortal/cell-explorer-py/commit/8a49ae36ab0b34b63a283242afd990146c697c55))
+
+- **api**: Keep retired filter and facet_columns columns one release
+  ([`88c68dd`](https://github.com/cBioPortal/cell-explorer-py/commit/88c68dda608479eaa365d739879e9ebc8957e4d4))
+
+- **api**: Keep same-stamp pod log lines and never block follow on its own queue
+  ([`b338294`](https://github.com/cBioPortal/cell-explorer-py/commit/b338294d39aed6faf3c6ab189516e2d6826b2f30))
+
+- **api**: Keep term search off the event loop and precompute normalised text
+  ([`5c9f263`](https://github.com/cBioPortal/cell-explorer-py/commit/5c9f263e3c1f1157ac0fb810d894836f01296913))
+
+- **api**: Log reasons on auth routes, MCP caller ids, and omit empty context keys
+  ([`fe59c17`](https://github.com/cBioPortal/cell-explorer-py/commit/fe59c17c1cf51e230b6f956dd213d3ee504e86cc))
+
+- **api**: Log the store path in chat open failures and harvest results
+  ([`c246da4`](https://github.com/cBioPortal/cell-explorer-py/commit/c246da4f100fe97da0a9ab9d57605429d065eaa3))
+
+- **api**: Make ensure_terms concurrency-safe and keep the ontology parse off the loop
+  ([`2091089`](https://github.com/cBioPortal/cell-explorer-py/commit/20910892bd5133db0532a24733788e88f3b40dd7))
+
+- **api**: Make request log middleware outermost so unhandled 500s get an ID
+  ([`81e845b`](https://github.com/cBioPortal/cell-explorer-py/commit/81e845b933c1872091010c803ddb1eebdf7c999f))
+
+- **api**: Make startup line best-effort, mark refresh-failure user as unverified, test limit flag
+  ([`051de69`](https://github.com/cBioPortal/cell-explorer-py/commit/051de69c496935695cdc5e5d48f056eae5187b08))
+
+- **api**: One value map batch per request; confirm skips targets no longer allowed
+  ([`4a0235e`](https://github.com/cBioPortal/cell-explorer-py/commit/4a0235e8ebe087409076d7086372851bc9110b1f))
+
+- **api**: Preflight warns about filters, obs columns and obsm keys visitors would lose
+  ([`f6edee3`](https://github.com/cBioPortal/cell-explorer-py/commit/f6edee3f258af102716e6f02d29cf7c84566ee7b))
+
+- **api**: Quiet httpx2/httpcore2 request logs like httpx
+  ([`e1539aa`](https://github.com/cBioPortal/cell-explorer-py/commit/e1539aa3f116672ac9291dcf9769edbab4fcd787))
+
+- **api**: Re-harvest a reused store when the dataset path switches to it
+  ([`6d22209`](https://github.com/cBioPortal/cell-explorer-py/commit/6d2220959f5cb1d8c81c95da5c42b080954e72fe))
+
+- **api**: Read var columns via var_column for descriptor detection
+  ([`9bb9b44`](https://github.com/cBioPortal/cell-explorer-py/commit/9bb9b44f427a7f584feac5fc820344a6b8a18132))
+
+- **api**: Record every obsm array's size and tell unknown sizes from no embedding
+  ([`e4df804`](https://github.com/cBioPortal/cell-explorer-py/commit/e4df804d20629d0858e2c38a6c913c19fd027b7b))
+
+- **api**: Reference build uses GENCODE primary-assembly files, retries flaky downloads, pins the
+  developmental-stage licence
+  ([`26edb84`](https://github.com/cBioPortal/cell-explorer-py/commit/26edb844876fbf58302718a7a4ee50e80d2aebc6))
+
+- **api**: Refresh roles after commit; cheaper grantable_roles
+  ([`a1b35b2`](https://github.com/cBioPortal/cell-explorer-py/commit/a1b35b22974b3a95132dd2a53c836db52222f2bb))
+
+- **api**: Release log stream slot even if the response never starts
+  ([`b668afa`](https://github.com/cBioPortal/cell-explorer-py/commit/b668afa75d6ff04278f409c0b6954dd37dc04a7a))
+
+- **api**: Require value in descriptor override body
+  ([`100ad8c`](https://github.com/cBioPortal/cell-explorer-py/commit/100ad8c56efe80049795f2967c6b484cf8fa0277))
+
+- **api**: Reset integer id sequences after the Postgres copy; tighten term tests
+  ([`5f204a2`](https://github.com/cBioPortal/cell-explorer-py/commit/5f204a2d801041587e3a161be1c30abf76e96344))
+
+- **api**: Resolve users in token exchange
+  ([`09f12b0`](https://github.com/cBioPortal/cell-explorer-py/commit/09f12b003fb874b5959981a8417d2430ee49609e))
+
+- **api**: Resolved bindings name the bound column when it cannot be used
+  ([`c643e14`](https://github.com/cBioPortal/cell-explorer-py/commit/c643e14f692b2ef2a31436ef351718c58bc02f61))
+
+- **api**: Sample housekeeping genes first for dense X
+  ([`4ce3788`](https://github.com/cBioPortal/cell-explorer-py/commit/4ce3788f5bc50611585ba3189a95527b91ac22b3))
+
+- **api**: Show disabled users an error on MCP consent instead of looping
+  ([`19e8a67`](https://github.com/cBioPortal/cell-explorer-py/commit/19e8a670b24cc5813a94173c29db9cadae755f62))
+
+- **api**: Store preview keeps hidden datasets 404 for MCP callers and notes its denial
+  ([`b8eb38f`](https://github.com/cBioPortal/cell-explorer-py/commit/b8eb38fc4257b09d98df18b16af5a88262faa79e))
+
+- **api**: Type field kind as schema|custom; document clearing a description
+  ([`177876a`](https://github.com/cBioPortal/cell-explorer-py/commit/177876aeca2b9af11b73adcc483065bdaec6f8fe))
+
+- **value-map**: Cap harvest count reads, keep code dtype, count off the event loop
+  ([`1bbdf95`](https://github.com/cBioPortal/cell-explorer-py/commit/1bbdf95f76572dd530d7976121d9b930ff1c6065))
+
+- **value-map**: Collections and admin dataset list defer value facts
+  ([`b312910`](https://github.com/cBioPortal/cell-explorer-py/commit/b312910f86cdb4c78f7b30eda16d912d2d6dbada))
+
+- **value-map**: Confirm all skips orphaned suggestions
+  ([`bac9233`](https://github.com/cBioPortal/cell-explorer-py/commit/bac92337d01c45e3168f79df6b8f0739246e6e3d))
+
+- **value-map**: Keep caller objects valid and source on confirm
+  ([`da1913f`](https://github.com/cBioPortal/cell-explorer-py/commit/da1913f9b43a42d94b46f1a8d195f01e8c8a8341))
+
+- **value-map**: Load each ontology once per batch; pre-checks only check allowed terms
+  ([`71bca5c`](https://github.com/cBioPortal/cell-explorer-py/commit/71bca5c0b2e0828a9b89f1d2d32765cdc36e8ce2))
+
+- **value-map**: Organism targets validate without an ontology file; suggest per field
+  ([`8f3bf83`](https://github.com/cBioPortal/cell-explorer-py/commit/8f3bf836efb9393c22b26eadd4bd719b16d48291))
+
+- **value-map**: Pair is_primary labels with is_primary_data for file id suggestions
+  ([`37b29e1`](https://github.com/cBioPortal/cell-explorer-py/commit/37b29e11b9f3c64f2e164f2c7c2a793acef8c9ac))
+
+- **value-map**: Release mismatch is 409 and unknown term 422, not 500
+  ([`1444f9a`](https://github.com/cBioPortal/cell-explorer-py/commit/1444f9a14fdd34fb189556d03e719a069b20e250))
+
+- **value-map**: Suggest from the active store only; suggest when a store is activated
+  ([`7fd09ac`](https://github.com/cBioPortal/cell-explorer-py/commit/7fd09acc2df189c9ce799fc68aa4ca99608506f0))
+
+### Chores
+
+- **api**: Reference files built from publisher releases
+  ([`8ce77c7`](https://github.com/cBioPortal/cell-explorer-py/commit/8ce77c776ef714b86e1b9ce941f5ed5465f62b89))
+
+### Documentation
+
+- **api**: MCP calls use live roles, not the grant snapshot
+  ([`b8ed792`](https://github.com/cBioPortal/cell-explorer-py/commit/b8ed79217fe02a6fca7ac53eb64bc4f52cb07538))
+
+- **api**: Note that role registration commits the caller's session
+  ([`a4e5b75`](https://github.com/cBioPortal/cell-explorer-py/commit/a4e5b75f98e6ef6a81f7a83ec7568450811ffc0d))
+
+- **value-map**: Suggest_on_activation logs suggestion failures
+  ([`1a987da`](https://github.com/cBioPortal/cell-explorer-py/commit/1a987da4d9c6654f7b40a80c90e628101d3e1068))
+
+### Features
+
+- Chat and MCP read the recorded gene column and value type
+  ([`105f222`](https://github.com/cBioPortal/cell-explorer-py/commit/105f222c0ed14103281b988771958e18088934f2))
+
+- Suggest after harvest; ontology on fields
+  ([`21a305d`](https://github.com/cBioPortal/cell-explorer-py/commit/21a305d64532c1eee3d5901e5db0ea4dc6317dae))
+
+- **admin**: Delete a datasource
+  ([`7032485`](https://github.com/cBioPortal/cell-explorer-py/commit/7032485ba8ecada5758300e65c0ff91728ddb3a2))
+
+- **admin**: Describe datasource types in the API
+  ([`6a3d49f`](https://github.com/cBioPortal/cell-explorer-py/commit/6a3d49f4a83add69c32181c85217676f7e350dec))
+
+- **api**: Add roles table and users.kind
+  ([`069f4c8`](https://github.com/cBioPortal/cell-explorer-py/commit/069f4c8bb55831a097186d55a6ca9bc73a6be941))
+
+- **api**: Admin endpoints to add, activate and delete dataset stores
+  ([`9cc3318`](https://github.com/cBioPortal/cell-explorer-py/commit/9cc331833c0af8e14f6bfaeacb2a0f9c89624d83))
+
+- **api**: Admin fields API; filters reference fields
+  ([`4c577ab`](https://github.com/cBioPortal/cell-explorer-py/commit/4c577abd67e24c8503538a25a5a7c3cbbd8254c8))
+
+- **api**: Admin logs endpoints
+  ([`20b568b`](https://github.com/cBioPortal/cell-explorer-py/commit/20b568ba751eca95669511eea542acfeb64aee0a))
+
+- **api**: Admin preview of an inactive store
+  ([`7a5cdcf`](https://github.com/cBioPortal/cell-explorer-py/commit/7a5cdcf3b13eede66501442c66597e2864f2371f))
+
+- **api**: Admin term search across datasets
+  ([`8ee0027`](https://github.com/cBioPortal/cell-explorer-py/commit/8ee0027dd3c15226f8982cc2d83f9ee4891182fb))
+
+- **api**: Admin term search and reference listing
+  ([`6e78434`](https://github.com/cBioPortal/cell-explorer-py/commit/6e784344c10522aae707c03a9846e9ef5b8dcdd5))
+
+- **api**: Admin value map routes
+  ([`a84b649`](https://github.com/cBioPortal/cell-explorer-py/commit/a84b6491ddc4ce3ab21e24218328ec4ab51778ac))
+
+- **api**: Admins grant roles, disable users and revoke MCP access
+  ([`2106e69`](https://github.com/cBioPortal/cell-explorer-py/commit/2106e69e970b88bdca303e94d780c1af4bb89104))
+
+- **api**: Apply app-granted roles on every auth path
+  ([`aa53cb5`](https://github.com/cBioPortal/cell-explorer-py/commit/aa53cb5e126e619126064b5aac237fee87221c77))
+
+- **api**: Catalog, chat and preflight resolve filters through bindings
+  ([`8e93d3a`](https://github.com/cBioPortal/cell-explorer-py/commit/8e93d3a29ebef1f73abdead956442a168a1c3985))
+
+- **api**: Conformance level per dataset store
+  ([`acfb61d`](https://github.com/cBioPortal/cell-explorer-py/commit/acfb61d923c9838ecbe0925eb7351d1ec22e9a8b))
+
+- **api**: Coverage rows list what blocks the next level
+  ([`d5ff0dd`](https://github.com/cBioPortal/cell-explorer-py/commit/d5ff0dd239dd202c9cd1d974604c2c55fd73524c))
+
+- **api**: Dataset field bindings replace facet_columns
+  ([`4c2d7d4`](https://github.com/cBioPortal/cell-explorer-py/commit/4c2d7d430fa3e553662f35b876410615a7cb23f8))
+
+- **api**: Dataset stores table with one active store per dataset
+  ([`1d32fbf`](https://github.com/cBioPortal/cell-explorer-py/commit/1d32fbf76cb6e6f17b653c7b0a2b7334e5167bd6))
+
+- **api**: Descriptor overrides per store and effective descriptors in responses
+  ([`d405d0d`](https://github.com/cBioPortal/cell-explorer-py/commit/d405d0d60e99c6d081073d756b4870bf1efedcdd))
+
+- **api**: Detect dataset descriptors from a store
+  ([`bd780b7`](https://github.com/cBioPortal/cell-explorer-py/commit/bd780b76e8c2ec54757289d8c3a0495732dd7569))
+
+- **api**: Drop datasets.facet_columns
+  ([`5477e44`](https://github.com/cBioPortal/cell-explorer-py/commit/5477e4434988b2ad3adcea183fd8615374f1391d))
+
+- **api**: Fields table; filters point at fields
+  ([`4761548`](https://github.com/cBioPortal/cell-explorer-py/commit/4761548c043ef417289b232c965ad614e97c5705))
+
+- **api**: Format logs with structlog, same JSON lines
+  ([`3c29451`](https://github.com/cBioPortal/cell-explorer-py/commit/3c29451ae92ec0c763e6b09d9ee636e8e8774e84))
+
+- **api**: Harvested metadata belongs to a store
+  ([`ff55c35`](https://github.com/cBioPortal/cell-explorer-py/commit/ff55c3589ab61bd1e9929908cc8daa093ba3a1bd))
+
+- **api**: JSON log lines with request context, written off the request path
+  ([`16a5513`](https://github.com/cBioPortal/cell-explorer-py/commit/16a55133ec4b63ba13e3924d4a7ca4aed8935b40))
+
+- **api**: Load ontology terms and their ancestors on demand
+  ([`3f0851a`](https://github.com/cBioPortal/cell-explorer-py/commit/3f0851ad21e5fe465a49075b1ced38203997482a))
+
+- **api**: Log chat turns, dataset open and harvest results, startup summary
+  ([`5ef9a97`](https://github.com/cBioPortal/cell-explorer-py/commit/5ef9a97e3def156847bf52cf699b6cb3dfac871e))
+
+- **api**: Log sources for file and Kubernetes pod logs
+  ([`9de77af`](https://github.com/cBioPortal/cell-explorer-py/commit/9de77af34e4e903fa8f8deee1c849a1237a58c5e))
+
+- **api**: Make reference builds the reference files from publisher releases
+  ([`2269198`](https://github.com/cBioPortal/cell-explorer-py/commit/22691981a34acc301412af106ccdf1fa7a68485c))
+
+- **api**: Map schema fields to their ontology, allowed terms and placeholders
+  ([`04c0517`](https://github.com/cBioPortal/cell-explorer-py/commit/04c05175cdc61c52dfbd0eae4900153896b39f4d))
+
+- **api**: Mapping coverage across datasets
+  ([`94e633f`](https://github.com/cBioPortal/cell-explorer-py/commit/94e633f3ac2a467fba164e6becb612e8d30654bf))
+
+- **api**: Per-field binding endpoint and admin bindings
+  ([`956f226`](https://github.com/cBioPortal/cell-explorer-py/commit/956f226a77b361b7bd260a30b4ab0b633f652513))
+
+- **api**: Primary or derived datasets with lineage
+  ([`fae47dc`](https://github.com/cBioPortal/cell-explorer-py/commit/fae47dc1c127cec92e154f00092a09e7f4c245fc))
+
+- **api**: Readable console logs in development (LOG_CONSOLE_FORMAT=text)
+  ([`33713b1`](https://github.com/cBioPortal/cell-explorer-py/commit/33713b159f35124b3252e6b44ffe64427e0f4f41))
+
+- **api**: Record descriptors per store at harvest
+  ([`fa92f9a`](https://github.com/cBioPortal/cell-explorer-py/commit/fa92f9a0a0145bf41dfbc529981b8bcf5f20dd25))
+
+- **api**: Record in-app origin and provider last-seen for roles
+  ([`f5f9e44`](https://github.com/cBioPortal/cell-explorer-py/commit/f5f9e443ed5aad77af97f3f08e0752fc2765e801))
+
+- **api**: Record the requested dataset on a 404
+  ([`32f2ff6`](https://github.com/cBioPortal/cell-explorer-py/commit/32f2ff6660f7f5f2d2d604048bcbf7c01cd268b5))
+
+- **api**: Record the share of gene ids found in the pinned GENCODE release
+  ([`bfccbdc`](https://github.com/cBioPortal/cell-explorer-py/commit/bfccbdc672fd34e24df2cf737dcd4bcb7fbae61c))
+
+- **api**: Reference pins with provenance; converter for publisher releases
+  ([`534ee12`](https://github.com/cBioPortal/cell-explorer-py/commit/534ee12333822cd8c9b67ab7b3dd3e45e28b8eb7))
+
+- **api**: Reference release, term and ancestor tables
+  ([`19fb568`](https://github.com/cBioPortal/cell-explorer-py/commit/19fb5685ef024d81aa06d301365584dc7674e5a7))
+
+- **api**: Reference sources with provenance and mapping counts
+  ([`d7b3b5a`](https://github.com/cBioPortal/cell-explorer-py/commit/d7b3b5a2ea064443aa196fc02baf9a2fa0135f10))
+
+- **api**: Request IDs and one access record per request
+  ([`98126f2`](https://github.com/cBioPortal/cell-explorer-py/commit/98126f299df5612c26207dc3559213daa912d5b8))
+
+- **api**: Resolve users with app-granted roles
+  ([`6f73791`](https://github.com/cBioPortal/cell-explorer-py/commit/6f73791fd9bfc905015db864c7b70beffd2b5e86))
+
+- **api**: Roles admin endpoints and user kind
+  ([`7951d51`](https://github.com/cBioPortal/cell-explorer-py/commit/7951d5135dff89ac93897a757dc8a6f45eb2942d))
+
+- **api**: Roles service with automatic registration
+  ([`65025dc`](https://github.com/cBioPortal/cell-explorer-py/commit/65025dc6efa97476cb500f1381c3a0eb3cd20c83))
+
+- **api**: Show provider roles in user list, issuer in user detail, admin reason source
+  ([`d64888e`](https://github.com/cBioPortal/cell-explorer-py/commit/d64888e6b1b7fbbc71bdba94e3875e606cb01d8e))
+
+- **api**: Stamp user, dataset and refusal reason on request logs
+  ([`e207b79`](https://github.com/cBioPortal/cell-explorer-py/commit/e207b7967229d3acaa82a7d25c0aad93d34edc35))
+
+- **api**: Stop log paging at pre-JSON lines; report how far a page searched
+  ([`5f55504`](https://github.com/cBioPortal/cell-explorer-py/commit/5f5550444549b80b2c944d0cf0dcce0b53e35d2d))
+
+- **api**: Users list, detail, audit and access report for admins
+  ([`86bf95d`](https://github.com/cBioPortal/cell-explorer-py/commit/86bf95de036d6b6cf02dd7d9747ebc720eb9ebae))
+
+- **api**: Users, user roles and user audit tables
+  ([`88507b1`](https://github.com/cBioPortal/cell-explorer-py/commit/88507b10914ecfed39c3f81b243df412f51e51f6))
+
+- **api**: Value-map drift in the store activation preflight
+  ([`262d32c`](https://github.com/cBioPortal/cell-explorer-py/commit/262d32c2f0ba3c7fefa2978b371a8aad8ef87894))
+
+- **api**: Vendor pinned ontology, OncoTree and GENCODE reference files
+  ([`7335415`](https://github.com/cBioPortal/cell-explorer-py/commit/73354157bc27db02b02e3fce926413545558136d))
+
+- **api**: Whole-ontology lookup and term detail for admins
+  ([`80871c0`](https://github.com/cBioPortal/cell-explorer-py/commit/80871c0ba2ae0f86ed4b5f82284d73620f7732ad))
+
+- **db**: Value map tables and one-active-release guard
+  ([`c56dc93`](https://github.com/cBioPortal/cell-explorer-py/commit/c56dc93e36c6d753295878b752dd26741ec0a723))
+
+- **harvest**: Record values, counts and id pairs for mapping
+  ([`6151d05`](https://github.com/cBioPortal/cell-explorer-py/commit/6151d0530e19b49208c866c868ab37470c292724))
+
+- **reference**: Tolerant term matching for suggestions and search
+  ([`23d1707`](https://github.com/cBioPortal/cell-explorer-py/commit/23d1707afd9cd1c3a6ec2814359924157c52dfb1))
+
+- **value-map**: Suggestion engine
+  ([`771dc0c`](https://github.com/cBioPortal/cell-explorer-py/commit/771dc0c8876bb2a42e309eacdc1a1b5407b4a7cd))
+
+- **value-map**: Undo and restore from history
+  ([`0549663`](https://github.com/cBioPortal/cell-explorer-py/commit/0549663212da4aa7949d6e11ae90e639ca04ce20))
+
+- **value-map**: Validated writes with history
+  ([`b51f580`](https://github.com/cBioPortal/cell-explorer-py/commit/b51f580650d25d986b89313a1aff3621da5aebe2))
+
+### Performance Improvements
+
+- **api**: Assess conformance for many stores in a fixed number of queries
+  ([`223f277`](https://github.com/cBioPortal/cell-explorer-py/commit/223f277bc065b2fae2953ea456088fd7d6944033))
+
+- **api**: Load lineage once for the admin dataset list
+  ([`d0744f4`](https://github.com/cBioPortal/cell-explorer-py/commit/d0744f4068d711757b6f1e18e543a7d9095de9e0))
+
+### Refactoring
+
+- **api**: Event log lines use structlog loggers
+  ([`efb195c`](https://github.com/cBioPortal/cell-explorer-py/commit/efb195c5917695ad3dcc57407c3b04ced33c69a6))
+
+- **api**: Guard the admin users router as a whole
+  ([`e49793c`](https://github.com/cBioPortal/cell-explorer-py/commit/e49793c2356c5826cb900ab01bc46acdf54c136b))
+
+- **api**: Log events with names and fields instead of sentences
+  ([`98813c1`](https://github.com/cBioPortal/cell-explorer-py/commit/98813c1f2d43d9cef2bab6f2584859f63d9bc35a))
+
+- **api**: Read dataset location from its active store
+  ([`9522fe5`](https://github.com/cBioPortal/cell-explorer-py/commit/9522fe553238c8b727da9dd611f09f97c0ebc6e9))
+
+- **api**: Structured field/reason for brand field warnings
+  ([`0ef4fdf`](https://github.com/cBioPortal/cell-explorer-py/commit/0ef4fdf85b6b22898149d3aaf4798b18ada40dec))
+
+### Testing
+
+- **api**: Bindings migration keeps edited filter fields
+  ([`c50d3bf`](https://github.com/cBioPortal/cell-explorer-py/commit/c50d3bf24e59003f318d942e723140d6394db998))
+
+- **api**: Build test datasets through a factory with an active store
+  ([`0ec2103`](https://github.com/cBioPortal/cell-explorer-py/commit/0ec2103f4293f37dff1e25b4e77b410b8372ce8b))
+
+- **api**: Copy a lineage row in the SQLite to Postgres copy test
+  ([`541e82d`](https://github.com/cBioPortal/cell-explorer-py/commit/541e82d7de378c97a5fe95dc84ba75c68343941d))
+
+- **api**: Drain the log queue before reading the access record
+  ([`f9b648e`](https://github.com/cBioPortal/cell-explorer-py/commit/f9b648e1820ea7676e614da3f905fb7936b2e9cf))
+
+- **api**: Include users tables in the postgres copy test
+  ([`7372136`](https://github.com/cBioPortal/cell-explorer-py/commit/7372136f34aaa6e4198e3e8b3725ef989de4f71a))
+
+- **api**: Users and request-log tests build datasets with an active store
+  ([`a3a9f6d`](https://github.com/cBioPortal/cell-explorer-py/commit/a3a9f6da2ba6f629755ac2ae190ece5ad56ff810))
+
+- **value-map**: Value map service on Postgres
+  ([`69c033b`](https://github.com/cBioPortal/cell-explorer-py/commit/69c033b8b809ec14bc730dd12090d17ea11a58b6))
+
+
 ## v0.16.1 (2026-12-11)
 
 ### Bug Fixes
