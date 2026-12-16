@@ -347,6 +347,19 @@ async def test_delete_active_store_409(app_with_datasource):
             f"/api/admin/datasets/tiny/stores/{active['id']}", headers=AUTH_HEADER
         )
     assert res.status_code == 409
+    assert res.json()["detail"] == "Cannot delete the live store"
+
+
+async def test_store_list_has_version_and_last_live_at(app_with_datasource):
+    app, ds = app_with_datasource
+    async with _client_with_dataset(app, ds) as client:
+        await _add_store(client, ds, "tiny_v2.zarr")
+        stores = (await client.get("/api/admin/datasets/tiny/stores", headers=AUTH_HEADER)).json()[
+            "stores"
+        ]
+    live, new = stores
+    assert live["version"] == 1 and live["last_live_at"] is not None
+    assert new["version"] == 2 and new["last_live_at"] is None
 
 
 async def test_delete_inactive_store(app_with_datasource):

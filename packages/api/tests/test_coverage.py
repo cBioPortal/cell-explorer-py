@@ -177,7 +177,7 @@ async def test_missing_lists_next_level(engine):
         return [(m["text"], m["tab"], m["field"]) for m in rows[slug]["missing"]]
 
     assert rows["m-nostore"]["level"] == "not_explorable"
-    assert missing("m-nostore") == [("No active store", "stores", None)]
+    assert missing("m-nostore") == [("No live store", "stores", None)]
     assert rows["m-unharvested"]["level"] == "not_explorable"
     assert missing("m-unharvested") == [("not harvested", "stores", None)]
     assert rows["m-explorable"]["level"] == "explorable"

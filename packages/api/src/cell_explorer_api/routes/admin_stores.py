@@ -95,7 +95,9 @@ class StoreResponse(BaseModel):
     datasource_id: str
     path: str
     label: str | None
+    version: int
     is_active: bool
+    last_live_at: datetime | None  # None = never live
     created_at: datetime
     metadata: DatasetMetadataAdminResponse | None
     explorable_problems: list[str]
@@ -169,7 +171,9 @@ def _store_response(
         datasource_id=str(store.datasource_id),
         path=store.path,
         label=store.label,
+        version=store.version,
         is_active=store.is_active,
+        last_live_at=store.last_live_at,
         created_at=store.created_at,
         metadata=_metadata_response(metadata, column_tags(resolved, fields)),
         explorable_problems=explorable_problems(metadata),
@@ -418,7 +422,7 @@ async def delete_store(
     dataset = await _dataset_or_404(db, slug)
     store = await store_of(db, dataset, store_id)
     if store.is_active:
-        raise HTTPException(status_code=409, detail="Cannot delete the active store")
+        raise HTTPException(status_code=409, detail="Cannot delete the live store")
     metadata = await _metadata(db, store.id)
     if metadata is not None:
         await db.delete(metadata)
