@@ -133,16 +133,17 @@ def store_change_warnings(
     after = _field_sources(candidate, candidate_bindings, fields)
     for field in fields:
         old, new = before.get(field.key), after.get(field.key)
-        if old is None or old[0] != "column" or old == new:
+        if old is None or old == new:
             continue
+        was = old[1] if old[0] == "column" else f"the constant '{old[1]}'"
         if new is None:
-            warnings.append(f"{field.label} would lose its column")
-        elif new[0] == "constant":
             warnings.append(
-                f"{field.label} would switch from {old[1]} to the constant '{new[1]}'"
+                f"{field.label} would lose its "
+                + ("column" if old[0] == "column" else f"constant '{old[1]}'")
             )
         else:
-            warnings.append(f"{field.label} would switch from {old[1]} to {new[1]}")
+            now = new[1] if new[0] == "column" else f"the constant '{new[1]}'"
+            warnings.append(f"{field.label} would switch from {was} to {now}")
 
     candidate_columns = set(candidate.obs_columns or [])
     missing = [c for c in active.obs_columns or [] if c not in candidate_columns]

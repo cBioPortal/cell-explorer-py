@@ -271,3 +271,30 @@ def test_switch_to_a_constant():
         {"organism": ("org", None)}, {"organism": (None, "Homo sapiens")}, FIELDS,
     )
     assert warnings == ["Organism would switch from org to the constant 'Homo sapiens'"]
+
+
+def _switch(old_link, new_link, cols=None):
+    cols = cols or {"org": _cat(), "organism": _cat()}
+    return store_change_warnings(
+        _store_meta(cols), _store_meta(cols),
+        {"organism": old_link}, {"organism": new_link}, FIELDS,
+    )
+
+
+def test_switch_constant_to_column():
+    assert _switch((None, "Homo sapiens"), ("org", None)) == [
+        "Organism would switch from the constant 'Homo sapiens' to org"]
+
+
+def test_switch_constant_to_a_different_constant():
+    assert _switch((None, "Homo sapiens"), (None, "Mus musculus")) == [
+        "Organism would switch from the constant 'Homo sapiens' to the constant 'Mus musculus'"]
+
+
+def test_switch_constant_to_nothing():
+    assert _switch((None, "Homo sapiens"), (None, None), cols={"donor": _cat()}) == [
+        "Organism would lose its constant 'Homo sapiens'"]
+
+
+def test_same_constant_is_silent():
+    assert _switch((None, "Homo sapiens"), (None, "Homo sapiens")) == []
