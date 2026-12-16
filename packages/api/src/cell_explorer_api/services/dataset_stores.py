@@ -2,6 +2,7 @@
 
 import uuid
 
+from fastapi import HTTPException
 from sqlalchemy import and_
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
@@ -93,6 +94,21 @@ async def get_active_store(db: AsyncSession, dataset_id: uuid.UUID) -> DatasetSt
             )
         )
     ).one()
+
+
+async def store_of(
+    db: AsyncSession, dataset: Dataset, store_id: uuid.UUID | None
+) -> DatasetStore:
+    """The dataset's store `store_id`, or its active store when None.
+
+    A store id that is not one of this dataset's stores is a 404.
+    """
+    if store_id is None:
+        return await get_active_store(db, dataset.id)
+    store = await db.get(DatasetStore, store_id)
+    if store is None or store.dataset_id != dataset.id:
+        raise HTTPException(status_code=404, detail="Store not found")
+    return store
 
 
 async def activate_store(db: AsyncSession, dataset: Dataset, store: DatasetStore) -> None:

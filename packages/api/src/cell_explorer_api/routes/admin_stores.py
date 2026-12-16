@@ -1,4 +1,5 @@
-"""Admin endpoints for a dataset's stores: add, refresh, preflight, activate, delete."""
+"""Admin endpoints for a dataset's stores: add, refresh, set the default view, preflight,
+activate, delete."""
 
 import uuid
 from dataclasses import dataclass
@@ -28,12 +29,15 @@ from cell_explorer_api.routes.admin import (
     _dataset_to_admin_response,
     _metadata_response,
 )
+from cell_explorer_api.routes.admin_bindings import FieldBindingResponse, binding_response
 from cell_explorer_api.services.dataset_stores import (
     StoreConflict,
     activate_store,
     add_store,
     get_active_store,
+    store_of,
 )
+from cell_explorer_api.services.default_view import DefaultViewError, validate_default_view
 from cell_explorer_api.services.descriptors import (
     DESCRIPTOR_NAMES,
     Descriptors,
@@ -45,7 +49,9 @@ from cell_explorer_api.services.fields import (
     FieldDef,
     column_tags,
     load_bindings,
+    load_bindings_for_stores,
     load_fields,
+    load_store_bindings,
     resolve_for_dataset,
 )
 from cell_explorer_api.services.metadata_harvest import harvest_and_store, suggest_on_activation
@@ -82,6 +88,10 @@ class DescriptorValue(BaseModel):
     value: Any
 
 
+class StoreUpdate(BaseModel):
+    default_view: dict | None
+
+
 class StoreResponse(BaseModel):
     id: str
     datasource_id: str
@@ -92,6 +102,8 @@ class StoreResponse(BaseModel):
     metadata: DatasetMetadataAdminResponse | None
     explorable_problems: list[str]
     descriptors: StoreDescriptors | None
+    bindings: list[FieldBindingResponse]  # this store's links, against its own columns
+    default_view: dict | None
 
 
 class StoreListResponse(BaseModel):
@@ -118,19 +130,6 @@ async def _dataset_or_404(db: AsyncSession, slug: str) -> Dataset:
     if dataset is None:
         raise HTTPException(status_code=404, detail="Dataset not found")
     return dataset
-
-
-async def _store_or_404(db: AsyncSession, dataset: Dataset, store_id: uuid.UUID) -> DatasetStore:
-    store = (
-        await db.exec(
-            select(DatasetStore).where(
-                DatasetStore.id == store_id, DatasetStore.dataset_id == dataset.id
-            )
-        )
-    ).first()
-    if store is None:
-        raise HTTPException(status_code=404, detail="Store not found")
-    return store
 
 
 async def _datasource(db: AsyncSession, store: DatasetStore) -> Datasource:
@@ -170,16 +169,15 @@ class _Bindings:
     async def load(cls, db: AsyncSession, dataset: Dataset) -> "_Bindings":
         return cls(await load_fields(db), await load_bindings(db, dataset.id))
 
-    def tags(self, metadata: DatasetStoreMetadata | None) -> dict[str, str]:
-        """Column -> filter key, resolved against this store's columns."""
-        return column_tags(resolve_for_dataset(metadata, self.bindings, self.fields), self.fields)
-
 
 def _store_response(
     store: DatasetStore,
     metadata: DatasetStoreMetadata | None,
-    bindings: _Bindings,
+    fields: tuple[FieldDef, ...],
+    bindings: Bindings,
 ) -> StoreResponse:
+    """`bindings` are `store`'s own rows, resolved against its own columns."""
+    resolved = resolve_for_dataset(metadata, bindings, fields)
     return StoreResponse(
         id=str(store.id),
         datasource_id=str(store.datasource_id),
@@ -187,9 +185,19 @@ def _store_response(
         label=store.label,
         is_active=store.is_active,
         created_at=store.created_at,
-        metadata=_metadata_response(metadata, bindings.tags(metadata)),
+        metadata=_metadata_response(metadata, column_tags(resolved, fields)),
         explorable_problems=explorable_problems(metadata),
         descriptors=_store_descriptors(store, metadata),
+        bindings=[binding_response(r) for r in resolved.values()],
+        default_view=store.default_view,
+    )
+
+
+async def _load_store_response(
+    db: AsyncSession, store: DatasetStore, metadata: DatasetStoreMetadata | None
+) -> StoreResponse:
+    return _store_response(
+        store, metadata, await load_fields(db), await load_store_bindings(db, store.id)
     )
 
 
@@ -203,9 +211,12 @@ async def list_stores(slug: str, db: AsyncSession = Depends(get_db)) -> StoreLis
             .order_by(DatasetStore.is_active.desc(), DatasetStore.created_at.desc())
         )
     ).all()
-    bindings = await _Bindings.load(db, dataset)
+    fields = await load_fields(db)
+    bindings = await load_bindings_for_stores(db, [s.id for s in stores])
     return StoreListResponse(
-        stores=[_store_response(s, await _metadata(db, s.id), bindings) for s in stores]
+        stores=[
+            _store_response(s, await _metadata(db, s.id), fields, bindings[s.id]) for s in stores
+        ]
     )
 
 
@@ -247,7 +258,7 @@ async def create_store(
     await db.refresh(dataset)
     await db.refresh(store)
     await db.refresh(metadata)
-    return _store_response(store, metadata, await _Bindings.load(db, dataset))
+    return await _load_store_response(db, store, metadata)
 
 
 @router.post("/{store_id}/refresh")
@@ -255,13 +266,34 @@ async def refresh_store(
     slug: str, store_id: uuid.UUID, db: AsyncSession = Depends(get_db)
 ) -> StoreResponse:
     dataset = await _dataset_or_404(db, slug)
-    store = await _store_or_404(db, dataset, store_id)
+    store = await store_of(db, dataset, store_id)
     metadata = await harvest_and_store(db, dataset, store, await _datasource(db, store))
     await db.commit()
     await db.refresh(dataset)
     await db.refresh(store)
     await db.refresh(metadata)
-    return _store_response(store, metadata, await _Bindings.load(db, dataset))
+    return await _load_store_response(db, store, metadata)
+
+
+@router.put("/{store_id}")
+async def update_store(
+    slug: str, store_id: uuid.UUID, payload: StoreUpdate, db: AsyncSession = Depends(get_db)
+) -> StoreResponse:
+    """Set this store's default view (None clears it)."""
+    dataset = await _dataset_or_404(db, slug)
+    store = await store_of(db, dataset, store_id)
+    view = payload.default_view
+    if view is not None:
+        try:
+            view = validate_default_view(view)
+        except DefaultViewError as exc:
+            raise HTTPException(status_code=422, detail=f"invalid default_view: {exc}")
+    if view != store.default_view:
+        store.default_view = view
+        dataset.updated_at = utcnow()
+        await db.commit()
+        await db.refresh(store)
+    return await _load_store_response(db, store, await _metadata(db, store.id))
 
 
 async def _set_overrides(
@@ -274,8 +306,7 @@ async def _set_overrides(
         await db.commit()
         await db.refresh(dataset)
         await db.refresh(store)
-    metadata = await _metadata(db, store.id)
-    return _store_response(store, metadata, await _Bindings.load(db, dataset))
+    return await _load_store_response(db, store, await _metadata(db, store.id))
 
 
 def _known_descriptor(name: str) -> None:
@@ -293,7 +324,7 @@ async def put_descriptor(
 ) -> StoreResponse:
     _known_descriptor(name)
     dataset = await _dataset_or_404(db, slug)
-    store = await _store_or_404(db, dataset, store_id)
+    store = await store_of(db, dataset, store_id)
     metadata = await _metadata(db, store.id)
     try:
         value = validate_override(
@@ -312,7 +343,7 @@ async def delete_descriptor(
 ) -> StoreResponse:
     _known_descriptor(name)
     dataset = await _dataset_or_404(db, slug)
-    store = await _store_or_404(db, dataset, store_id)
+    store = await store_of(db, dataset, store_id)
     overrides = {k: v for k, v in (store.descriptor_overrides or {}).items() if k != name}
     return await _set_overrides(db, dataset, store, overrides)
 
@@ -342,7 +373,7 @@ async def preflight_store(
     slug: str, store_id: uuid.UUID, db: AsyncSession = Depends(get_db)
 ) -> PreflightResponse:
     dataset = await _dataset_or_404(db, slug)
-    store = await _store_or_404(db, dataset, store_id)
+    store = await store_of(db, dataset, store_id)
     metadata = await _metadata(db, store.id)
     gene_names = None
     if (store.default_view or {}).get("gene"):
@@ -364,7 +395,7 @@ async def activate(
     slug: str, store_id: uuid.UUID, db: AsyncSession = Depends(get_db)
 ) -> DatasetAdminResponse:
     dataset = await _dataset_or_404(db, slug)
-    store = await _store_or_404(db, dataset, store_id)
+    store = await store_of(db, dataset, store_id)
     metadata = await _metadata(db, store.id)
     if not store.is_active:
         problems = explorable_problems(metadata)
@@ -392,7 +423,7 @@ async def delete_store(
     slug: str, store_id: uuid.UUID, db: AsyncSession = Depends(get_db)
 ) -> Response:
     dataset = await _dataset_or_404(db, slug)
-    store = await _store_or_404(db, dataset, store_id)
+    store = await store_of(db, dataset, store_id)
     if store.is_active:
         raise HTTPException(status_code=409, detail="Cannot delete the active store")
     metadata = await _metadata(db, store.id)

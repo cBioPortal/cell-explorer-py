@@ -43,8 +43,8 @@ from cell_explorer_api.services.fields import (
     FieldDef,
     column_tags,
     load_all_bindings,
-    load_bindings,
     load_fields,
+    load_store_bindings,
     resolve_for_dataset,
 )
 from cell_explorer_api.services.metadata_harvest import harvest_and_store, suggest_on_activation
@@ -289,11 +289,11 @@ async def _dataset_to_admin_response(
     bindings: Bindings | None = None,
     derived_from: list[str] | None = None,
 ) -> DatasetAdminResponse:
-    """`fields`, `bindings` (the dataset's rows) and `derived_from` are loaded when not given."""
+    """`fields`, `bindings` (`store`'s rows) and `derived_from` are loaded when not given."""
     if fields is None:
         fields = await load_fields(db)
     if bindings is None:
-        bindings = await load_bindings(db, dataset.id)
+        bindings = await load_store_bindings(db, store.id)
     if derived_from is None:
         derived_from = (await load_lineage(db, [dataset.id])).get(dataset.id, [])
     resolved = resolve_for_dataset(metadata, bindings, fields)
