@@ -10,6 +10,8 @@ from pathlib import Path
 
 import pytest
 
+from cell_explorer_api.db.models import Dataset, DatasetFieldBinding
+
 API_ROOT = Path(__file__).resolve().parents[1]
 BEFORE = "b9d2f6a8c4e1"
 VIEW = {"category": "cell_type"}
@@ -67,10 +69,6 @@ def migrated(tmp_path):
     return db, url, ids, stores
 
 
-def _columns(conn, table):
-    return {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
-
-
 def test_rows_move_to_every_store(migrated):
     db, _, _, stores = migrated
     conn = sqlite3.connect(db)
@@ -90,13 +88,39 @@ def test_default_view_moves_to_every_store(migrated):
     views = dict(conn.execute("SELECT id, default_view FROM dataset_stores").fetchall())
     assert {s: json.loads(views[s]) for s in stores["A"]} == {s: VIEW for s in stores["A"]}
     assert views[stores["B"][0]] is None
-    assert "default_view" not in _columns(conn, "datasets")
-    assert "dataset_id" not in _columns(conn, "dataset_field_bindings")
     conn.close()
 
 
+def test_retired_columns_stay_one_release(migrated):
+    """The old pod still reads them during a rolling deploy; the app no longer models them."""
+    db, _, ids, stores = migrated
+    conn = sqlite3.connect(db)
+    old_view = conn.execute(
+        "SELECT default_view FROM datasets WHERE id = ?", (ids["A"],)).fetchone()[0]
+    nullable = {r[1]: not r[3] for r in conn.execute("PRAGMA table_info(dataset_field_bindings)")}
+    owners = dict(conn.execute("SELECT store_id, dataset_id FROM dataset_field_bindings"))
+    conn.close()
+    assert json.loads(old_view) == VIEW
+    assert nullable["dataset_id"]
+    # The original row keeps its dataset (the old pod's view of the live store); copies have none.
+    assert owners == {stores["A"][0]: ids["A"], stores["A"][1]: None, stores["A"][2]: None}
+    assert "default_view" not in Dataset.__table__.c
+    assert "dataset_id" not in DatasetFieldBinding.__table__.c
+
+
 def test_downgrade_keeps_the_live_store(migrated):
-    db, url, ids, _ = migrated
+    db, url, ids, stores = migrated
+    # Edits made after the upgrade: a row the new app wrote (no dataset_id), a changed view.
+    conn = sqlite3.connect(db)
+    conn.execute(
+        "INSERT INTO dataset_field_bindings (id, store_id, field_key, source_column, constant) "
+        "VALUES (?, ?, 'tissue', NULL, 'lung')",
+        (uuid.uuid4().hex, stores["B"][0]),
+    )
+    conn.execute("UPDATE dataset_stores SET default_view = ? WHERE id = ?",
+                 (json.dumps({"pointSize": 3}), stores["B"][0]))
+    conn.commit()
+    conn.close()
     _alembic(url, BEFORE, command="downgrade")
     conn = sqlite3.connect(db)
     rows = conn.execute(
@@ -104,6 +128,8 @@ def test_downgrade_keeps_the_live_store(migrated):
     ).fetchall()
     views = dict(conn.execute("SELECT id, default_view FROM datasets").fetchall())
     conn.close()
-    assert rows == [(ids["A"], "cell_type", "ct", None)]
+    assert sorted(rows) == sorted([
+        (ids["A"], "cell_type", "ct", None), (ids["B"], "tissue", None, "lung"),
+    ])
     assert json.loads(views[ids["A"]]) == VIEW
-    assert views[ids["B"]] is None
+    assert json.loads(views[ids["B"]]) == {"pointSize": 3}
