@@ -9045,9 +9045,25 @@
             ],
             "title": "Label"
           },
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          },
           "is_active": {
             "type": "boolean",
             "title": "Is Active"
+          },
+          "last_live_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Live At"
           },
           "created_at": {
             "type": "string",
@@ -9107,7 +9123,9 @@
           "datasource_id",
           "path",
           "label",
+          "version",
           "is_active",
+          "last_live_at",
           "created_at",
           "metadata",
           "explorable_problems",
