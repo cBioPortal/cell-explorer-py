@@ -26,6 +26,20 @@ class AtomicTable:
     n_cells: np.ndarray        # (n_strata,) int32
 
 
+MISSING_LABEL = "(missing)"
+
+
+def _missing_label(categories: np.ndarray) -> str:
+    """Label for missing values that no real category of the axis already uses."""
+    taken = {str(c) for c in categories}
+    label = MISSING_LABEL
+    suffix = 2
+    while label in taken:
+        label = f"(missing {suffix})"
+        suffix += 1
+    return label
+
+
 def compute_strata_mapping(
     root: zarr.Group,
     axis_names: list[str],
@@ -33,7 +47,8 @@ def compute_strata_mapping(
     """Identify atomic strata from obs categoricals.
 
     Returns:
-        stratum_keys: (n_strata, n_axes) string array — one row per populated stratum
+        stratum_keys: (n_strata, n_axes) string array — one row per populated stratum.
+            Cells with a missing value on an axis are labelled MISSING_LABEL.
         cell_to_stratum: (n_obs,) int32 — each cell's stratum id
         n_cells: (n_strata,) int32 — cell count per stratum
     """
@@ -53,10 +68,15 @@ def compute_strata_mapping(
 
     # Materialize stratum_keys as a (n_strata, n_axes) string array using each
     # axis's category list.
+    # Missing values have code -1; numpy would read that as the last category,
+    # so they get their own label instead.
     stratum_keys = np.empty((n_strata, len(axis_names)), dtype=object)
     for axis_idx, col in enumerate(columns):
-        categories = np.asarray(col.categories)
-        stratum_keys[:, axis_idx] = categories[unique_codes[:, axis_idx]]
+        categories = np.asarray(col.categories, dtype=object)
+        codes = unique_codes[:, axis_idx]
+        present = codes >= 0
+        stratum_keys[present, axis_idx] = categories[codes[present]]
+        stratum_keys[~present, axis_idx] = _missing_label(categories)
     # Convert object dtype to fixed-width unicode sized to the longest value
     # so labels like "fallopian tube secretory epithelial cell" are preserved.
     max_len = max((len(str(s)) for s in stratum_keys.ravel()), default=1)
