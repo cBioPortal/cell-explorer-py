@@ -72,6 +72,12 @@ ORGANISM_LABELS: dict[str, str] = {
     "NCBITaxon:10090": "Mus musculus",
 }
 
+# Common names, so a term search for "human" or "mouse" finds the organism.
+ORGANISM_SYNONYMS: dict[str, tuple[str, ...]] = {
+    "NCBITaxon:9606": ("human",),
+    "NCBITaxon:10090": ("mouse",),
+}
+
 
 def field_reference(field: str) -> FieldReference | None:
     """Registry entry for a schema field; None for ``is_primary`` and custom fields."""

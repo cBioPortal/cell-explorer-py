@@ -76,3 +76,9 @@ def create_admin_reference_router() -> APIRouter:
     """Import and return the admin reference-data router."""
     from cell_explorer_api.routes.admin_reference import router as admin_reference_router
     return admin_reference_router
+
+
+def create_admin_ontology_router() -> APIRouter:
+    """Import and return the admin ontology (term search) router."""
+    from cell_explorer_api.routes.admin_ontology import router as admin_ontology_router
+    return admin_ontology_router

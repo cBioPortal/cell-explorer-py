@@ -7,7 +7,12 @@ from dataclasses import dataclass
 from functools import cache
 from threading import Lock
 
-from cell_explorer_api.reference.fields import ORGANISM_LABELS, field_reference
+from cell_explorer_api.reference.fields import (
+    FIELD_REFERENCES,
+    ORGANISM_LABELS,
+    ORGANISM_SYNONYMS,
+    field_reference,
+)
 from cell_explorer_api.reference.files import read_ontology
 from cell_explorer_api.reference.matching import normalise
 
@@ -59,7 +64,7 @@ def _field_index(field: str) -> tuple[SearchEntry, ...]:
         return ()
     if not ref.ontologies:
         return tuple(
-            SearchEntry(tid, label, (), "NCBITaxon")
+            SearchEntry(tid, label, ORGANISM_SYNONYMS.get(tid, ()), "NCBITaxon")
             for tid, label in ORGANISM_LABELS.items()
             if not ref.only or tid in ref.only
         )
@@ -148,18 +153,40 @@ def _rank(p: _Prepared, q: str, tq: str) -> tuple[int, str | None] | None:
     return None
 
 
-def search_terms(field: str, q: str, limit: int = 20) -> list[SearchHit]:
-    nq = _norm(q)
-    if not nq:
-        return []
-    tq = normalise(q)
+def _scored(field: str, nq: str, tq: str) -> list[tuple]:
+    """(rank, label length, term id, matched synonym, entry) for each hit of one field."""
     scored = []
     for p in _prepared(field):
         r = _rank(p, nq, tq)
         if r is not None:
             scored.append((r[0], len(p.entry.label), p.entry.term_id, r[1], p.entry))
+    return scored
+
+
+def _hits(scored: list[tuple], limit: int) -> list[SearchHit]:
     scored.sort(key=lambda s: s[:3])
     return [
         SearchHit(e.term_id, e.label, e.synonyms, e.ontology, matched)
         for _, _, _, matched, e in scored[:limit]
     ]
+
+
+def search_terms(field: str, q: str, limit: int = 20) -> list[SearchHit]:
+    nq = _norm(q)
+    if not nq:
+        return []
+    return _hits(_scored(field, nq, normalise(q)), limit)
+
+
+def search_any_terms(q: str, limit: int = 20) -> list[SearchHit]:
+    """Every field's allowed terms (organisms included), one hit per term id at its best rank."""
+    nq = _norm(q)
+    if not nq:
+        return []
+    tq = normalise(q)
+    best: dict[str, tuple] = {}
+    for field in FIELD_REFERENCES:
+        for s in _scored(field, nq, tq):
+            if s[2] not in best or s[:3] < best[s[2]][:3]:
+                best[s[2]] = s
+    return _hits(list(best.values()), limit)

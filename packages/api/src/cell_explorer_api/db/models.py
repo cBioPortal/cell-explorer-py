@@ -135,11 +135,28 @@ class Dataset(SQLModel, table=True):
     anonymous_chat: bool = SQLField(default=False)
     # MCP clients may read this dataset when it is private (roles still apply).
     mcp_enabled: bool = SQLField(default=False)
+    # "primary" or "derived"; a derived dataset names its parents in dataset_lineage.
+    primary_status: str = SQLField(
+        default="primary", sa_column_kwargs={"server_default": "primary"}
+    )
     created_at: datetime = SQLField(default_factory=utcnow)
     updated_at: datetime = SQLField(default_factory=utcnow)
 
     datasource: Datasource | None = Relationship(back_populates="datasets")
     collection: Collection | None = Relationship(back_populates="datasets")
+
+
+class DatasetLineage(SQLModel, table=True):
+    """A derived dataset's parent: `dataset_id` was derived from `derived_from_dataset_id`."""
+
+    __tablename__ = "dataset_lineage"
+
+    dataset_id: uuid.UUID = SQLField(
+        foreign_key="datasets.id", primary_key=True, ondelete="CASCADE"
+    )
+    derived_from_dataset_id: uuid.UUID = SQLField(
+        foreign_key="datasets.id", primary_key=True, ondelete="CASCADE"
+    )
 
 
 class DatasetStoreMetadata(SQLModel, table=True):

@@ -1,6 +1,9 @@
 """Test data builders shared across the suite."""
 
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
+
+from sqlalchemy import event
 
 from cell_explorer_api.db.models import (
     Dataset,
@@ -58,3 +61,18 @@ async def seed_reference_releases(session) -> None:
             kind=ref.kind, name=ref.name, organism=ref.organism, version=ref.version, active=True,
         ))
     await session.flush()
+
+
+@contextmanager
+def count_queries(engine) -> Iterator[dict[str, int]]:
+    """Count the statements `engine` sends while the block runs: `counter["n"]`."""
+    counter = {"n": 0}
+
+    def _count(*_):
+        counter["n"] += 1
+
+    event.listen(engine.sync_engine, "before_cursor_execute", _count)
+    try:
+        yield counter
+    finally:
+        event.remove(engine.sync_engine, "before_cursor_execute", _count)

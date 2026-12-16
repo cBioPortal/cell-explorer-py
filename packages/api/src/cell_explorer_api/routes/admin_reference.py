@@ -1,4 +1,4 @@
-"""Admin reference data: term search for a schema field and the loaded releases."""
+"""Admin reference data: term search (one field or every field) and the loaded releases."""
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
@@ -9,7 +9,7 @@ from cell_explorer_api.auth.admin import require_admin
 from cell_explorer_api.db import get_db
 from cell_explorer_api.db.models import ReferenceRelease
 from cell_explorer_api.reference.fields import FIELD_REFERENCES, field_reference
-from cell_explorer_api.reference.search import search_terms
+from cell_explorer_api.reference.search import search_any_terms, search_terms
 
 router = APIRouter(prefix="/admin", tags=["admin"], dependencies=[Depends(require_admin)])
 
@@ -22,7 +22,7 @@ class TermResult(BaseModel):
 
 
 class TermSearchResponse(BaseModel):
-    field: str
+    field: str | None  # None: every field's terms
     results: list[TermResult]
 
 
@@ -50,15 +50,15 @@ class ReferenceResponse(BaseModel):
 
 @router.get("/terms", response_model=TermSearchResponse)
 def search_field_terms(
-    field: str,
     q: str,
+    field: str | None = None,
     limit: int = Query(20, ge=1, le=50),
 ) -> TermSearchResponse:
-    if field_reference(field) is None:
+    if field is not None and field_reference(field) is None:
         raise HTTPException(status_code=404, detail=f"Field '{field}' has no ontology")
     if len(q.strip()) < 2:
         raise HTTPException(status_code=422, detail="Query must be at least 2 characters")
-    hits = search_terms(field, q, limit)
+    hits = search_terms(field, q, limit) if field is not None else search_any_terms(q, limit)
     return TermSearchResponse(
         field=field,
         results=[

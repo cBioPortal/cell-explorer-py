@@ -22,11 +22,13 @@ from cell_explorer_api.auth.admin import AdminActor, require_admin
 from cell_explorer_api.db import get_db
 from cell_explorer_api.db.models import (
     Dataset,
+    DatasetStore,
     DatasetStoreMetadata,
     DatasetValueMap,
     DatasetValueMapHistory,
 )
 from cell_explorer_api.reference.terms import ReleaseMismatchError, UnknownTermError
+from cell_explorer_api.services.conformance import Conformance, conformance
 from cell_explorer_api.services.dataset_stores import get_active_store
 from cell_explorer_api.services.fields import (
     FieldDef,
@@ -338,3 +340,21 @@ async def restore(
     applied = await _batch_size(db, batch_id)
     await db.commit()
     return BatchResponse(batch_id=batch_id, applied=applied, skipped=_skipped(skipped))
+
+
+@router.get("/datasets/{slug}/conformance", response_model=Conformance)
+async def get_conformance(
+    slug: str, store: uuid.UUID | None = Query(default=None),
+    db: AsyncSession = Depends(get_db),
+) -> Conformance:
+    dataset = await _dataset(db, slug)
+    if store is None:
+        chosen = await get_active_store(db, dataset.id)
+    else:
+        chosen = await db.get(DatasetStore, store)
+        if chosen is None or chosen.dataset_id != dataset.id:
+            raise HTTPException(status_code=404, detail="Store not found")
+    metadata = await db.get(DatasetStoreMetadata, chosen.id)
+    fields = await load_fields(db)
+    bindings = await load_bindings(db, dataset.id)
+    return await conformance(db, dataset, chosen, metadata, fields, bindings)
