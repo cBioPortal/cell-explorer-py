@@ -33,7 +33,7 @@ from cell_explorer_api.services.fields import (
 )
 from cell_explorer_api.services.metadata_harvest import open_store_zarr, pair_field_ids
 from cell_explorer_api.services.value_map.store import (
-    Change, InvalidTarget, apply_changes, has_terms, term_label,
+    CONSTANT_ACTION, Change, InvalidTarget, apply_changes, has_terms, term_label,
 )
 from cell_explorer_api.services.value_map.view import (
     ConstantKey, constant_keys, load_constant_terms, still_recorded,
@@ -199,9 +199,9 @@ async def set_binding(
             db.add(metadata)
 
     current = stored.get(key)
-    changes: list[tuple[str, Change]] = []
+    changes: list[Change] = []  # the map side, one batch with action CONSTANT_ACTION
     if body.state == "constant" and body.term is not None:
-        changes.append(("set", Change(key, new[1], body.term, "confirmed")))
+        changes.append(Change(key, new[1], body.term, "confirmed"))
     if new != current:
         row = (
             await db.exec(
@@ -226,7 +226,7 @@ async def set_binding(
         old = current[1] if current is not None else None
         if (old is not None and old != (new or (None, None))[1] and has_terms(key)
                 and not await still_recorded(db, dataset_id, fields, key, old)):
-            changes.append(("clear", Change(key, old, None, None)))
+            changes.append(Change(key, old, None, None))
     if changes:
         await _write_map(db, dataset_id, changes, actor.label)
     if new != current or changes:
@@ -241,15 +241,14 @@ async def set_binding(
         terms, dataset_id)
 
 
-async def _write_map(
-    db: AsyncSession, dataset_id: uuid.UUID, changes: list[tuple[str, Change]], actor: str,
-) -> None:
-    """The value-map side of a constant change, as one batch; the caller commits."""
-    batch_id = uuid.uuid4()
+async def _write_map(db: AsyncSession, dataset_id: uuid.UUID, changes: list[Change], actor: str) -> None:
+    """The value-map side of a constant change, as one batch; the caller commits.
+
+    Its own action, so undo and restore leave it to Field mapping (they cannot revert the binding).
+    """
     try:
         with catalog_errors():
-            for action, change in changes:
-                await apply_changes(db, dataset_id, [change], actor=actor, action=action, batch_id=batch_id)
+            await apply_changes(db, dataset_id, changes, actor=actor, action=CONSTANT_ACTION)
     except InvalidTarget as e:
         await db.rollback()
         raise _invalid(f"{e.target!r} is not allowed for {e.field_key}") from e

@@ -657,7 +657,7 @@ async def test_constant_term_sets_label_and_confirms(client):
     entry = (await _field(client, "organism"))["values"][0]["entry"]
     assert (entry["target"], entry["status"]) == ("NCBITaxon:9606", "confirmed")
     batches = (await client.get(f"{BASE}/history")).json()["batches"]
-    assert [(b["action"], b["count"]) for b in batches] == [("set", 1)]
+    assert [(b["action"], b["count"]) for b in batches] == [("constant", 1)]
 
 
 async def test_constant_on_term_field_needs_a_term(client):
@@ -732,6 +732,28 @@ async def test_is_primary_constant_true(client):
     res = await _constant(client, "is_primary", "true")
     assert res.json()["constant"] == "true"
     assert await _entries(client, "is_primary") == {"true": ("true", "confirmed")}
+
+
+async def test_undo_leaves_a_constant_pick_alone(client):
+    await _refresh(client, real_pairs=False)
+    await _constant(client, "organism", "NCBITaxon:9606")
+    await _constant(client, "organism", "NCBITaxon:10090")
+    batch = (await client.get(f"{BASE}/history")).json()["batches"][0]
+    assert batch["action"] == "constant"
+    res = await client.post(f"{BASE}/undo", json={"batch_id": batch["batch_id"]})
+    assert res.json()["applied"] == 0
+    assert {s["reason"] for s in res.json()["skipped"]} == {"set on Field mapping"}
+    assert await _entries(client, "organism") == {"Mus musculus": ("NCBITaxon:10090", "confirmed")}
+
+
+async def test_restore_keeps_a_constants_term(client):
+    await _refresh(client, real_pairs=False)
+    start = datetime.now(timezone.utc) - timedelta(seconds=1)
+    await _constant(client, "organism", "NCBITaxon:9606")
+    res = await client.post(f"{BASE}/restore", json={"at": start.isoformat(), "field": None})
+    assert res.json()["applied"] == 0
+    assert res.json()["skipped"] == [{"field": "organism", "value": "Homo sapiens", "reason": "set on Field mapping"}]
+    assert await _entries(client, "organism") == {"Homo sapiens": ("NCBITaxon:9606", "confirmed")}
 
 
 async def _admin_binding(client, field):

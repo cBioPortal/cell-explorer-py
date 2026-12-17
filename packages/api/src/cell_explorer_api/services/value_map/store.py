@@ -10,13 +10,20 @@ from typing import Literal
 from sqlmodel import col, delete, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-from cell_explorer_api.db.models import DatasetValueMap, DatasetValueMapHistory, utcnow
+from cell_explorer_api.db.models import (
+    DatasetFieldBinding, DatasetStore, DatasetValueMap, DatasetValueMapHistory, utcnow,
+)
 from cell_explorer_api.reference.fields import field_reference
 from cell_explorer_api.reference.search import allowed_term
 from cell_explorer_api.reference.terms import _dialect_insert, active_release, ensure_terms
 from cell_explorer_api.services.value_map.suggest import SOURCE_RANK, suggest
 
 _BOOLEANS = ("true", "false")
+
+# History action of the map side of a constant set on Field mapping. Undo and
+# restore leave such entries alone: reverting them would not revert the binding.
+CONSTANT_ACTION = "constant"
+ON_FIELD_MAPPING = "set on Field mapping"
 
 
 @dataclass(frozen=True)
@@ -224,6 +231,16 @@ async def _current_state(
     return {(e.field_key, e.source_value): (e.target, e.status) for e in rows}
 
 
+async def _constant_values(db: AsyncSession, dataset_id: uuid.UUID) -> set[tuple[str, str]]:
+    """(field, value) of every constant set on any version of the dataset."""
+    rows = (await db.exec(
+        select(DatasetFieldBinding.field_key, DatasetFieldBinding.constant)
+        .join(DatasetStore, col(DatasetStore.id) == DatasetFieldBinding.store_id)
+        .where(DatasetStore.dataset_id == dataset_id, col(DatasetFieldBinding.constant).is_not(None))
+    )).all()
+    return {(f, c) for f, c in rows}
+
+
 async def undo_batch(
     db: AsyncSession, dataset_id: uuid.UUID, batch_id: uuid.UUID, *, actor: str,
 ) -> tuple[uuid.UUID | None, list[Skipped]]:
@@ -242,6 +259,9 @@ async def undo_batch(
     wanted: list[Change] = []
     for row in rows:
         key = (row.field_key, row.source_value)
+        if row.action == CONSTANT_ACTION:
+            skipped.append(Skipped(row.field_key, row.source_value, ON_FIELD_MAPPING))
+            continue
         if current.get(key) != ((row.new_target, row.new_status) if row.new_target is not None else None):
             skipped.append(Skipped(row.field_key, row.source_value, "changed since"))
             continue
@@ -266,9 +286,14 @@ async def restore_as_of(
         (r.field_key, r.source_value): (r.new_target, r.new_status) if r.new_target is not None else None
         for r in rows}
     current = await _current_state(db, dataset_id, field_key)
-    wanted = [
-        Change(key[0], key[1], *(past.get(key) or (None, None)))
-        for key in sorted(past.keys() | current.keys())
-        if past.get(key) != current.get(key)]
+    constants = await _constant_values(db, dataset_id)
     skipped: list[Skipped] = []
+    wanted: list[Change] = []
+    for key in sorted(past.keys() | current.keys()):
+        if past.get(key) == current.get(key):
+            continue
+        if key in constants:
+            skipped.append(Skipped(key[0], key[1], ON_FIELD_MAPPING))
+            continue
+        wanted.append(Change(key[0], key[1], *(past.get(key) or (None, None))))
     return await _revert(db, dataset_id, wanted, skipped, actor=actor, action="restore"), skipped
