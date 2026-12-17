@@ -192,6 +192,37 @@ async def test_invalid_ids_fall_through_to_name_match(client):
     assert sources and "file_ids" not in sources
 
 
+async def test_saving_the_id_column_writes_nothing_before_reading_the_file(client, monkeypatch):
+    """SQLite holds its write lock from the first write to commit: no write may precede the network read."""
+    from sqlalchemy import event
+
+    from cell_explorer_api.routes import admin_bindings
+
+    await _refresh(client, real_pairs=False)
+    writes: list[str] = []
+    writes_before_read: list[list[str]] = []
+
+    def record(conn, cursor, statement, *args):
+        if statement.lstrip().upper().startswith(("INSERT", "UPDATE", "DELETE")):
+            writes.append(statement.split()[0])
+
+    real_open = admin_bindings.open_store_zarr
+
+    async def spy_open(*args, **kwargs):
+        writes_before_read.append(list(writes))
+        return await real_open(*args, **kwargs)
+
+    monkeypatch.setattr(admin_bindings, "open_store_zarr", spy_open)
+    event.listen(client.engine.sync_engine, "before_cursor_execute", record)
+    try:
+        res = await _set_id_column(client)
+    finally:
+        event.remove(client.engine.sync_engine, "before_cursor_execute", record)
+    assert res.status_code == 200, res.text
+    assert writes_before_read == [[]]
+    assert writes, "the setting is still written, after the read"
+
+
 async def test_unreadable_id_column_saves_nothing(client, monkeypatch):
     await _refresh(client, real_pairs=False)
 

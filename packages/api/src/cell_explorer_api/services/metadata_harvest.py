@@ -72,6 +72,9 @@ async def _add_counts(
         if entry is None:
             continue
         counts, pairs = await count_and_pair(zarr_store, column, id_column)
+        if id_column is not None and pairs is None:
+            # The IDs column is missing or unreadable in this version: keep the counts.
+            counts, _ = await count_and_pair(zarr_store, column, None)
         entry.update(counts=counts, id_pairs=pairs, id_column=id_column if pairs is not None else None)
     return replace(metadata, value_facts=facts)
 

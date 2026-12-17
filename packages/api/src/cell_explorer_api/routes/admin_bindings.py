@@ -198,7 +198,8 @@ async def set_id_column(
     field = next((f for f in fields if f.key == key), None)
     if field is None:
         raise HTTPException(status_code=404, detail=f"Field not found: {key}")
-    store_id = (await store_of(db, dataset, store)).id
+    chosen = await store_of(db, dataset, store)
+    store_id = chosen.id
     metadata = await _store_metadata(db, store_id)
     stored = await load_store_bindings(db, store_id)
     resolved = resolve_for_dataset(metadata, stored, fields)[key]
@@ -214,26 +215,28 @@ async def set_id_column(
             raise _invalid(f"{column} is not a categorical column in this version")
         if column == resolved.column:
             raise _invalid(f"{column} is the column {field.label} reads from")
-        if row is None:
-            row = DatasetFieldBinding(store_id=store_id, field_key=key, source_column=resolved.column)
-    if row is not None and row.id_column != column:
-        row.id_column = column
-        db.add(row)
-        if metadata is not None and row.source_column in (metadata.value_facts or {}):
-            # Read now, so Suggest can use the IDs without a refresh. Values not
-            # recorded yet are paired by the next refresh.
+    current = row.id_column if row is not None else None
+    if column != current:
+        source = row.source_column if row is not None else resolved.column
+        if metadata is not None and source in (metadata.value_facts or {}):
+            # Read now, so Suggest can use the IDs without a refresh; values not recorded
+            # yet are paired by the next refresh. Read before any write: SQLite holds its
+            # write lock from the first write until commit.
             try:
                 zarr_store = None
                 if column is not None:
-                    chosen = await db.get(DatasetStore, store_id)
                     datasource = await db.get(Datasource, chosen.datasource_id)
                     zarr_store = await open_store_zarr(dataset, chosen, datasource)
-                await pair_field_ids(metadata, zarr_store, row.source_column, column)
+                await pair_field_ids(metadata, zarr_store, source, column)
             except Exception as exc:
                 await db.rollback()
                 detail = str(exc) if isinstance(exc, ValueError) else f"Could not read {column}"
                 raise HTTPException(status_code=502, detail=detail) from exc
             db.add(metadata)
+        if row is None:
+            row = DatasetFieldBinding(store_id=store_id, field_key=key, source_column=resolved.column)
+        row.id_column = column
+        db.add(row)
         dataset.updated_at = utcnow()
         db.add(dataset)
         await db.commit()

@@ -229,3 +229,26 @@ async def test_draft_harvest_does_not_suggest(parts):
     await activate_store(session, dataset, draft)
     await suggest_on_activation(session, dataset, row)
     assert len(await maps()) > before
+
+
+async def test_a_missing_ids_column_keeps_the_counts(parts):
+    session, dataset, store, ds = parts
+    session.add(DatasetFieldBinding(store_id=store.id, field_key="cell_type",
+                                    source_column="cell_type", id_column="gone"))
+    await session.flush()
+    row = await harvest_and_store(session, dataset, store, ds)
+    ct = row.value_facts["cell_type"]
+    assert ct["counts"] == {"T": 40, "B": 40, "NK": 40}
+    assert (ct["id_pairs"], ct["id_column"]) == (None, None)
+
+
+async def test_harvest_pairs_with_the_admin_set_ids_column(parts):
+    session, dataset, store, ds = parts
+    session.add(DatasetFieldBinding(store_id=store.id, field_key="cell_type",
+                                    source_column="cell_type", id_column="cell_type_ontology_term_id"))
+    await session.flush()
+    row = await harvest_and_store(session, dataset, store, ds)
+    ct = row.value_facts["cell_type"]
+    assert ct["counts"] == {"T": 40, "B": 40, "NK": 40}
+    assert ct["id_column"] == "cell_type_ontology_term_id"
+    assert ct["id_pairs"] == {"T": ["CL:1"], "B": ["CL:2"], "NK": ["CL:3", "CL:4"]}
