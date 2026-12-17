@@ -2,9 +2,8 @@
 
 For every categorical obs column with at most MAP_VALUE_CAP categories we keep
 its category labels. Columns that feed a schema field also get per-label cell
-counts and, when an ontology-id twin column exists, the ids each label is
-paired with (one label may pair with several ids). `*_ontology_term_id`
-columns carry values too, since pairs are built from them.
+counts and, when an administrator has named an IDs column for that field, the
+ids each label is paired with (one label may pair with several ids).
 
 Counting reads the column's integer codes, never the labels, in blocks of at
 most _READ_TARGET codes aligned to the array's shards (or chunks), so a 15M-cell
@@ -24,34 +23,11 @@ log = structlog.get_logger(__name__)
 # Most codes read per request.
 _READ_TARGET = 4_000_000
 
-ID_SUFFIX = "_ontology_term_id"
-
 
 async def read_categories(zarr_store: ZarrStore, column: str) -> list[str]:
     """Read one column's category labels. Small: cardinality is already capped."""
     arr = await zarr_store.get_array(f"obs/{column}/categories")
     return [str(v) for v in await arr.getitem(slice(None))]
-
-
-# `is_primary` has no ontology; CELLxGENE's own flag column plays the id twin.
-PRIMARY_COLUMN = "is_primary_data"
-_BOOL_LABELS = ["False", "True"]
-
-
-def sibling_id_column(
-    column: str, obs_columns: set[str], canonical: str | None = None
-) -> str | None:
-    """The ontology-id twin of `column`: `<column>_ontology_term_id`, else the field's.
-
-    `canonical` is the canonical name of the schema field the column feeds;
-    for `is_primary` (canonical `is_primary_data`) the twin is that column.
-    """
-    for base in (column, canonical):
-        if base and f"{base}{ID_SUFFIX}" in obs_columns and f"{base}{ID_SUFFIX}" != column:
-            return f"{base}{ID_SUFFIX}"
-    if canonical == PRIMARY_COLUMN and column != PRIMARY_COLUMN and PRIMARY_COLUMN in obs_columns:
-        return PRIMARY_COLUMN
-    return None
 
 
 def _read_step(chunk: int, shard: int | None, target: int) -> int:
@@ -88,12 +64,11 @@ def _tally(
 
 
 async def count_and_pair(
-    zarr_store: ZarrStore, column: str, id_column: str | None, *, id_is_bool: bool = False,
+    zarr_store: ZarrStore, column: str, id_column: str | None,
 ) -> tuple[dict[str, int] | None, dict[str, list[str]] | None]:
     """Per-label cell counts and label -> sorted ids, or (None, None) on any failure.
 
     Code -1 (missing) is skipped. Pairs are None when there is no id column.
-    A bool id column (`id_is_bool`) pairs as "False"/"True".
     """
     try:
         labels = await read_categories(zarr_store, column)
@@ -102,12 +77,8 @@ async def count_and_pair(
         counts = np.zeros(len(labels), dtype=np.int64)
         id_arr = ids = None
         if id_column is not None:
-            if id_is_bool:
-                ids = _BOOL_LABELS
-                id_arr, id_step = await _read_codes(zarr_store, f"obs/{id_column}")
-            else:
-                ids = await read_categories(zarr_store, id_column)
-                id_arr, id_step = await _read_codes(zarr_store, f"obs/{id_column}/codes")
+            ids = await read_categories(zarr_store, id_column)
+            id_arr, id_step = await _read_codes(zarr_store, f"obs/{id_column}/codes")
             if int(id_arr.shape[0]) != n:
                 raise ValueError("id column length differs from column length")
             step = min(step, id_step)
@@ -131,26 +102,3 @@ async def count_and_pair(
     except Exception as exc:
         log.warning("harvest.value_counts_failed", column=column, error=str(exc))
         return None, None
-
-
-async def read_uns_facts(zarr_store: ZarrStore) -> dict[str, str | None]:
-    """`uns` scalars the mapping needs; None for each that is absent or unreadable."""
-    return {
-        "schema_version": await _uns_scalar(zarr_store, "schema_version"),
-        "organism_ontology_term_id": await _uns_scalar(zarr_store, "organism_ontology_term_id"),
-    }
-
-
-async def _uns_scalar(zarr_store: ZarrStore, key: str) -> str | None:
-    value = None
-    try:
-        value = await (await zarr_store.get_array(f"uns/{key}")).getitem(())
-    except Exception:
-        try:
-            value = dict((await zarr_store.get_group("uns")).attrs).get(key)
-        except Exception:
-            return None
-    if isinstance(value, bytes):
-        value = value.decode()
-    value = str(value).strip() if value is not None else ""
-    return value or None

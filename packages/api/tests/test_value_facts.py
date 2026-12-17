@@ -45,20 +45,17 @@ async def parts(zarr_server, seed_filters):
     await engine.dispose()
 
 
-async def test_records_values_counts_and_pairs(parts):
+async def test_records_values_and_counts(parts):
     session, dataset, store, ds = parts
     row = await harvest_and_store(session, dataset, store, ds)
     assert row.status == "ok"
     ct = row.value_facts["cell_type"]
     assert sorted(ct["values"]) == ["B", "NK", "T"]
     assert ct["counts"] == {"T": 40, "B": 40, "NK": 40}
-    assert ct["id_column"] == "cell_type_ontology_term_id"
-    assert {k: sorted(v) for k, v in ct["id_pairs"].items()} == {
-        "T": ["CL:1"], "B": ["CL:2"], "NK": ["CL:3", "CL:4"],
-    }
+    assert ct["id_column"] is None and ct["id_pairs"] is None, "no IDs column set: no pairs"
 
 
-async def test_id_column_has_values_but_is_not_a_pair_source(parts):
+async def test_an_ontology_id_column_is_an_ordinary_column(parts):
     session, dataset, store, ds = parts
     row = await harvest_and_store(session, dataset, store, ds)
     ids = row.value_facts["cell_type_ontology_term_id"]
@@ -75,21 +72,6 @@ async def test_big_column_has_values_only_in_value_facts(parts):
     assert len(big["values"]) == 300
     # not feeding a schema field: not counted
     assert big["counts"] is None and big["id_pairs"] is None and big["id_column"] is None
-
-
-async def test_uns_facts(parts):
-    session, dataset, store, ds = parts
-    row = await harvest_and_store(session, dataset, store, ds)
-    assert row.uns_facts == {
-        "schema_version": "5.2.0", "organism_ontology_term_id": "NCBITaxon:9606",
-    }
-
-
-async def test_uns_facts_absent_are_none(parts):
-    session, dataset, store, ds = parts
-    store.path = "chat_obs_v3.zarr"
-    row = await harvest_and_store(session, dataset, store, ds)
-    assert row.uns_facts == {"schema_version": None, "organism_ontology_term_id": None}
 
 
 async def test_missing_codes_leave_counts_none_and_status_ok(parts, zarr_fixtures, caplog):
@@ -122,7 +104,7 @@ async def test_no_count_columns_means_no_counts(parts):
     session, dataset, store, ds = parts
     outcome = await harvest_store_metadata(dataset, store, ds)
     assert outcome.metadata.value_facts["cell_type"]["counts"] is None
-    assert outcome.metadata.value_facts["cell_type"]["id_column"] == "cell_type_ontology_term_id"
+    assert outcome.metadata.value_facts["cell_type"]["id_column"] is None
 
 
 def test_read_step_is_whole_shards_or_chunks_never_over_target():
@@ -190,17 +172,18 @@ async def test_small_read_target_gives_the_same_counts_and_pairs(parts, monkeypa
     from cell_explorer_api.services import value_facts
 
     monkeypatch.setattr(value_facts, "_READ_TARGET", 50)  # the fixture's one chunk is 120 codes
-    session, dataset, store, ds = parts
-    row = await harvest_and_store(session, dataset, store, ds)
-    ct = row.value_facts["cell_type"]
-    assert ct["counts"] == {"T": 40, "B": 40, "NK": 40}
-    assert ct["id_pairs"] == {"T": ["CL:1"], "B": ["CL:2"], "NK": ["CL:3", "CL:4"]}
+    from zarr_access import ZarrStore
+
+    _, _, _, ds = parts
+    zarr_store = await ZarrStore.open(f"{ds.base_url}/value_facts_v3.zarr")
+    counts, pairs = await value_facts.count_and_pair(
+        zarr_store, "cell_type", "cell_type_ontology_term_id")
+    assert counts == {"T": 40, "B": 40, "NK": 40}
+    assert pairs == {"T": ["CL:1"], "B": ["CL:2"], "NK": ["CL:3", "CL:4"]}
 
 
 @pytest.mark.parametrize("path", ["primary_bool_v3.zarr", "primary_cat_v3.zarr"])
-async def test_is_primary_pairs_with_is_primary_data(parts, path):
-    from sqlmodel import select
-
+async def test_is_primary_data_is_not_paired_on_its_own(parts, path):
     session, dataset, store, ds = parts
     session.add(DatasetFieldBinding(store_id=store.id, field_key="is_primary", source_column="primary"))
     await session.flush()
@@ -208,12 +191,10 @@ async def test_is_primary_pairs_with_is_primary_data(parts, path):
     row = await harvest_and_store(session, dataset, store, ds)
     primary = row.value_facts["primary"]
     assert primary["counts"] == {"maybe": 2, "no": 3, "yes": 3}
-    assert primary["id_column"] == "is_primary_data"
-    assert primary["id_pairs"] == {"yes": ["True"], "no": ["False"], "maybe": ["False", "True"]}
+    assert primary["id_column"] is None and primary["id_pairs"] is None
     entries = (await session.exec(select(DatasetValueMap).where(
         DatasetValueMap.field_key == "is_primary"))).all()
-    assert {(e.source_value, e.target, e.suggestion_source) for e in entries} == {
-        ("yes", "true", "file_ids"), ("no", "false", "file_ids")}, "a label with both flags is left"
+    assert all(e.suggestion_source != "file_ids" for e in entries)
 
 
 async def test_harvest_counts_use_the_store_links(parts):
@@ -248,3 +229,26 @@ async def test_draft_harvest_does_not_suggest(parts):
     await activate_store(session, dataset, draft)
     await suggest_on_activation(session, dataset, row)
     assert len(await maps()) > before
+
+
+async def test_a_missing_ids_column_keeps_the_counts(parts):
+    session, dataset, store, ds = parts
+    session.add(DatasetFieldBinding(store_id=store.id, field_key="cell_type",
+                                    source_column="cell_type", id_column="gone"))
+    await session.flush()
+    row = await harvest_and_store(session, dataset, store, ds)
+    ct = row.value_facts["cell_type"]
+    assert ct["counts"] == {"T": 40, "B": 40, "NK": 40}
+    assert (ct["id_pairs"], ct["id_column"]) == (None, None)
+
+
+async def test_harvest_pairs_with_the_admin_set_ids_column(parts):
+    session, dataset, store, ds = parts
+    session.add(DatasetFieldBinding(store_id=store.id, field_key="cell_type",
+                                    source_column="cell_type", id_column="cell_type_ontology_term_id"))
+    await session.flush()
+    row = await harvest_and_store(session, dataset, store, ds)
+    ct = row.value_facts["cell_type"]
+    assert ct["counts"] == {"T": 40, "B": 40, "NK": 40}
+    assert ct["id_column"] == "cell_type_ontology_term_id"
+    assert ct["id_pairs"] == {"T": ["CL:1"], "B": ["CL:2"], "NK": ["CL:3", "CL:4"]}

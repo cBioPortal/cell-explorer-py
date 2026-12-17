@@ -95,11 +95,18 @@ async def test_reports_cardinality_but_no_values_over_the_cap(zarr_server, monke
     assert "cell_type" in calls, "the spy is wired up and under-cap columns still read"
 
 
-async def test_excludes_ontology_term_id_columns(zarr_server):
+async def test_ontology_id_columns_are_ordinary_columns(zarr_server):
     md = await _extract(zarr_server, "tiny_v3.zarr")
-    twin = md.obs_facets["tissue_ontology_term_id"]
-    assert twin.cardinality == 1
-    assert twin.values is None, "ontology ids are never shipped as facet values"
+    ids = md.obs_facets["tissue_ontology_term_id"]
+    assert ids.cardinality == 1
+    assert ids.values == ["UBERON:0002048"], "no column is treated as an id column by its name"
+
+
+async def test_harvest_records_no_id_column_without_a_setting(zarr_server):
+    md = await _extract(zarr_server, "value_facts_v3.zarr")
+    ct = md.value_facts["cell_type"]
+    assert ct["id_column"] is None and ct["id_pairs"] is None
+    assert not hasattr(md, "uns_facts")
 
 
 async def test_records_numeric_columns_without_values(zarr_server):

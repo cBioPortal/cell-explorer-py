@@ -80,10 +80,19 @@ def no_auto_suggest(monkeypatch):
     monkeypatch.setattr(metadata_harvest, "_auto_suggest", skip)
 
 
+ID_COLUMN = "cell_type_ontology_term_id"
+
+
+async def _set_id_column(client, field="cell_type", column=ID_COLUMN):
+    return await client.put(f"/api/admin/datasets/vf/fields/{field}/id-column", json={"column": column})
+
+
 async def _refresh(client, real_pairs=True):
     res = await client.post("/api/admin/datasets/vf/metadata/refresh")
     assert res.status_code == 200, res.text
     if real_pairs:
+        res = await _set_id_column(client)
+        assert res.status_code == 200, res.text
         async with AsyncSession(client.engine) as s:
             row = (await s.exec(select(DatasetStoreMetadata))).one()
             facts = {k: dict(v) for k, v in row.value_facts.items()}
@@ -132,6 +141,127 @@ async def test_after_refresh_lists_values_and_counts(client):
         {"value": v, "cells": 40, "entry": None} for v in ("B", "NK", "T")]
     assert ct["orphaned"] == []
     assert ct["counts"] == {"mapped": 0, "suggested": 0, "unmapped": 3, "flagged": 0}
+
+
+async def test_suggest_ignores_pairs_from_old_detection(client):
+    await _refresh(client, real_pairs=False)
+    await _set_facts(client, "cell_type", id_pairs=REAL_PAIRS,
+                     id_column="cell_type_ontology_term_id")
+    res = await client.post(f"{BASE}/suggest", json={"field": "cell_type"})
+    assert res.status_code == 200, res.text
+    sources = {v: r["entry"]["source"] for v, r in _rows(await _field(client)).items() if r["entry"]}
+    assert "file_ids" not in sources.values(), sources
+
+
+async def _facts(client, column="cell_type"):
+    async with AsyncSession(client.engine) as s:
+        return (await s.exec(select(DatasetStoreMetadata))).one().value_facts[column]
+
+
+async def test_setting_the_id_column_reads_pairs(client):
+    await _refresh(client, real_pairs=False)
+    res = await _set_id_column(client)
+    assert res.status_code == 200, res.text
+    assert (res.json()["column"], res.json()["id_column"]) == ("cell_type", ID_COLUMN)
+    ct = await _facts(client)
+    assert ct["id_column"] == ID_COLUMN
+    assert ct["id_pairs"] == {"T": ["CL:1"], "B": ["CL:2"], "NK": ["CL:3", "CL:4"]}
+    assert ct["counts"] == {"T": 40, "B": 40, "NK": 40}
+
+    res = await _set_id_column(client, column=None)
+    assert res.status_code == 200, res.text
+    ct = await _facts(client)
+    assert (ct["id_column"], ct["id_pairs"]) == (None, None)
+    assert ct["counts"] == {"T": 40, "B": 40, "NK": 40}, "clearing keeps the counts"
+
+
+async def test_refresh_pairs_with_the_admin_set_column(client):
+    await _refresh(client, real_pairs=False)
+    assert (await _set_id_column(client)).status_code == 200
+    await _refresh(client, real_pairs=False)
+    ct = await _facts(client)
+    assert ct["id_column"] == ID_COLUMN and ct["id_pairs"]["T"] == ["CL:1"]
+
+
+async def test_invalid_ids_fall_through_to_name_match(client):
+    await _refresh(client, real_pairs=False)
+    assert (await _set_id_column(client)).status_code == 200  # the file's ids are made up
+    res = await client.post(f"{BASE}/suggest", json={"field": "cell_type"})
+    assert res.status_code == 200, res.text
+    sources = {r["entry"]["source"] for r in _rows(await _field(client)).values() if r["entry"]}
+    assert sources and "file_ids" not in sources
+
+
+async def test_saving_the_id_column_writes_nothing_before_reading_the_file(client, monkeypatch):
+    """SQLite holds its write lock from the first write to commit: no write may precede the network read."""
+    from sqlalchemy import event
+
+    from cell_explorer_api.routes import admin_bindings
+
+    await _refresh(client, real_pairs=False)
+    writes: list[str] = []
+    writes_before_read: list[list[str]] = []
+
+    def record(conn, cursor, statement, *args):
+        if statement.lstrip().upper().startswith(("INSERT", "UPDATE", "DELETE")):
+            writes.append(statement.split()[0])
+
+    real_open = admin_bindings.open_store_zarr
+
+    async def spy_open(*args, **kwargs):
+        writes_before_read.append(list(writes))
+        return await real_open(*args, **kwargs)
+
+    monkeypatch.setattr(admin_bindings, "open_store_zarr", spy_open)
+    event.listen(client.engine.sync_engine, "before_cursor_execute", record)
+    try:
+        res = await _set_id_column(client)
+    finally:
+        event.remove(client.engine.sync_engine, "before_cursor_execute", record)
+    assert res.status_code == 200, res.text
+    assert writes_before_read == [[]]
+    assert writes, "the setting is still written, after the read"
+
+
+async def test_switching_reads_from_reads_the_ids_for_the_new_column(client):
+    await _refresh(client, real_pairs=False)
+    assert (await _set_id_column(client)).status_code == 200
+    res = await client.put("/api/admin/datasets/vf/fields/cell_type", json={"state": "column", "column": "big"})
+    assert res.status_code == 200, res.text
+    assert (res.json()["column"], res.json()["id_column"]) == ("big", ID_COLUMN)
+    big = await _facts(client, "big")
+    assert big["id_column"] == ID_COLUMN
+    assert big["id_pairs"]["b0"] == ["CL:1"], "cell0 is T, whose id is CL:1"
+
+
+async def test_switching_reads_from_with_unreadable_ids_saves_nothing(client, monkeypatch):
+    await _refresh(client, real_pairs=False)
+    assert (await _set_id_column(client)).status_code == 200
+
+    async def fail(*args, **kwargs):
+        return None, None
+
+    monkeypatch.setattr(metadata_harvest, "count_and_pair", fail)
+    res = await client.put("/api/admin/datasets/vf/fields/cell_type", json={"state": "column", "column": "big"})
+    assert (res.status_code, res.json()["detail"]) == (502, f"Could not read {ID_COLUMN}")
+    binding = next(b for b in (await client.get("/api/admin/datasets")).json()["datasets"][0]["bindings"]
+                   if b["field"] == "cell_type")
+    assert (binding["column"], binding["id_column"]) == ("cell_type", ID_COLUMN)
+
+
+async def test_unreadable_id_column_saves_nothing(client, monkeypatch):
+    await _refresh(client, real_pairs=False)
+
+    async def fail(*args, **kwargs):
+        return None, None
+
+    monkeypatch.setattr(metadata_harvest, "count_and_pair", fail)
+    res = await _set_id_column(client)
+    assert (res.status_code, res.json()["detail"]) == (502, f"Could not read {ID_COLUMN}")
+    cell_type = next(b for b in (await client.get("/api/admin/datasets")).json()["datasets"][0]["bindings"]
+                     if b["field"] == "cell_type")
+    assert (cell_type["state"], cell_type["id_column"]) == ("auto", None)
+    assert (await _facts(client))["id_column"] is None
 
 
 async def test_suggest_then_confirm_all(client):
@@ -284,7 +414,9 @@ async def test_rebinding_orphans_old_entries(client):
     ct = await _field(client)
     assert ct["column"] == "big"
     assert len(ct["values"]) == 300
-    assert all(r["entry"] is None and r["cells"] is None for r in ct["values"])
+    assert all(r["entry"] is None for r in ct["values"])
+    # The IDs column set by _refresh is read for the new column, which counts its cells too.
+    assert sum(r["cells"] or 0 for r in ct["values"]) == 120
     assert {r["value"] for r in ct["orphaned"]} == {"T", "B", "NK"}
     assert all(r["entry"]["status"] == "suggested" for r in ct["orphaned"])
     assert ct["counts"] == {"mapped": 0, "suggested": 0, "unmapped": 300, "flagged": 0}
@@ -468,6 +600,8 @@ async def test_organism_set_by_hand_and_from_file_ids(client):
     await _refresh(client)
     res = await client.put("/api/admin/datasets/vf/fields/organism",
                            json={"state": "column", "column": "big"})
+    assert res.status_code == 200, res.text
+    res = await _set_id_column(client, "organism")
     assert res.status_code == 200, res.text
     await _set_facts(client, "big", id_pairs={"b0": ["NCBITaxon:10090"]})
     res = await client.post(f"{BASE}/suggest", json={"field": "organism"})

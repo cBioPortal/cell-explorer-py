@@ -68,8 +68,6 @@ def is_eligible(name: str, dtype: str | None, cardinality: int | None) -> bool:
         dtype == "categorical"
         and cardinality is not None
         and cardinality <= MAP_VALUE_CAP
-        # Ontology ids duplicate a readable column and are never useful labels.
-        and not name.endswith("_ontology_term_id")
     )
 
 
@@ -154,6 +152,26 @@ async def load_bindings_for_stores(
     )
     for b in rows:
         out[b.store_id][b.field_key] = (b.source_column, b.constant)
+    return out
+
+
+async def load_store_id_columns(db: AsyncSession, store_id: uuid.UUID) -> dict[str, str]:
+    """One store's administrator-set IDs columns: field key -> column."""
+    return (await load_id_columns_for_stores(db, [store_id]))[store_id]
+
+
+async def load_id_columns_for_stores(
+    db: AsyncSession, store_ids: Iterable[uuid.UUID],
+) -> dict[uuid.UUID, dict[str, str]]:
+    """IDs columns for many stores in one query; every id gets a dict, maybe empty."""
+    ids = list(store_ids)
+    out: dict[uuid.UUID, dict[str, str]] = {i: {} for i in ids}
+    if not ids:
+        return out
+    rows = await db.exec(select(DatasetFieldBinding).where(
+        DatasetFieldBinding.store_id.in_(ids), DatasetFieldBinding.id_column.is_not(None)))
+    for b in rows:
+        out[b.store_id][b.field_key] = b.id_column
     return out
 
 
