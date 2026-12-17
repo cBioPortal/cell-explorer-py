@@ -223,6 +223,32 @@ async def test_saving_the_id_column_writes_nothing_before_reading_the_file(clien
     assert writes, "the setting is still written, after the read"
 
 
+async def test_switching_reads_from_reads_the_ids_for_the_new_column(client):
+    await _refresh(client, real_pairs=False)
+    assert (await _set_id_column(client)).status_code == 200
+    res = await client.put("/api/admin/datasets/vf/fields/cell_type", json={"state": "column", "column": "big"})
+    assert res.status_code == 200, res.text
+    assert (res.json()["column"], res.json()["id_column"]) == ("big", ID_COLUMN)
+    big = await _facts(client, "big")
+    assert big["id_column"] == ID_COLUMN
+    assert big["id_pairs"]["b0"] == ["CL:1"], "cell0 is T, whose id is CL:1"
+
+
+async def test_switching_reads_from_with_unreadable_ids_saves_nothing(client, monkeypatch):
+    await _refresh(client, real_pairs=False)
+    assert (await _set_id_column(client)).status_code == 200
+
+    async def fail(*args, **kwargs):
+        return None, None
+
+    monkeypatch.setattr(metadata_harvest, "count_and_pair", fail)
+    res = await client.put("/api/admin/datasets/vf/fields/cell_type", json={"state": "column", "column": "big"})
+    assert (res.status_code, res.json()["detail"]) == (502, f"Could not read {ID_COLUMN}")
+    binding = next(b for b in (await client.get("/api/admin/datasets")).json()["datasets"][0]["bindings"]
+                   if b["field"] == "cell_type")
+    assert (binding["column"], binding["id_column"]) == ("cell_type", ID_COLUMN)
+
+
 async def test_unreadable_id_column_saves_nothing(client, monkeypatch):
     await _refresh(client, real_pairs=False)
 
@@ -388,7 +414,9 @@ async def test_rebinding_orphans_old_entries(client):
     ct = await _field(client)
     assert ct["column"] == "big"
     assert len(ct["values"]) == 300
-    assert all(r["entry"] is None and r["cells"] is None for r in ct["values"])
+    assert all(r["entry"] is None for r in ct["values"])
+    # The IDs column set by _refresh is read for the new column, which counts its cells too.
+    assert sum(r["cells"] or 0 for r in ct["values"]) == 120
     assert {r["value"] for r in ct["orphaned"]} == {"T", "B", "NK"}
     assert all(r["entry"]["status"] == "suggested" for r in ct["orphaned"])
     assert ct["counts"] == {"mapped": 0, "suggested": 0, "unmapped": 300, "flagged": 0}

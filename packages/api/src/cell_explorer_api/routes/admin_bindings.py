@@ -147,6 +147,20 @@ async def set_binding(
             if other_key != key and other_column == column:
                 raise _invalid(f"{column} already feeds {labels.get(other_key, other_key)}")
         new = (column, None)
+        id_column = (await load_store_id_columns(db, store_id)).get(key)
+        if (id_column is not None and column != id_column and new != stored.get(key)
+                and metadata is not None and column in (metadata.value_facts or {})):
+            # The IDs column stays with the field: pair it with the new column now, so
+            # Suggest uses the IDs without a refresh. Read before any write (SQLite lock).
+            try:
+                datasource = await db.get(Datasource, chosen.datasource_id)
+                zarr_store = await open_store_zarr(dataset, chosen, datasource)
+                await pair_field_ids(metadata, zarr_store, column, id_column)
+            except Exception as exc:
+                await db.rollback()
+                detail = str(exc) if isinstance(exc, ValueError) else f"Could not read {id_column}"
+                raise HTTPException(status_code=502, detail=detail) from exc
+            db.add(metadata)
 
     current = stored.get(key)
     if new != current:
