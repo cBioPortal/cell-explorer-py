@@ -156,7 +156,7 @@ def _schema_field(fields: tuple[FieldDef, ...], key: str) -> FieldDef:
 
 
 @contextmanager
-def _catalog_errors() -> Iterator[None]:
+def catalog_errors() -> Iterator[None]:
     """Loading terms into the catalog can fail on the release or the term: say which."""
     try:
         yield
@@ -212,7 +212,7 @@ async def set_values(
         if not changes:
             continue
         try:
-            with _catalog_errors():
+            with catalog_errors():
                 _, done = await apply_changes(
                     db, dataset.id, changes, actor=actor.label, action=action, batch_id=batch_id)
         except InvalidTarget as e:
@@ -271,7 +271,7 @@ async def confirm_suggestions(
     done: list[Change] = []
     batch_id = None
     if changes:
-        with _catalog_errors():
+        with catalog_errors():
             batch_id, done = await apply_changes(
                 db, ctx.dataset_id, changes, actor=actor.label, action="confirm")
         await db.commit()
@@ -298,7 +298,7 @@ async def suggest_values(
         if recorded is None:
             continue  # values not recorded yet
         values, id_pairs = recorded
-        with _catalog_errors():
+        with catalog_errors():
             _, n = await apply_suggestions(
                 db, ctx.dataset_id, f.key, values, id_pairs, actor=actor.label, batch_id=batch_id)
         applied += n
@@ -338,7 +338,7 @@ async def undo(
     """Undo a batch; entries changed since are skipped and reported."""
     dataset = await _dataset(db, slug)
     try:
-        with _catalog_errors():
+        with catalog_errors():
             batch_id, skipped = await undo_batch(db, dataset.id, body.batch_id, actor=actor.label)
     except LookupError as e:
         raise HTTPException(status_code=404, detail="Batch not found") from e
@@ -356,7 +356,7 @@ async def restore(
     dataset = await _dataset(db, slug)
     if body.field is not None:
         _schema_field(await load_fields(db), body.field)
-    with _catalog_errors():
+    with catalog_errors():
         batch_id, skipped = await restore_as_of(
             db, dataset.id, _naive_utc(body.at), field_key=body.field, actor=actor.label)
     applied = await _batch_size(db, batch_id)

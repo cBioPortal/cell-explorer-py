@@ -310,7 +310,7 @@ async def test_stores_and_preflight_follow_bindings(app_with_fields):
     async with _client_with_dataset(app, ds) as client:
         for key, body in (
             ("cell_type", {"state": "column", "column": "observation_joinid"}),
-            ("disease", {"state": "constant", "constant": "healthy"}),
+            ("disease", {"state": "constant", "term": "unknown"}),
         ):
             res = await client.put(
                 f"/api/admin/datasets/tiny/fields/{key}", json=body, headers=AUTH_HEADER

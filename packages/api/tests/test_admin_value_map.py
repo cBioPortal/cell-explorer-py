@@ -16,6 +16,9 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 from cell_explorer_api.config import Settings
 from cell_explorer_api.db import create_engine
 from cell_explorer_api.db.models import (
+    Dataset,
+    DatasetFieldBinding,
+    DatasetStore,
     DatasetStoreMetadata,
     DatasetValueMap,
     DatasetValueMapHistory,
@@ -120,6 +123,14 @@ async def _put(client, *changes, field="cell_type"):
 async def _db_rows(client, model):
     async with AsyncSession(client.engine) as s:
         return (await s.exec(select(model).execution_options(populate_existing=True))).all()
+
+
+async def _legacy_constant(client, field, value):
+    """A free-text constant set before constants on fields with terms became term picks."""
+    async with AsyncSession(client.engine) as s:
+        store = (await s.exec(select(DatasetStore).where(DatasetStore.is_active == True))).one()  # noqa: E712
+        s.add(DatasetFieldBinding(store_id=store.id, field_key=field, constant=value))
+        await s.commit()
 
 
 async def test_not_recorded_before_harvest(client):
@@ -293,9 +304,7 @@ async def test_suggest_then_confirm_all(client):
 
 async def test_suggest_one_field_and_constant_is_primary(client):
     await _refresh(client)
-    res = await client.put("/api/admin/datasets/vf/fields/is_primary",
-                           json={"state": "constant", "constant": "yes"})
-    assert res.status_code == 200, res.text
+    await _legacy_constant(client, "is_primary", "yes")
     ip = await _field(client, "is_primary")
     assert (ip["column"], ip["constant"], ip["ontologies"], ip["release"], ip["placeholders"]) == (
         None, "yes", [], None, [])
@@ -348,8 +357,7 @@ async def test_mixed_put_is_one_batch_and_undoes_as_one(client):
 
 async def test_suggest_all_fields_is_one_batch_and_undoes_as_one(client):
     await _refresh(client)
-    await client.put("/api/admin/datasets/vf/fields/is_primary",
-                     json={"state": "constant", "constant": "yes"})
+    await _legacy_constant(client, "is_primary", "yes")
     res = await client.post(f"{BASE}/suggest", json={"field": None})
     assert res.json()["applied"] == 4
     batches = (await client.get(f"{BASE}/history")).json()["batches"]
@@ -579,9 +587,7 @@ async def _set_facts(client, column, **changes):
 
 async def test_organism_constant_suggest_confirm_and_label(client):
     await _refresh(client)
-    res = await client.put("/api/admin/datasets/vf/fields/organism",
-                           json={"state": "constant", "constant": "Homo sapiens"})
-    assert res.status_code == 200, res.text
+    await _legacy_constant(client, "organism", "Homo sapiens")
     res = await client.post(f"{BASE}/suggest", json={"field": "organism"})
     assert res.status_code == 200, res.text
     assert res.json()["applied"] == 1
@@ -613,6 +619,200 @@ async def test_organism_set_by_hand_and_from_file_ids(client):
     assert _rows(await _field(client, "organism"))["b1"]["entry"]["label"] == "Homo sapiens"
     res = await _put(client, ("b2", "NCBITaxon:7227"), field="organism")
     assert res.status_code == 422
+
+
+# --- a constant on a field with terms picks a term ---
+
+
+FIELDS = "/api/admin/datasets/vf/fields"
+
+
+async def _constant(client, key, term):
+    return await client.put(f"{FIELDS}/{key}", json={"state": "constant", "term": term})
+
+
+async def _entries(client, field):
+    return {r.source_value: (r.target, r.status)
+            for r in await _db_rows(client, DatasetValueMap) if r.field_key == field}
+
+
+async def _store_with(client, **constants):
+    """A second (draft) version of vf whose bindings are these constants."""
+    async with AsyncSession(client.engine) as s:
+        ds = (await s.exec(select(Dataset).where(Dataset.slug == "vf"))).one()
+        store = DatasetStore(dataset_id=ds.id, datasource_id=ds.datasource_id,
+                             path="v2.zarr", version=2, is_active=False)
+        s.add(store)
+        await s.flush()
+        for key, constant in constants.items():
+            s.add(DatasetFieldBinding(store_id=store.id, field_key=key, constant=constant))
+        await s.commit()
+
+
+async def test_constant_term_sets_label_and_confirms(client):
+    await _refresh(client, real_pairs=False)
+    res = await _constant(client, "organism", "NCBITaxon:9606")
+    assert res.status_code == 200, res.text
+    assert res.json()["constant"] == "Homo sapiens"
+    entry = (await _field(client, "organism"))["values"][0]["entry"]
+    assert (entry["target"], entry["status"]) == ("NCBITaxon:9606", "confirmed")
+    batches = (await client.get(f"{BASE}/history")).json()["batches"]
+    assert [(b["action"], b["count"]) for b in batches] == [("constant", 1)]
+
+
+async def test_constant_on_term_field_needs_a_term(client):
+    res = await client.put(f"{FIELDS}/organism", json={"state": "constant", "constant": "human"})
+    assert (res.status_code, res.json()["detail"]) == (422, "term is required for Organism")
+
+
+async def test_invalid_term_writes_nothing(client):
+    await _refresh(client, real_pairs=False)
+    res = await _constant(client, "organism", "NCBITaxon:0")
+    assert (res.status_code, res.json()["detail"]) == (422, "'NCBITaxon:0' is not allowed for organism")
+    assert [b for b in await _db_rows(client, DatasetFieldBinding) if b.field_key == "organism"] == []
+    assert await _db_rows(client, DatasetValueMapHistory) == []
+
+
+async def test_changing_constant_clears_old_entry(client):
+    await _refresh(client, real_pairs=False)
+    await _constant(client, "organism", "NCBITaxon:9606")
+    res = await _constant(client, "organism", "NCBITaxon:10090")
+    assert res.json()["constant"] == "Mus musculus"
+    assert await _entries(client, "organism") == {"Mus musculus": ("NCBITaxon:10090", "confirmed")}
+    batches = (await client.get(f"{BASE}/history")).json()["batches"]
+    assert batches[0]["count"] == 2, "the new set and the old clear are one batch"
+
+
+async def test_same_term_again_is_a_noop(client):
+    await _refresh(client, real_pairs=False)
+    await _constant(client, "organism", "NCBITaxon:9606")
+    async with AsyncSession(client.engine) as s:
+        before = (await s.exec(select(Dataset.updated_at))).one()
+    assert (await _constant(client, "organism", "NCBITaxon:9606")).status_code == 200
+    assert len(await _db_rows(client, DatasetValueMapHistory)) == 1
+    async with AsyncSession(client.engine) as s:
+        assert (await s.exec(select(Dataset.updated_at))).one() == before
+
+
+async def test_pick_overwrites_a_suggested_entry(client):
+    await _refresh(client, real_pairs=False)
+    await client.put(f"{BASE}/organism", json={"changes": [
+        {"value": "Homo sapiens", "target": "NCBITaxon:10090", "status": "suggested"}]})
+    await _constant(client, "organism", "NCBITaxon:9606")
+    assert await _entries(client, "organism") == {"Homo sapiens": ("NCBITaxon:9606", "confirmed")}
+
+
+async def test_changing_constant_keeps_entry_another_version_uses(client):
+    await _refresh(client, real_pairs=False)
+    await _constant(client, "organism", "NCBITaxon:9606")
+    await _store_with(client, organism="Homo sapiens")
+    await _constant(client, "organism", "NCBITaxon:10090")
+    assert await _entries(client, "organism") == {
+        "Homo sapiens": ("NCBITaxon:9606", "confirmed"), "Mus musculus": ("NCBITaxon:10090", "confirmed")}
+
+
+async def test_leaving_constant_for_column_with_that_value_keeps_entry(client):
+    await _refresh(client, real_pairs=False)
+    await _constant(client, "organism", "NCBITaxon:9606")
+    await _set_facts(client, "big", values=["Homo sapiens", "b1"])
+    res = await client.put(f"{FIELDS}/organism", json={"state": "column", "column": "big"})
+    assert res.status_code == 200, res.text
+    assert await _entries(client, "organism") == {"Homo sapiens": ("NCBITaxon:9606", "confirmed")}
+
+
+async def test_leaving_constant_clears_its_entry(client):
+    await _refresh(client, real_pairs=False)
+    await _constant(client, "organism", "NCBITaxon:9606")
+    assert (await client.put(f"{FIELDS}/organism", json={"state": "none"})).status_code == 200
+    assert await _entries(client, "organism") == {}
+
+
+async def test_is_primary_constant_true(client):
+    await _refresh(client, real_pairs=False)
+    res = await _constant(client, "is_primary", "true")
+    assert res.json()["constant"] == "true"
+    assert await _entries(client, "is_primary") == {"true": ("true", "confirmed")}
+
+
+async def test_failed_map_write_keeps_the_old_constant(client, monkeypatch):
+    """The binding is flushed before the map write; a failure there must take both back."""
+    from cell_explorer_api.reference.terms import ReleaseMismatchError
+    from cell_explorer_api.routes import admin_bindings
+
+    await _refresh(client, real_pairs=False)
+    await _constant(client, "organism", "NCBITaxon:9606")
+
+    async def fail(*args, **kwargs):
+        raise ReleaseMismatchError("NCBITaxon", "v1", "v2")
+
+    monkeypatch.setattr(admin_bindings, "apply_changes", fail)
+    res = await _constant(client, "organism", "NCBITaxon:10090")
+    assert res.status_code == 409, res.text
+    rows = [(b.field_key, b.constant) for b in await _db_rows(client, DatasetFieldBinding)]
+    assert ("organism", "Homo sapiens") in rows and ("organism", "Mus musculus") not in rows
+    assert await _entries(client, "organism") == {"Homo sapiens": ("NCBITaxon:9606", "confirmed")}
+    assert len(await _db_rows(client, DatasetValueMapHistory)) == 1
+
+
+async def test_undo_leaves_a_constant_pick_alone(client):
+    await _refresh(client, real_pairs=False)
+    await _constant(client, "organism", "NCBITaxon:9606")
+    await _constant(client, "organism", "NCBITaxon:10090")
+    batch = (await client.get(f"{BASE}/history")).json()["batches"][0]
+    assert batch["action"] == "constant"
+    res = await client.post(f"{BASE}/undo", json={"batch_id": batch["batch_id"]})
+    assert res.json()["applied"] == 0
+    assert {s["reason"] for s in res.json()["skipped"]} == {"set on Field mapping"}
+    assert await _entries(client, "organism") == {"Mus musculus": ("NCBITaxon:10090", "confirmed")}
+
+
+async def test_restore_keeps_a_constants_term(client):
+    await _refresh(client, real_pairs=False)
+    start = datetime.now(timezone.utc) - timedelta(seconds=1)
+    await _constant(client, "organism", "NCBITaxon:9606")
+    res = await client.post(f"{BASE}/restore", json={"at": start.isoformat(), "field": None})
+    assert res.json()["applied"] == 0
+    assert res.json()["skipped"] == [{"field": "organism", "value": "Homo sapiens", "reason": "set on Field mapping"}]
+    assert await _entries(client, "organism") == {"Homo sapiens": ("NCBITaxon:9606", "confirmed")}
+
+
+async def _admin_binding(client, field):
+    datasets = (await client.get("/api/admin/datasets")).json()["datasets"]
+    vf = next(d for d in datasets if d["slug"] == "vf")
+    return next(b for b in vf["bindings"] if b["field"] == field)
+
+
+async def _store_binding(client, field):
+    stores = (await client.get("/api/admin/datasets/vf/stores")).json()["stores"]
+    live = next(s for s in stores if s["is_active"])
+    return next(b for b in live["bindings"] if b["field"] == field)
+
+
+async def test_responses_carry_the_constant_term(client):
+    await _refresh(client, real_pairs=False)
+    res = await _constant(client, "organism", "NCBITaxon:9606")
+    assert res.json()["constant_term"] == "NCBITaxon:9606"
+    assert (await _admin_binding(client, "organism"))["constant_term"] == "NCBITaxon:9606"
+    assert (await _store_binding(client, "organism"))["constant_term"] == "NCBITaxon:9606"
+    assert (await _admin_binding(client, "cell_type"))["constant_term"] is None
+
+
+async def test_legacy_constant_lists_and_cleans_up(client):
+    await _refresh(client, real_pairs=False)
+    await _legacy_constant(client, "organism", "human")
+    await client.put(f"{BASE}/organism", json={"changes": [
+        {"value": "human", "target": "NCBITaxon:9606", "status": "suggested"}]})
+    binding = await _admin_binding(client, "organism")
+    assert (binding["constant"], binding["constant_term"]) == ("human", None)
+    assert (await client.put(f"{FIELDS}/organism", json={"state": "auto"})).status_code == 200
+    assert await _entries(client, "organism") == {}
+
+
+async def test_custom_field_constant_is_free_text(client):
+    res = await client.put(f"{FIELDS}/custom_big", json={"state": "constant", "constant": "x"})
+    assert (res.status_code, res.json()["constant"]) == (200, "x")
+    res = await _constant(client, "custom_big", "x")
+    assert (res.status_code, res.json()["detail"]) == (422, "Big has no terms")
 
 
 # --- catalog errors are client errors, not 500s ---
