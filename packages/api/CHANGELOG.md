@@ -2,6 +2,82 @@
 
 <!-- version list -->
 
+## v0.18.0 (2026-12-17)
+
+### Bug Fixes
+
+- **api**: A draft's value map doesn't call live values orphaned
+  ([`e950bdc`](https://github.com/cBioPortal/cell-explorer-py/commit/e950bdc3166d7fa29c2b80a6334e9a2914f0cea6))
+
+- **api**: Activation warns when a constant link changes
+  ([`9857dc9`](https://github.com/cBioPortal/cell-explorer-py/commit/9857dc9d6a5479265f1487badc6e79586726ed58))
+
+- **api**: Keep counts when an IDs column is missing; read IDs before writing
+  ([`0e842b7`](https://github.com/cBioPortal/cell-explorer-py/commit/0e842b7e14e38fc3fba20734028eaef0e0756609))
+
+- **api**: Keep the retired binding and default view columns one release
+  ([`3a97571`](https://github.com/cBioPortal/cell-explorer-py/commit/3a975711b26b4f9c242d6b4144fc7f9f107ec643))
+
+- **api**: Switching Reads from reads the IDs column for the new column
+  ([`8f6e63c`](https://github.com/cBioPortal/cell-explorer-py/commit/8f6e63c4d5d5fc7ad68d1024b597018db62d278a))
+
+- **api**: Undo and restore leave a constant's mapping to Field mapping
+  ([`40f5b31`](https://github.com/cBioPortal/cell-explorer-py/commit/40f5b3176292b86978331a5367a985ae09bf2cb3))
+
+### Chores
+
+- **api**: Drop an unused import; delete store links via db.exec
+  ([`74a181e`](https://github.com/cBioPortal/cell-explorer-py/commit/74a181e761c7a0866d72d7d0848fc5c6cd77d5ce))
+
+### Features
+
+- **api**: A constant on a field with terms picks a term and confirms its mapping
+  ([`390d0e9`](https://github.com/cBioPortal/cell-explorer-py/commit/390d0e92a10a2ead2028c9e19ab3597920ed1e84))
+
+- **api**: A new store starts with a copy of the live store's links and default view
+  ([`eda8215`](https://github.com/cBioPortal/cell-explorer-py/commit/eda82153180bf99c6161b7fac0a5707f48e2c98a))
+
+- **api**: Activation checks compare the draft's links and default view with the live store's
+  ([`694cc31`](https://github.com/cBioPortal/cell-explorer-py/commit/694cc31a198c260175d386657c3699402b8a25e9))
+
+- **api**: Admin field, value-map and default-view endpoints take a store
+  ([`29a1763`](https://github.com/cBioPortal/cell-explorer-py/commit/29a1763551db2d2e53286e557886d89ad398e16e))
+
+- **api**: Field bindings and the default view belong to a store
+  ([`f1022a5`](https://github.com/cBioPortal/cell-explorer-py/commit/f1022a5c57ae7a3c2233bdcf6d09523a9851318b))
+
+- **api**: Formal store-switch warnings; fields with no column assigned
+  ([`6e184df`](https://github.com/cBioPortal/cell-explorer-py/commit/6e184df02e588948b44baa2f407e017a36201bf6))
+
+- **api**: Optional IDs-from column on a field mapping
+  ([`a6cddcd`](https://github.com/cBioPortal/cell-explorer-py/commit/a6cddcdbb0f0f42a55c45f3792b1716fc53326cd))
+
+- **api**: Show a constant's term and which fields pick terms
+  ([`2250ef1`](https://github.com/cBioPortal/cell-explorer-py/commit/2250ef18f265df7e3013d0926f35f1b24f9bef6a))
+
+- **api**: Store responses carry version and last-live time
+  ([`acff06e`](https://github.com/cBioPortal/cell-explorer-py/commit/acff06e403069f009241955c7dd2e3f89df8d008))
+
+- **api**: Stores get a per-dataset version and remember when they were last live
+  ([`56ebc4c`](https://github.com/cBioPortal/cell-explorer-py/commit/56ebc4c18fdeb4f6f0b318fc26c8a9f5239b3fcd))
+
+- **api**: Suggest uses IDs from the admin-set column
+  ([`ac7b518`](https://github.com/cBioPortal/cell-explorer-py/commit/ac7b518e6aa501c4cdec0c5636975f9e5c2c066e))
+
+- **api**: Term helpers for constants that pick a term
+  ([`4301c76`](https://github.com/cBioPortal/cell-explorer-py/commit/4301c7651c6f378d620ba4b7633bc373ce48125c))
+
+### Refactoring
+
+- **api**: Stop looking for ontology-ID columns
+  ([`9eb7649`](https://github.com/cBioPortal/cell-explorer-py/commit/9eb764931a4b4d0217fcd5d62ef6eea6ad5edf0c))
+
+### Testing
+
+- **api**: A failed mapping write takes the constant change back
+  ([`808a7c3`](https://github.com/cBioPortal/cell-explorer-py/commit/808a7c322223435fee35cfa624b7287b814be313))
+
+
 ## v0.17.0 (2026-12-16)
 
 ### Bug Fixes
