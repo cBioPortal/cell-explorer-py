@@ -50,7 +50,7 @@ class CoverageResponse(BaseModel):
     datasets: list[CoverageRow]
 
 
-NO_STORE = MissingItem(text="No live store", tab="stores")
+NO_STORE = MissingItem(text="No active store", tab="stores")
 NEXT_LEVEL = {"not_explorable": "explorable", "explorable": "described", "described": "harmonised"}
 
 

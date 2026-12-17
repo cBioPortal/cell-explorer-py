@@ -125,7 +125,7 @@ def test_default_view_gene_checked_against_names():
 
 def test_default_view_gene_unchecked_when_names_unavailable():
     warnings = default_view_warnings({"colorBy": "gene", "gene": "TP53"}, _meta(), None)
-    assert warnings == ["The default view's gene could not be checked: this version's gene list is unavailable."]
+    assert warnings == ["could not check gene: store genes unavailable"]
 
 
 def test_default_view_none_has_no_warnings():
@@ -162,54 +162,50 @@ def test_change_superset_is_silent():
         {"tissue": _cat(), "cell_type": _cat(), "donor": _cat(), "n_counts": {"dtype": "numeric"}},
         obsm=("X_umap", "X_pca"),
     )
-    assert store_change_warnings(ACTIVE, candidate, {}, {}, FIELDS) == []
+    assert store_change_warnings(ACTIVE, candidate, {}, FIELDS) == []
 
 
 def test_change_warns_field_loses_its_column():
     candidate = _store_meta({"cell_type": _cat(), "donor": _cat(), "organ": _cat()})
-    warnings = store_change_warnings(ACTIVE, candidate, {}, {}, FIELDS)
-    assert warnings == [
-        "The Tissue field would have no column assigned; it reads from column 'tissue' in the live version.",
-        "Cell metadata columns in the live version that this version lacks: tissue.",
-    ]
+    warnings = store_change_warnings(ACTIVE, candidate, {}, FIELDS)
+    assert warnings == ["Tissue would lose its column", "obs columns not in store: tissue"]
 
 
 def test_change_warns_column_no_longer_usable():
     candidate = _store_meta({"tissue": _cat(1500), "cell_type": _cat(), "donor": _cat()})
-    warnings = store_change_warnings(ACTIVE, candidate, {}, {}, FIELDS)
-    assert warnings == ["The Tissue field would have no column assigned; it reads from column 'tissue' in the live version."]
+    warnings = store_change_warnings(ACTIVE, candidate, {}, FIELDS)
+    assert warnings == ["Tissue would lose its column"]
 
 
 def test_change_warns_bound_column_missing():
     active = _store_meta({"tissue": _cat(), "author_cell_type": _cat()})
     candidate = _store_meta({"tissue": _cat(), "cell_type": _cat()})
     bindings = {"cell_type": ("author_cell_type", None)}
-    warnings = store_change_warnings(active, candidate, bindings, bindings, FIELDS)
+    warnings = store_change_warnings(active, candidate, bindings, FIELDS)
     assert warnings == [
-        "The Cell type field would have no column assigned; it reads from column 'author_cell_type' in the live version.",
-        "Cell metadata columns in the live version that this version lacks: author_cell_type.",
+        "Cell type would lose its column", "obs columns not in store: author_cell_type",
     ]
 
 
 def test_change_warns_any_field_not_only_filters():
     active = _store_meta({"tissue": _cat(), "cell_type": _cat(), "organism": _cat()})
-    warnings = store_change_warnings(active, _store_meta({}), {}, {}, FIELDS)
+    warnings = store_change_warnings(active, _store_meta({}), {}, FIELDS)
     assert warnings[:3] == [
-        "The Tissue field would have no column assigned; it reads from column 'tissue' in the live version.", "The Cell type field would have no column assigned; it reads from column 'cell_type' in the live version.",
-        "The Organism field would have no column assigned; it reads from column 'organism' in the live version.",
+        "Tissue would lose its column", "Cell type would lose its column",
+        "Organism would lose its column",
     ]
 
 
 def test_change_constants_never_warn():
     candidate = _store_meta({"donor": _cat()})
     bindings = {"tissue": (None, "lung"), "cell_type": (None, None)}
-    warnings = store_change_warnings(ACTIVE, candidate, bindings, bindings, FIELDS)
-    assert warnings == ["Cell metadata columns in the live version that this version lacks: tissue, cell_type."]
+    warnings = store_change_warnings(ACTIVE, candidate, bindings, FIELDS)
+    assert warnings == ["obs columns not in store: tissue, cell_type"]
 
 
 def test_change_gaining_a_column_is_silent():
     active = _store_meta({"donor": _cat()})
-    assert store_change_warnings(active, ACTIVE, {}, {}, FIELDS) == []
+    assert store_change_warnings(active, ACTIVE, {}, FIELDS) == []
 
 
 def test_change_warns_field_switching_column(monkeypatch):
@@ -223,21 +219,21 @@ def test_change_warns_field_switching_column(monkeypatch):
     candidate = _store_meta({"tissue": _cat(), "cell_type": _cat(), "celltype": _cat()})
     warnings = store_change_warnings(
         _store_meta({"tissue": _cat(), "cell_type": _cat(), "celltype": _cat(), "donor": _cat()}),
-        candidate, {}, {}, FIELDS,
+        candidate, {}, FIELDS,
     )
-    assert warnings[0] == "The Cell type field would read from column 'celltype' instead of column 'cell_type'."
+    assert warnings[0] == "Cell type would switch from cell_type to celltype"
 
 
 def test_change_warns_missing_obs_columns_first_ten():
     many = {f"c{i:02d}": _cat() for i in range(13)}
     active = _store_meta(many)
     candidate = _store_meta({})
-    assert store_change_warnings(active, candidate, {}, {}, []) == [
-        "Cell metadata columns in the live version that this version lacks: c00, c01, c02, c03, c04, c05, c06, c07, c08, c09, and 3 more."
+    assert store_change_warnings(active, candidate, {}, []) == [
+        "obs columns not in store: c00, c01, c02, c03, c04, c05, c06, c07, c08, c09 (+3 more)"
     ]
     candidate = _store_meta({k: v for k, v in many.items() if k not in ("c03", "c07")})
-    assert store_change_warnings(active, candidate, {}, {}, []) == [
-        "Cell metadata columns in the live version that this version lacks: c03, c07."
+    assert store_change_warnings(active, candidate, {}, []) == [
+        "obs columns not in store: c03, c07"
     ]
 
 
@@ -245,60 +241,13 @@ def test_change_warns_missing_obsm_keys():
     candidate = _store_meta(
         {"tissue": _cat(), "cell_type": _cat(), "donor": _cat()}, obsm=("X_tsne",)
     )
-    assert store_change_warnings(ACTIVE, candidate, {}, {}, FIELDS) == [
-        "Embeddings in the live version that this version lacks: X_umap."
+    assert store_change_warnings(ACTIVE, candidate, {}, FIELDS) == [
+        "obsm keys not in store: X_umap"
     ]
 
 
 def test_change_skipped_without_both_harvests():
-    assert store_change_warnings(None, ACTIVE, {}, {}, FIELDS) == []
-    assert store_change_warnings(ACTIVE, None, {}, {}, FIELDS) == []
+    assert store_change_warnings(None, ACTIVE, {}, FIELDS) == []
+    assert store_change_warnings(ACTIVE, None, {}, FIELDS) == []
     never = _meta(fetched_at=None, status="error", obs_columns=[], obs_facets={})
-    assert store_change_warnings(ACTIVE, never, {}, {}, FIELDS) == []
-
-
-def test_switch_uses_each_store_links():
-    active = _store_meta({"cell_type": _cat(), "CellType": _cat()})
-    candidate = _store_meta({"cell_type": _cat(), "CellType": _cat()})
-    warnings = store_change_warnings(
-        active, candidate,
-        {"cell_type": ("cell_type", None)}, {"cell_type": ("CellType", None)}, FIELDS,
-    )
-    assert warnings == ["The Cell type field would read from column 'CellType' instead of column 'cell_type'."]
-
-
-def test_switch_to_a_constant():
-    active = _store_meta({"org": _cat()})
-    candidate = _store_meta({"org": _cat()})
-    warnings = store_change_warnings(
-        active, candidate,
-        {"organism": ("org", None)}, {"organism": (None, "Homo sapiens")}, FIELDS,
-    )
-    assert warnings == ["The Organism field would read from the constant 'Homo sapiens' instead of column 'org'."]
-
-
-def _switch(old_link, new_link, cols=None):
-    cols = cols or {"org": _cat(), "organism": _cat()}
-    return store_change_warnings(
-        _store_meta(cols), _store_meta(cols),
-        {"organism": old_link}, {"organism": new_link}, FIELDS,
-    )
-
-
-def test_switch_constant_to_column():
-    assert _switch((None, "Homo sapiens"), ("org", None)) == [
-        "The Organism field would read from column 'org' instead of the constant 'Homo sapiens'."]
-
-
-def test_switch_constant_to_a_different_constant():
-    assert _switch((None, "Homo sapiens"), (None, "Mus musculus")) == [
-        "The Organism field would read from the constant 'Mus musculus' instead of the constant 'Homo sapiens'."]
-
-
-def test_switch_constant_to_nothing():
-    assert _switch((None, "Homo sapiens"), (None, None), cols={"donor": _cat()}) == [
-        "The Organism field would have no column assigned; it reads from the constant 'Homo sapiens' in the live version."]
-
-
-def test_same_constant_is_silent():
-    assert _switch((None, "Homo sapiens"), (None, "Homo sapiens")) == []
+    assert store_change_warnings(ACTIVE, never, {}, FIELDS) == []

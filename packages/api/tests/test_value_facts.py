@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 import pytest_asyncio
 import zarr
-from sqlmodel import SQLModel, select
+from sqlmodel import SQLModel
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from cell_explorer_api.db import create_engine
@@ -16,7 +16,7 @@ from cell_explorer_api.db.models import (
     Datasource,
     DatasourceType,
 )
-from cell_explorer_api.services.dataset_stores import add_store, get_active_store
+from cell_explorer_api.services.dataset_stores import get_active_store
 from cell_explorer_api.services.metadata_harvest import (
     harvest_and_store,
     harvest_store_metadata,
@@ -202,7 +202,7 @@ async def test_is_primary_pairs_with_is_primary_data(parts, path):
     from sqlmodel import select
 
     session, dataset, store, ds = parts
-    session.add(DatasetFieldBinding(store_id=store.id, field_key="is_primary", source_column="primary"))
+    session.add(DatasetFieldBinding(dataset_id=dataset.id, field_key="is_primary", source_column="primary"))
     await session.flush()
     store.path = path
     row = await harvest_and_store(session, dataset, store, ds)
@@ -214,37 +214,3 @@ async def test_is_primary_pairs_with_is_primary_data(parts, path):
         DatasetValueMap.field_key == "is_primary"))).all()
     assert {(e.source_value, e.target, e.suggestion_source) for e in entries} == {
         ("yes", "true", "file_ids"), ("no", "false", "file_ids")}, "a label with both flags is left"
-
-
-async def test_harvest_counts_use_the_store_links(parts):
-    session, dataset, live, ds = parts
-    session.add(DatasetFieldBinding(store_id=live.id, field_key="cell_type", source_column="big"))
-    live.path = "elsewhere.zarr"  # frees value_facts_v3.zarr for the draft
-    await session.flush()
-    draft = await add_store(session, dataset, datasource_id=ds.id, path="value_facts_v3.zarr")
-    (own,) = (await session.exec(select(DatasetFieldBinding).where(
-        DatasetFieldBinding.store_id == draft.id))).all()
-    own.source_column = "cell_type"
-    await session.flush()
-    row = await harvest_and_store(session, dataset, draft, ds)
-    assert row.value_facts["cell_type"]["counts"] == {"T": 40, "B": 40, "NK": 40}
-
-
-async def test_draft_harvest_does_not_suggest(parts):
-    from cell_explorer_api.services.dataset_stores import activate_store
-    from cell_explorer_api.services.metadata_harvest import suggest_on_activation
-
-    session, dataset, live, ds = parts
-    draft = await add_store(session, dataset, datasource_id=ds.id, path="primary_bool_v3.zarr")
-    session.add(DatasetFieldBinding(store_id=draft.id, field_key="is_primary", source_column="primary"))
-    await session.flush()
-
-    async def maps():
-        return (await session.exec(select(DatasetValueMap))).all()
-
-    before = len(await maps())
-    row = await harvest_and_store(session, dataset, draft, ds)
-    assert len(await maps()) == before
-    await activate_store(session, dataset, draft)
-    await suggest_on_activation(session, dataset, row)
-    assert len(await maps()) > before

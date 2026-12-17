@@ -181,7 +181,7 @@ def _assess(
         if r is not None and r.problem is None and (r.column is not None or r.constant is not None):
             bound.append(key)
         else:
-            described.append(MissingItem(text=f"{label(key)}: no column assigned", tab="fields", field=key))
+            described.append(MissingItem(text=f"{label(key)}: not bound", tab="fields", field=key))
     if metadata is not None and metadata.descriptors is None:
         described.append(MissingItem(text="Refresh metadata to record descriptors", tab="overview"))
     elif metadata is not None and not _gene_symbols_known(metadata, store):

@@ -162,7 +162,7 @@ async def test_explorable_missing_core_binding(seeded):
     c = await _run(seeded, slug)
     assert c.level == "explorable"
     assert c.missing["explorable"] == []
-    item = next(i for i in c.missing["described"] if i.text == "Assay: no column assigned")
+    item = next(i for i in c.missing["described"] if i.text == "Assay: not bound")
     assert (item.tab, item.field) == ("fields", "assay")
 
 
@@ -408,7 +408,7 @@ async def test_route_selected_store(seeded, client):
         d = (await s.exec(select(Dataset).where(Dataset.slug == slug))).one()
         active = (await s.exec(select(DatasetStore).where(DatasetStore.dataset_id == d.id))).one()
         other = DatasetStore(dataset_id=d.id, datasource_id=active.datasource_id,
-                             path="other.zarr", version=2, is_active=False)
+                             path="other.zarr", is_active=False)
         s.add(other)
         await s.flush()
         s.add(DatasetStoreMetadata(store_id=other.id, **_metadata(n_obs=0)))
@@ -428,29 +428,3 @@ async def test_route_foreign_store_404(seeded, client):
     res = await client.get(f"/api/admin/datasets/{slug}/conformance",
                            params={"store": str(uuid.uuid4())})
     assert res.status_code == 404
-
-
-async def test_conformance_uses_the_store_links(seeded, client):
-    """A draft whose file names assay `assay_name` is harmonised through its own link."""
-    from cell_explorer_api.db.models import Dataset, DatasetFieldBinding
-    from cell_explorer_api.services.dataset_stores import add_store
-
-    slug, live = await _make(seeded, "r-links", confirm=tuple(VALUES))
-    async with AsyncSession(seeded, expire_on_commit=False) as s:
-        d = (await s.exec(select(Dataset).where(Dataset.slug == slug))).one()
-        draft = await add_store(s, d, datasource_id=d.datasource_id, path="draft.zarr")
-        md = _metadata(skip=("assay",))
-        md["obs_facets"]["assay_name"] = _facets()["assay"]
-        md["value_facts"]["assay_name"] = md["value_facts"].pop("assay")
-        s.add(DatasetStoreMetadata(store_id=draft.id, **md))
-        row = (await s.exec(select(DatasetFieldBinding).where(
-            DatasetFieldBinding.store_id == draft.id,
-            DatasetFieldBinding.field_key == "assay"))).one()
-        row.source_column = "assay_name"
-        s.add(row)
-        await s.commit()
-    res = await client.get(f"/api/admin/datasets/{slug}/conformance", params={"store": str(draft.id)})
-    assert res.status_code == 200, res.text
-    assert res.json()["level"] == "harmonised", res.json()["missing"]
-    res = await client.get(f"/api/admin/datasets/{slug}/conformance")
-    assert res.json()["level"] == "harmonised"

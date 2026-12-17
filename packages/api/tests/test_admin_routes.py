@@ -12,7 +12,6 @@ from cell_explorer_api.db.models import (
     DATASOURCE_TYPE_DESCRIPTIONS, Dataset, DatasetFieldBinding, Datasource, DatasourceType,
 )
 from cell_explorer_api.main import create_app
-from cell_explorer_api.services.dataset_stores import get_active_store
 
 API_KEY = "test-admin-key"
 AUTH_HEADER = {"Authorization": f"Bearer {API_KEY}"}
@@ -574,9 +573,8 @@ def test_admin_dataset_includes_bindings(seeded_app):
                     obs_facets={"cell_type": facts, "author_cell_type": facts},
                 ),
             )
-            m = (await session.exec(select(Dataset).where(Dataset.slug == "m"))).one()
             session.add(DatasetFieldBinding(
-                store_id=(await get_active_store(session, m.id)).id,
+                dataset_id=(await session.exec(select(Dataset).where(Dataset.slug == "m"))).one().id,
                 field_key="cell_type", source_column="author_cell_type"))
             await session.commit()
 

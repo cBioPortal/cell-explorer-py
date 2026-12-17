@@ -277,7 +277,7 @@ def authed(tmp_path, monkeypatch):
                            is_public=False, required_roles=roles)
             db.add(ds)
             db.flush()
-            db.add(m.DatasetStore(dataset_id=ds.id, datasource_id=src.id, path=ds.path, version=1, is_active=True))
+            db.add(m.DatasetStore(dataset_id=ds.id, datasource_id=src.id, path=ds.path, is_active=True))
         db.add(um.UserAccount(issuer=ISSUER, provider_sub="gone", name="G", email="g@example.org",
                               disabled_at=m.utcnow()))
         db.commit()

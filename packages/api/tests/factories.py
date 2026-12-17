@@ -12,7 +12,6 @@ from cell_explorer_api.db.models import (
     DatasetStoreMetadata,
     Datasource,
     ReferenceRelease,
-    utcnow,
 )
 from cell_explorer_api.reference.releases import REFERENCES
 
@@ -25,26 +24,21 @@ async def make_dataset(
     path: str | None = None,
     metadata: dict | None = None,
     bindings: Mapping[str, tuple[str | None, str | None]] | None = None,
-    default_view: dict | None = None,
     **fields,
 ) -> Dataset:
     """A dataset with its active store and, if `metadata` is given, that store's metadata row.
 
     `bindings` maps field key -> (source_column, constant): one binding row each
-    ((None, None) = none) on the active store, which also gets `default_view`.
-    The fields must exist. `path` defaults to
+    ((None, None) = none). The fields must exist. `path` defaults to
     "<slug>.zarr" and `name` to the slug. Flushed, not committed.
     """
     path = path if path is not None else f"{slug}.zarr"
     fields.setdefault("name", slug)
-    dataset = Dataset(
-        datasource_id=datasource.id, slug=slug, path=path, last_store_version=1, **fields
-    )
+    dataset = Dataset(datasource_id=datasource.id, slug=slug, path=path, **fields)
     session.add(dataset)
     await session.flush()
     store = DatasetStore(
-        dataset_id=dataset.id, datasource_id=datasource.id, path=path, version=1, is_active=True,
-        last_live_at=utcnow(), default_view=default_view,
+        dataset_id=dataset.id, datasource_id=datasource.id, path=path, is_active=True
     )
     session.add(store)
     await session.flush()
@@ -53,7 +47,7 @@ async def make_dataset(
         await session.flush()
     for key, (column, constant) in (bindings or {}).items():
         session.add(DatasetFieldBinding(
-            store_id=store.id, field_key=key, source_column=column, constant=constant,
+            dataset_id=dataset.id, field_key=key, source_column=column, constant=constant,
         ))
     if bindings:
         await session.flush()

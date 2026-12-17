@@ -38,8 +38,8 @@ from cell_explorer_api.services.fields import (
     column_tags,
     filter_values,
     load_all_bindings,
+    load_bindings,
     load_fields,
-    load_store_bindings,
     resolve_for_dataset,
 )
 
@@ -207,7 +207,7 @@ def _dataset_to_response(
     fields: Sequence[FieldDef],
     bindings: Bindings,
 ) -> DatasetResponse:
-    """Convert a Dataset model to API response; `bindings` are `store`'s rows."""
+    """Convert a Dataset model to API response; `bindings` are the dataset's rows."""
     url = store_url(datasource, store) if dataset.is_public else None
     # Unserved metadata (no successful harvest) contributes no columns, so such a
     # dataset's filter values come from constants only.
@@ -222,7 +222,7 @@ def _dataset_to_response(
         is_public=dataset.is_public,
         url=url,
         chat_enabled=dataset.chat_enabled,
-        default_view=store.default_view,
+        default_view=dataset.default_view,
         collection=(
             _collection_ref(dataset.collection)
             if dataset.collection is not None
@@ -342,7 +342,7 @@ async def get_dataset(
         return JSONResponse(status_code=status, content=body.model_dump())
     return _dataset_to_response(
         dataset, target_store, datasource, metadata,
-        await load_fields(db), await load_store_bindings(db, target_store.id),
+        await load_fields(db), await load_bindings(db, dataset.id),
     )
 
 

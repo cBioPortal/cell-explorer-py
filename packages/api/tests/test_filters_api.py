@@ -133,10 +133,8 @@ def test_filter_toggle_keeps_binding(client, app):
     async def add():
         async with AsyncSession(app.state.db_engine) as s:
             from cell_explorer_api.db.models import Dataset
-            from cell_explorer_api.services.dataset_stores import get_active_store
             ds = (await s.exec(select(Dataset))).first()
-            store = await get_active_store(s, ds.id)
-            s.add(DatasetFieldBinding(store_id=store.id, field_key="tissue", source_column="grade"))
+            s.add(DatasetFieldBinding(dataset_id=ds.id, field_key="tissue", source_column="grade"))
             await s.commit()
 
     asyncio.run(add())

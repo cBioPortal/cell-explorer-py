@@ -47,7 +47,7 @@ def _dataset(datasource: Datasource, path: str) -> Dataset:
 def _store(dataset: Dataset) -> DatasetStore:
     """An unsaved store at the dataset's path — harvest reads the store's path."""
     return DatasetStore(
-        dataset_id=dataset.id, datasource_id=dataset.datasource_id, path=dataset.path, version=1
+        dataset_id=dataset.id, datasource_id=dataset.datasource_id, path=dataset.path
     )
 
 
@@ -249,7 +249,7 @@ async def test_harvest_reads_the_store_path_not_the_dataset_path(zarr_server):
     datasource = _datasource(zarr_server)
     dataset = _dataset(datasource, "does_not_exist.zarr")
     store = DatasetStore(
-        dataset_id=dataset.id, datasource_id=datasource.id, path="tiny_v3.zarr", version=1
+        dataset_id=dataset.id, datasource_id=datasource.id, path="tiny_v3.zarr"
     )
     outcome = await harvest_store_metadata(dataset, store, datasource)
     assert outcome.status == "ok"

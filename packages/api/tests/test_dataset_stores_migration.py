@@ -157,11 +157,10 @@ def test_downgrade_refreshes_old_metadata_from_active_stores(tmp_path):
             )
         store_id = uuid.uuid4().hex
         conn.execute(
-            "INSERT INTO dataset_stores (id, dataset_id, datasource_id, path, version, "
-            "is_active, descriptor_overrides, created_at, updated_at) "
-            "VALUES (?, ?, ?, ?, ?, 1, '{}', datetime('now'), datetime('now'))",
-            (store_id, dataset_id, datasource_id, f"{dataset_id}-v2.zarr",
-             2 if dataset_id == kept else 1),
+            "INSERT INTO dataset_stores (id, dataset_id, datasource_id, path, is_active, "
+            "descriptor_overrides, created_at, updated_at) "
+            "VALUES (?, ?, ?, ?, 1, '{}', datetime('now'), datetime('now'))",
+            (store_id, dataset_id, datasource_id, f"{dataset_id}-v2.zarr"),
         )
         conn.execute(
             "INSERT INTO dataset_store_metadata (store_id, n_obs, last_attempt_at, status) "

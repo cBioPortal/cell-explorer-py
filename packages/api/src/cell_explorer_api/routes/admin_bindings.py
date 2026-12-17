@@ -4,7 +4,7 @@ import uuid
 from collections import Counter
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import select
@@ -18,14 +18,14 @@ from cell_explorer_api.db.models import (
     DatasetStoreMetadata,
     utcnow,
 )
-from cell_explorer_api.services.dataset_stores import ACTIVE_STORE_JOIN, store_of
+from cell_explorer_api.services.dataset_stores import ACTIVE_STORE_JOIN, get_active_store
 from cell_explorer_api.services.fields import (
     Resolved,
     column_facts,
     is_eligible,
     load_all_bindings,
+    load_bindings,
     load_fields,
-    load_store_bindings,
     resolve_for_dataset,
 )
 
@@ -82,10 +82,8 @@ async def set_binding(
     slug: str,
     key: str,
     body: BindingUpdate,
-    store: uuid.UUID | None = Query(default=None),
     db: AsyncSession = Depends(get_db),
 ) -> FieldBindingResponse:
-    """Set what feeds `key` on one store (default: the active one)."""
     dataset = (await db.exec(select(Dataset).where(Dataset.slug == slug))).first()
     if dataset is None:
         raise HTTPException(status_code=404, detail="Dataset not found")
@@ -93,10 +91,10 @@ async def set_binding(
     field = next((f for f in fields if f.key == key), None)
     if field is None:
         raise HTTPException(status_code=404, detail=f"Field not found: {key}")
-    chosen = await store_of(db, dataset, store)
-    store_id = chosen.id
-    metadata = await _store_metadata(db, store_id)
-    stored = await load_store_bindings(db, store_id)
+    dataset_id = dataset.id
+    store = await get_active_store(db, dataset_id)
+    metadata = await _store_metadata(db, store.id)
+    stored = await load_bindings(db, dataset_id)
 
     new: tuple[str | None, str | None] | None  # None: no row (auto)
     if body.state == "auto":
@@ -130,7 +128,7 @@ async def set_binding(
         row = (
             await db.exec(
                 select(DatasetFieldBinding).where(
-                    DatasetFieldBinding.store_id == store_id,
+                    DatasetFieldBinding.dataset_id == dataset_id,
                     DatasetFieldBinding.field_key == key,
                 )
             )
@@ -139,7 +137,7 @@ async def set_binding(
             await db.delete(row)
         else:
             if row is None:
-                row = DatasetFieldBinding(store_id=store_id, field_key=key)
+                row = DatasetFieldBinding(dataset_id=dataset_id, field_key=key)
             row.source_column, row.constant = new
             db.add(row)
         dataset.updated_at = utcnow()
@@ -147,7 +145,7 @@ async def set_binding(
         await db.commit()
         if metadata is not None:
             await db.refresh(metadata)  # commit expired it
-        stored = await load_store_bindings(db, store_id)
+        stored = await load_bindings(db, dataset_id)
     return binding_response(resolve_for_dataset(metadata, stored, fields)[key])
 
 

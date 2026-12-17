@@ -23,8 +23,6 @@ RETIRED_TABLES = {"dataset_metadata"}
 # a later contract migration drops them.
 RETIRED_COLUMNS = {
     ("datasets", "facet_columns"),
-    ("datasets", "default_view"),
-    ("dataset_field_bindings", "dataset_id"),
     ("filters", "label"),
     ("filters", "canonical"),
     ("filters", "suggested"),
@@ -36,8 +34,6 @@ def _include_object(obj, name, type_, reflected, compare_to) -> bool:
         return name not in RETIRED_TABLES
     if type_ == "column":
         return (obj.table.name, name) not in RETIRED_COLUMNS
-    if type_ == "foreign_key_constraint":  # a retired column keeps its foreign key
-        return not all((obj.table.name, c) in RETIRED_COLUMNS for c in obj.column_keys)
     return True
 
 

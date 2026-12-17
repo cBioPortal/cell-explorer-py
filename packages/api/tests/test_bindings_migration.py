@@ -200,8 +200,6 @@ async def test_migration_preserves_filter_bar(tmp_path):
     assert fks == {("datasets", "dataset_id", "id", "CASCADE"),
                    ("fields", "field_key", "key", "NO ACTION")}
 
-    # The app's loaders read the current schema (bindings on the active store).
-    _alembic(url, "head")
     engine = create_engine(url)
     async with AsyncSession(engine) as session:
         fields = await load_fields(session)
