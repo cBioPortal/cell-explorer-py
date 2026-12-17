@@ -53,15 +53,12 @@ def tags(columns, bindings, fields=FIELDS):
 
 # --- ported resolver cases ---
 
-def test_ontology_term_id_column_can_feed_a_field():
-    assert is_eligible("cell_type_ontology_term_id", "categorical", 5)
-
-
 def test_eligibility():
     assert is_eligible("cell_type", "categorical", 1000)
     assert not is_eligible("cell_type", "categorical", 1001)
     assert not is_eligible("cell_type", "categorical", None)
     assert not is_eligible("total_counts", "numeric", None)
+    assert not is_eligible("cell_type_ontology_term_id", "categorical", 5)
     assert not is_eligible("cell_type", None, None)
 
 def test_auto_matches_only_the_exact_canonical_name():

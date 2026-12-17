@@ -90,7 +90,7 @@ async def add_store(
         for b in rows:
             db.add(DatasetFieldBinding(
                 store_id=store.id, field_key=b.field_key,
-                source_column=b.source_column, constant=b.constant, id_column=b.id_column,
+                source_column=b.source_column, constant=b.constant,
             ))
         await db.flush()
     return store

@@ -234,7 +234,7 @@ def _dataset_to_response(
 
 
 # Catalogue, collection and admin list queries never read the value facts; they can be large.
-DEFER_FACTS = (defer(DatasetStoreMetadata.value_facts),)
+DEFER_FACTS = (defer(DatasetStoreMetadata.value_facts), defer(DatasetStoreMetadata.uns_facts))
 
 
 @router.get("/datasets")

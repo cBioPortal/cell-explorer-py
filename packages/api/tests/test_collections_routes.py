@@ -238,6 +238,7 @@ def test_collection_detail_does_not_load_value_facts(seeded_app, monkeypatch):
         async with AsyncSession(seeded_app.state.db_engine) as s:
             row = (await s.exec(select(DatasetStoreMetadata))).one()
             row.value_facts = {"cell_type": {"values": ["SECRET-VALUE"]}}
+            row.uns_facts = {"schema_version": "SECRET-UNS"}
             s.add(row)
             await s.commit()
 
@@ -253,4 +254,4 @@ def test_collection_detail_does_not_load_value_facts(seeded_app, monkeypatch):
     monkeypatch.setattr(routes, "_dataset_to_response", spy)
     res = TestClient(seeded_app).get("/api/collections/open-study")
     assert res.status_code == 200, res.text
-    assert seen and all("value_facts" in unloaded for unloaded in seen)
+    assert seen and all({"value_facts", "uns_facts"} <= unloaded for unloaded in seen)

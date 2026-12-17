@@ -29,20 +29,24 @@ from cell_explorer_api.services.fields import (
     FieldDef,
     load_fields,
     load_store_bindings,
-    load_store_id_columns,
     resolve_bindings,
     resolve_for_dataset,
 )
 from cell_explorer_api.services.store_metadata import (
     StoreMetadata,
     extract_store_metadata,
+    obs_column_raw_dtype,
 )
-from cell_explorer_api.services.value_facts import count_and_pair
+from cell_explorer_api.services.value_facts import (
+    PRIMARY_COLUMN,
+    count_and_pair,
+    sibling_id_column,
+)
 from cell_explorer_api.services.value_map.store import apply_suggestions
 from cell_explorer_api.services.value_map.view import mapped_fields, recorded_values
 
-# Columns to count -> the IDs column an administrator set for the field each feeds, or None.
-CountColumns = Callable[[StoreMetadata], Mapping[str, str | None]]
+# Columns to count -> the canonical name of the schema field each feeds.
+CountColumns = Callable[[StoreMetadata], Mapping[str, str]]
 
 log = structlog.get_logger(__name__)
 
@@ -57,6 +61,10 @@ class HarvestOutcome:
     error: str | None = None
 
 
+def _is_bool(zarr_store: ZarrStore, column: str) -> bool:
+    return obs_column_raw_dtype(zarr_store, column).lstrip("|<>") in ("bool", "b1")
+
+
 async def _add_counts(
     zarr_store: ZarrStore, metadata: StoreMetadata, count_columns: CountColumns, ds: str
 ) -> StoreMetadata:
@@ -67,55 +75,20 @@ async def _add_counts(
         log.warning("harvest.count_columns_failed", ds=ds, error=str(exc))
         return metadata
     facts = {column: dict(entry) for column, entry in metadata.value_facts.items()}
-    for column, id_column in wanted.items():
+    obs_columns = set(metadata.obs_columns)
+    for column, canonical in wanted.items():
         entry = facts.get(column)
         if entry is None:
             continue
-        counts, pairs = await count_and_pair(zarr_store, column, id_column)
-        if id_column is not None and pairs is None:
-            # The IDs column is missing or unreadable in this version: keep the counts.
-            counts, _ = await count_and_pair(zarr_store, column, None)
-        entry.update(counts=counts, id_pairs=pairs, id_column=id_column if pairs is not None else None)
-    return replace(metadata, value_facts=facts)
-
-
-def _store_url(store: DatasetStore, datasource: Datasource) -> str:
-    return f"{datasource.fetch_base_url}/{store.path}"
-
-
-def _store_headers(dataset: Dataset, store: DatasetStore, datasource: Datasource) -> dict[str, str]:
-    """Request headers for one store: none for a public dataset, else minted credentials."""
-    if dataset.is_public:
-        return {}
-    return credential_to_headers(mint_credentials(datasource, store.path))
-
-
-async def open_store_zarr(dataset: Dataset, store: DatasetStore, datasource: Datasource) -> ZarrStore:
-    """Open one store's Zarr the way a harvest does. Raises on any failure."""
-    return await ZarrStore.open(
-        _store_url(store, datasource), headers=_store_headers(dataset, store, datasource))
-
-
-async def pair_field_ids(
-    metadata: DatasetStoreMetadata, zarr_store: ZarrStore | None, column: str, id_column: str | None,
-) -> None:
-    """Record `column`'s value -> ID pairs read from `id_column` on `metadata.value_facts`.
-
-    With `id_column` None the pairs are dropped and the file is not read, so
-    clearing always works. Raises ValueError when the IDs column cannot be read.
-    """
-    facts = {name: dict(entry) for name, entry in (metadata.value_facts or {}).items()}
-    entry = facts.get(column)
-    if entry is None:
-        return  # values not recorded: a refresh pairs them
-    if id_column is None:
-        entry.update(id_pairs=None, id_column=None)
-    else:
-        counts, pairs = await count_and_pair(zarr_store, column, id_column)
-        if pairs is None:
-            raise ValueError(f"Could not read {id_column}")
+        id_column = entry["id_column"] or sibling_id_column(column, obs_columns, canonical)
+        # is_primary_data is usually a bool column, so it has no value facts of its own.
+        id_is_bool = id_column == PRIMARY_COLUMN and id_column not in facts and _is_bool(
+            zarr_store, id_column)
+        if id_column not in facts and not id_is_bool:
+            id_column = None
+        counts, pairs = await count_and_pair(zarr_store, column, id_column, id_is_bool=id_is_bool)
         entry.update(counts=counts, id_pairs=pairs, id_column=id_column)
-    metadata.value_facts = facts
+    return replace(metadata, value_facts=facts)
 
 
 async def harvest_store_metadata(
@@ -135,18 +108,22 @@ async def harvest_store_metadata(
     # network views of a datasource (docker-compose maps zarr-server to a host
     # port the API container cannot reach). The credential token is signed for
     # the store path, not the URL, so it works either way.
-    url = _store_url(store, datasource)
-    try:
-        headers = _store_headers(dataset, store, datasource)
-    except Exception as exc:
-        # Broad on purpose: mint_credentials/credential_to_headers can raise
-        # more than CredentialError (e.g. OSError reading a corrupt/unreadable
-        # HTTP_TOKEN private key file, jwt.exceptions.InvalidKeyError for bad
-        # PEM contents). Every un-mintable-credential failure must become a
-        # recorded error, never propagate.
-        log.warning("harvest.credential_mint_failed", ds=dataset.slug, error=str(exc))
-        message = f"{type(exc).__name__}: {exc}"
-        return HarvestOutcome(status="error", error=message[:MAX_ERROR_LENGTH])
+    url = f"{datasource.fetch_base_url}/{store.path}"
+
+    if dataset.is_public:
+        headers: dict[str, str] = {}
+    else:
+        try:
+            headers = credential_to_headers(mint_credentials(datasource, store.path))
+        except Exception as exc:
+            # Broad on purpose: mint_credentials/credential_to_headers can raise
+            # more than CredentialError (e.g. OSError reading a corrupt/unreadable
+            # HTTP_TOKEN private key file, jwt.exceptions.InvalidKeyError for bad
+            # PEM contents). Every un-mintable-credential failure must become a
+            # recorded error, never propagate.
+            log.warning("harvest.credential_mint_failed", ds=dataset.slug, error=str(exc))
+            message = f"{type(exc).__name__}: {exc}"
+            return HarvestOutcome(status="error", error=message[:MAX_ERROR_LENGTH])
 
     try:
         zarr_store = await ZarrStore.open(url, headers=headers)
@@ -208,6 +185,7 @@ async def store_harvest_result(
         row.strata = md.strata
         row.descriptors = dict(md.descriptors)
         row.value_facts = dict(md.value_facts)
+        row.uns_facts = dict(md.uns_facts)
         row.fetched_at = now
         row.error = None
     else:
@@ -234,12 +212,11 @@ async def _auto_suggest(
         started = (await db.exec(select(DatasetValueMap.field_key).where(
             DatasetValueMap.dataset_id == dataset.id).distinct())).all()
         listed = mapped_fields(resolved, field_defs)
-        id_columns = await load_store_id_columns(db, row.store_id)
     except Exception as exc:
         log.warning("value_map.auto_suggest_failed", ds=dataset.slug, error=str(exc), exc_info=True)
         return
     for f in listed:
-        recorded = recorded_values(resolved[f.key], facts, id_columns.get(f.key))
+        recorded = recorded_values(resolved[f.key], facts)
         if f.key in started or recorded is None:
             continue
         values, id_pairs = recorded
@@ -264,7 +241,6 @@ async def harvest_and_store(
     # Counts are only worth their reads for the columns feeding schema fields.
     field_defs = await load_fields(db)
     bindings = await load_store_bindings(db, store.id)
-    id_columns = await load_store_id_columns(db, store.id)
 
     def count_columns(md: StoreMetadata) -> dict[str, str]:
         columns = [
@@ -275,11 +251,11 @@ async def harvest_and_store(
             for name, f in md.obs_facets.items()
         ]
         resolved = resolve_bindings(columns, bindings, field_defs)
-        schema = {f.key for f in field_defs if f.kind == "schema"}
+        canonical = {f.key: f.canonical for f in field_defs if f.kind == "schema"}
         return {
-            r.column: id_columns.get(key)
+            r.column: canonical[key]
             for key, r in resolved.items()
-            if key in schema and r.column is not None and r.problem is None
+            if key in canonical and r.column is not None and r.problem is None
         }
 
     outcome = await harvest_store_metadata(dataset, store, datasource, count_columns)

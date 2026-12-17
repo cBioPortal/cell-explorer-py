@@ -477,10 +477,6 @@ async def test_value_map_on_postgres(migrated_url):
                     "values": ["T", "B", "NK"], "counts": {"T": 40, "B": 40, "NK": 40},
                     "id_pairs": {"T": ["CL:0000084"]}, "id_column": "cell_type_ontology_term_id"}},
             ))
-            s.add(DatasetFieldBinding(  # the IDs column an administrator set
-                store_id=(await s.exec(select(DatasetStoreMetadata))).one().store_id,
-                field_key="cell_type", source_column="cell_type",
-                id_column="cell_type_ontology_term_id"))
             await s.commit()
             start = utcnow() - timedelta(seconds=1)
             meta = (await s.exec(select(DatasetStoreMetadata))).one()

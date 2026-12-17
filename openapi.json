@@ -1362,90 +1362,6 @@
         }
       }
     },
-    "/api/admin/datasets/{slug}/fields/{key}/id-column": {
-      "put": {
-        "tags": [
-          "admin"
-        ],
-        "summary": "Set Id Column",
-        "description": "Set or clear the optional IDs column of `key` on one store (default: the active one).\n\nOnly a field that reads from a column can have one. On an auto field the\nauto-matched column is written as the field's column, so the IDs stay with it.",
-        "operationId": "set_id_column_api_admin_datasets__slug__fields__key__id_column_put",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "slug",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Slug"
-            }
-          },
-          {
-            "name": "key",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Key"
-            }
-          },
-          {
-            "name": "store",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string",
-                  "format": "uuid"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Store"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/IdColumnUpdate"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/FieldBindingResponse"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/admin/fields/unbound-columns": {
       "get": {
         "tags": [
@@ -7296,29 +7212,6 @@
               }
             ],
             "title": "Problem"
-          },
-          "id_column": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Id Column"
-          },
-          "id_problem": {
-            "anyOf": [
-              {
-                "type": "string",
-                "const": "missing"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Id Problem"
           }
         },
         "type": "object",
@@ -8012,23 +7905,6 @@
           "at"
         ],
         "title": "HistoryRow"
-      },
-      "IdColumnUpdate": {
-        "properties": {
-          "column": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Column"
-          }
-        },
-        "type": "object",
-        "title": "IdColumnUpdate"
       },
       "InfoResponse": {
         "properties": {

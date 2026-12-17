@@ -37,16 +37,14 @@ from cell_explorer_api.services.dataset_stores import (
 )
 from cell_explorer_api.services.lineage import load_lineage, set_lineage
 from cell_explorer_api.services.default_view import DefaultViewError, validate_default_view
-from cell_explorer_api.routes.admin_bindings import FieldBindingResponse, binding_response, obs_names
+from cell_explorer_api.routes.admin_bindings import FieldBindingResponse, binding_response
 from cell_explorer_api.services.fields import (
     Bindings,
     FieldDef,
     column_tags,
     load_all_bindings,
     load_fields,
-    load_id_columns_for_stores,
     load_store_bindings,
-    load_store_id_columns,
     resolve_for_dataset,
 )
 from cell_explorer_api.services.metadata_harvest import harvest_and_store, suggest_on_activation
@@ -290,15 +288,12 @@ async def _dataset_to_admin_response(
     fields: Sequence[FieldDef] | None = None,
     bindings: Bindings | None = None,
     derived_from: list[str] | None = None,
-    id_columns: Mapping[str, str] | None = None,
 ) -> DatasetAdminResponse:
     """`fields`, `bindings` (`store`'s rows) and `derived_from` are loaded when not given."""
     if fields is None:
         fields = await load_fields(db)
     if bindings is None:
         bindings = await load_store_bindings(db, store.id)
-    if id_columns is None:
-        id_columns = await load_store_id_columns(db, store.id)
     if derived_from is None:
         derived_from = (await load_lineage(db, [dataset.id])).get(dataset.id, [])
     resolved = resolve_for_dataset(metadata, bindings, fields)
@@ -319,9 +314,7 @@ async def _dataset_to_admin_response(
         mcp_enabled=dataset.mcp_enabled,
         primary_status=dataset.primary_status,
         derived_from=derived_from,
-        bindings=[
-            binding_response(r, id_columns.get(r.field), obs_names(metadata)) for r in resolved.values()
-        ],
+        bindings=[binding_response(r) for r in resolved.values()],
         metadata=_metadata_response(metadata, column_tags(resolved, fields)),
     )
 
@@ -426,11 +419,9 @@ async def list_datasets_admin(
     rows = (await db.exec(statement)).all()
     fields = await load_fields(db)
     bindings = await load_all_bindings(db, (d.id for d, _, _ in rows))
-    id_columns = await load_id_columns_for_stores(db, [s.id for _, s, _ in rows])
     lineage = await load_lineage(db, [d.id for d, _, _ in rows])
     return DatasetAdminListResponse(datasets=[
-        await _dataset_to_admin_response(
-            db, d, s, m, fields, bindings[d.id], lineage.get(d.id, []), id_columns[s.id])
+        await _dataset_to_admin_response(db, d, s, m, fields, bindings[d.id], lineage.get(d.id, []))
         for d, s, m in rows
     ])
 

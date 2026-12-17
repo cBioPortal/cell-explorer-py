@@ -21,7 +21,7 @@ from zarr_access import AnnDataStore, StrataStore, ZarrStore
 from cell_explorer_api.services.descriptors import detect_descriptors
 from cell_explorer_api.services import fields
 from cell_explorer_api.services import value_facts as vf
-from cell_explorer_api.services.value_facts import read_categories
+from cell_explorer_api.services.value_facts import ID_SUFFIX, read_categories
 
 log = structlog.get_logger(__name__)
 
@@ -58,6 +58,8 @@ class StoreMetadata:
     descriptors: dict = field(default_factory=dict)
     # column -> {"values", "counts", "id_pairs", "id_column"}; see value_facts.
     value_facts: dict = field(default_factory=dict)
+    # schema_version, organism_ontology_term_id from uns scalars.
+    uns_facts: dict = field(default_factory=dict)
 
 
 async def _layer_keys(zarr_store: ZarrStore) -> list[str]:
@@ -195,6 +197,7 @@ def _eligible_for_values(column: str, facet: ObsFacet) -> bool:
         facet.dtype == "categorical"
         and facet.cardinality is not None
         and facet.cardinality <= fields.FACET_VALUE_CAP
+        and not column.endswith(ID_SUFFIX)
     )
 
 
@@ -231,7 +234,13 @@ async def _harvest_value_facts(
             values = await vf.read_categories(zarr_store, column)
         except Exception:
             continue
-        out[column] = {"values": values, "counts": None, "id_pairs": None, "id_column": None}
+        id_column = vf.sibling_id_column(column, present)
+        out[column] = {
+            "values": values, "counts": None, "id_pairs": None, "id_column": id_column,
+        }
+    for entry in out.values():
+        if entry["id_column"] not in out:
+            entry["id_column"] = None
     return out
 
 
@@ -301,4 +310,5 @@ async def extract_store_metadata(
         obsm_ncols=await obsm_ncols(zarr_store, obsm_keys),
         descriptors=await detect_descriptors(zarr_store, anndata, source=source, ds=ds),
         value_facts=value_facts,
+        uns_facts=await vf.read_uns_facts(zarr_store),
     )

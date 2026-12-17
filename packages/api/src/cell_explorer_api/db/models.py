@@ -204,9 +204,12 @@ class DatasetStoreMetadata(SQLModel, table=True):
     # strata read failed); {"schema_version": None, "atomic": None, "coarse": []}
     # = harvested, no strata.
     strata: dict | None = SQLField(default=None, sa_column=Column(JSON, nullable=True))
-    # Per obs column, the distinct values and counts behind the value map,
-    # uninterpreted like obs_facets.
+    # Per obs column, the distinct values and counts behind the value map; per
+    # uns key, the harvested fact. Both uninterpreted, like obs_facets.
     value_facts: dict = SQLField(
+        default_factory=dict, sa_column=Column(JSON, nullable=False, server_default="{}")
+    )
+    uns_facts: dict = SQLField(
         default_factory=dict, sa_column=Column(JSON, nullable=False, server_default="{}")
     )
     # Detected descriptors (x_value_type, gene_symbol_column, gene_id_type,
@@ -340,8 +343,6 @@ class DatasetFieldBinding(SQLModel, table=True):
 
     `source_column` set = that obs column, `constant` set = one value for every
     cell, both null = none (the field is blocked on this store).
-    `id_column`, optional and set only by an administrator, names a column of
-    ontology IDs for the field's values; it is only set with `source_column`.
     """
 
     __tablename__ = "dataset_field_bindings"
@@ -358,7 +359,6 @@ class DatasetFieldBinding(SQLModel, table=True):
     field_key: str = SQLField(foreign_key="fields.key")
     source_column: str | None = None
     constant: str | None = None
-    id_column: str | None = None
 
 
 class DatasetValueMap(SQLModel, table=True):

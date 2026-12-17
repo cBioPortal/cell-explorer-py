@@ -3,7 +3,6 @@ activate, delete."""
 
 import uuid
 from datetime import datetime
-from collections.abc import Mapping
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Response
@@ -29,7 +28,7 @@ from cell_explorer_api.routes.admin import (
     _dataset_to_admin_response,
     _metadata_response,
 )
-from cell_explorer_api.routes.admin_bindings import FieldBindingResponse, binding_response, obs_names
+from cell_explorer_api.routes.admin_bindings import FieldBindingResponse, binding_response
 from cell_explorer_api.services.dataset_stores import (
     StoreConflict,
     activate_store,
@@ -50,9 +49,7 @@ from cell_explorer_api.services.fields import (
     column_tags,
     load_bindings_for_stores,
     load_fields,
-    load_id_columns_for_stores,
     load_store_bindings,
-    load_store_id_columns,
     resolve_for_dataset,
 )
 from cell_explorer_api.services.metadata_harvest import harvest_and_store, suggest_on_activation
@@ -166,9 +163,8 @@ def _store_response(
     metadata: DatasetStoreMetadata | None,
     fields: tuple[FieldDef, ...],
     bindings: Bindings,
-    id_columns: Mapping[str, str],
 ) -> StoreResponse:
-    """`bindings` and `id_columns` are `store`'s own rows, resolved against its own columns."""
+    """`bindings` are `store`'s own rows, resolved against its own columns."""
     resolved = resolve_for_dataset(metadata, bindings, fields)
     return StoreResponse(
         id=str(store.id),
@@ -182,9 +178,7 @@ def _store_response(
         metadata=_metadata_response(metadata, column_tags(resolved, fields)),
         explorable_problems=explorable_problems(metadata),
         descriptors=_store_descriptors(store, metadata),
-        bindings=[
-            binding_response(r, id_columns.get(r.field), obs_names(metadata)) for r in resolved.values()
-        ],
+        bindings=[binding_response(r) for r in resolved.values()],
         default_view=store.default_view,
     )
 
@@ -193,8 +187,7 @@ async def _load_store_response(
     db: AsyncSession, store: DatasetStore, metadata: DatasetStoreMetadata | None
 ) -> StoreResponse:
     return _store_response(
-        store, metadata, await load_fields(db), await load_store_bindings(db, store.id),
-        await load_store_id_columns(db, store.id),
+        store, metadata, await load_fields(db), await load_store_bindings(db, store.id)
     )
 
 
@@ -210,11 +203,9 @@ async def list_stores(slug: str, db: AsyncSession = Depends(get_db)) -> StoreLis
     ).all()
     fields = await load_fields(db)
     bindings = await load_bindings_for_stores(db, [s.id for s in stores])
-    id_columns = await load_id_columns_for_stores(db, [s.id for s in stores])
     return StoreListResponse(
         stores=[
-            _store_response(s, await _metadata(db, s.id), fields, bindings[s.id], id_columns[s.id])
-            for s in stores
+            _store_response(s, await _metadata(db, s.id), fields, bindings[s.id]) for s in stores
         ]
     )
 
