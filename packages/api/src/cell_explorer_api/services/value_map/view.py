@@ -15,6 +15,7 @@ from sqlmodel import col, select, tuple_
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from cell_explorer_api.db.models import (
+    DatasetStore,
     DatasetStoreMetadata,
     DatasetValueMap,
     DatasetValueMapHistory,
@@ -22,7 +23,9 @@ from cell_explorer_api.db.models import (
     ReferenceRelease,
 )
 from cell_explorer_api.reference.fields import ORGANISM_LABELS, field_reference
-from cell_explorer_api.services.fields import FieldDef, Resolved
+from cell_explorer_api.services.fields import (
+    FieldDef, Resolved, load_store_bindings, resolve_for_dataset,
+)
 
 HISTORY_ROWS_PER_BATCH = 20
 
@@ -103,6 +106,23 @@ def mapped_fields(resolved: Mapping[str, Resolved], fields: Sequence[FieldDef]) 
                 r.column is not None or r.constant is not None):
             out.append(f)
     return out
+
+
+async def still_recorded(
+    db: AsyncSession, dataset_id: uuid.UUID, fields: Sequence[FieldDef], key: str, value: str,
+) -> bool:
+    """Whether any version of the dataset records `value` for field `key` (as its constant or a column value)."""
+    stores = (await db.exec(select(DatasetStore).where(DatasetStore.dataset_id == dataset_id))).all()
+    for store in stores:
+        metadata = (await db.exec(
+            select(DatasetStoreMetadata).where(DatasetStoreMetadata.store_id == store.id))).first()
+        r = resolve_for_dataset(metadata, await load_store_bindings(db, store.id), fields).get(key)
+        if r is None:
+            continue
+        recorded = recorded_values(r, (metadata.value_facts if metadata else None) or {}, None)
+        if recorded is not None and value in recorded[0]:
+            return True
+    return False
 
 
 def recorded_values(

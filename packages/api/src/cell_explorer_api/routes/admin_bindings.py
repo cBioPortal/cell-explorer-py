@@ -10,7 +10,7 @@ from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import select
 
-from cell_explorer_api.auth.admin import require_admin
+from cell_explorer_api.auth.admin import AdminActor, require_admin
 from cell_explorer_api.db import get_db
 from cell_explorer_api.db.models import (
     Dataset,
@@ -32,6 +32,11 @@ from cell_explorer_api.services.fields import (
     resolve_for_dataset,
 )
 from cell_explorer_api.services.metadata_harvest import open_store_zarr, pair_field_ids
+from cell_explorer_api.services.value_map.store import (
+    Change, InvalidTarget, apply_changes, has_terms, term_label,
+)
+from cell_explorer_api.services.value_map.view import still_recorded
+from cell_explorer_api.routes.admin_value_map import catalog_errors
 
 router = APIRouter(prefix="/admin", tags=["admin"], dependencies=[Depends(require_admin)])
 
@@ -54,6 +59,8 @@ class BindingUpdate(BaseModel):
     state: Literal["auto", "column", "constant", "none"]
     column: str | None = None
     constant: str | None = None
+    # For a field with terms, the constant is picked as a term; its label becomes the constant.
+    term: str | None = None
 
 
 class IdColumnUpdate(BaseModel):
@@ -107,8 +114,15 @@ async def set_binding(
     body: BindingUpdate,
     store: uuid.UUID | None = Query(default=None),
     db: AsyncSession = Depends(get_db),
+    actor: AdminActor = Depends(require_admin),
 ) -> FieldBindingResponse:
-    """Set what feeds `key` on one store (default: the active one)."""
+    """Set what feeds `key` on one store (default: the active one).
+
+    On a field with terms a constant is picked as a term: its label is stored
+    and the dataset's value map records label -> term, confirmed, in the same
+    commit. A constant that goes away takes its map entry with it, unless a
+    version of the dataset still records that value.
+    """
     dataset = (await db.exec(select(Dataset).where(Dataset.slug == slug))).first()
     if dataset is None:
         raise HTTPException(status_code=404, detail="Dataset not found")
@@ -126,7 +140,16 @@ async def set_binding(
         new = None
     elif body.state == "none":
         new = (None, None)
+    elif body.state == "constant" and has_terms(key):
+        if not body.term:
+            raise _invalid(f"term is required for {field.label}")
+        try:
+            new = (None, await term_label(key, body.term))
+        except InvalidTarget as e:
+            raise _invalid(f"{body.term!r} is not allowed for {key}") from e
     elif body.state == "constant":
+        if body.term is not None:
+            raise _invalid(f"{field.label} has no terms")
         constant = (body.constant or "").strip()
         if not constant:
             raise _invalid("constant is required")
@@ -163,6 +186,9 @@ async def set_binding(
             db.add(metadata)
 
     current = stored.get(key)
+    changes: list[tuple[str, Change]] = []
+    if body.state == "constant" and body.term is not None:
+        changes.append(("set", Change(key, new[1], body.term, "confirmed")))
     if new != current:
         row = (
             await db.exec(
@@ -183,6 +209,14 @@ async def set_binding(
             db.add(row)
         dataset.updated_at = utcnow()
         db.add(dataset)
+        await db.flush()
+        old = current[1] if current is not None else None
+        if (old is not None and old != (new or (None, None))[1] and has_terms(key)
+                and not await still_recorded(db, dataset.id, fields, key, old)):
+            changes.append(("clear", Change(key, old, None, None)))
+    if changes:
+        await _write_map(db, dataset.id, changes, actor.label)
+    if new != current or changes:
         await db.commit()
         if metadata is not None:
             await db.refresh(metadata)  # commit expired it
@@ -190,6 +224,23 @@ async def set_binding(
     id_columns = await load_store_id_columns(db, store_id)
     return binding_response(
         resolve_for_dataset(metadata, stored, fields)[key], id_columns.get(key), obs_names(metadata))
+
+
+async def _write_map(
+    db: AsyncSession, dataset_id: uuid.UUID, changes: list[tuple[str, Change]], actor: str,
+) -> None:
+    """The value-map side of a constant change, as one batch; the caller commits."""
+    batch_id = uuid.uuid4()
+    try:
+        with catalog_errors():
+            for action, change in changes:
+                await apply_changes(db, dataset_id, [change], actor=actor, action=action, batch_id=batch_id)
+    except InvalidTarget as e:
+        await db.rollback()
+        raise _invalid(f"{e.target!r} is not allowed for {e.field_key}") from e
+    except HTTPException:
+        await db.rollback()  # nothing of this save is kept
+        raise
 
 
 @router.put("/datasets/{slug}/fields/{key}/id-column")
