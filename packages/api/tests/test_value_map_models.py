@@ -130,7 +130,7 @@ def test_migration_round_trips_and_guards_releases(tmp_path):
     assert {"dataset_value_map", "dataset_value_map_history"} <= _tables(path)
     conn = sqlite3.connect(path)
     cols = {r[1] for r in conn.execute("PRAGMA table_info(dataset_store_metadata)")}
-    assert {"value_facts", "uns_facts"} <= cols
+    assert "value_facts" in cols and "uns_facts" not in cols
     with pytest.raises(sqlite3.IntegrityError):
         conn.execute(
             "INSERT INTO reference_releases (kind, name, organism, version, active, loaded_at) "
@@ -143,7 +143,7 @@ def test_migration_round_trips_and_guards_releases(tmp_path):
     conn = sqlite3.connect(path)
     cols = {r[1] for r in conn.execute("PRAGMA table_info(dataset_store_metadata)")}
     conn.close()
-    assert not cols & {"value_facts", "uns_facts"}
+    assert "value_facts" not in cols
 
     _alembic(url, "head")
     assert {"dataset_value_map", "dataset_value_map_history"} <= _tables(path)

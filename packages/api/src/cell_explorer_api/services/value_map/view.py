@@ -106,13 +106,20 @@ def mapped_fields(resolved: Mapping[str, Resolved], fields: Sequence[FieldDef]) 
 
 
 def recorded_values(
-    r: Resolved, facts: Mapping[str, Mapping],
+    r: Resolved, facts: Mapping[str, Mapping], id_column: str | None,
 ) -> tuple[list[str], Mapping[str, Sequence[str]] | None] | None:
-    """The values a resolved field maps and their id pairs; None when not recorded yet."""
+    """The values a resolved field maps and their id pairs; None when not recorded yet.
+
+    Pairs count only when they were read from `id_column`, the IDs column an
+    administrator set for the field: pairs recorded before it was set, or from
+    another column, are ignored.
+    """
     if r.constant is not None:
         return [r.constant], None
     if r.column in facts:
-        return facts[r.column]["values"], facts[r.column].get("id_pairs")
+        entry = facts[r.column]
+        same = id_column is not None and entry.get("id_column") == id_column
+        return entry["values"], entry.get("id_pairs") if same else None
     return None
 
 
@@ -152,7 +159,7 @@ def store_values(
     facts = (metadata.value_facts if metadata is not None else None) or {}
     out: dict[str, set[str]] = {}
     for f in mapped_fields(resolved, fields):
-        recorded = recorded_values(resolved[f.key], facts)
+        recorded = recorded_values(resolved[f.key], facts, None)
         if recorded is not None:
             out[f.key] = set(recorded[0])
     return out

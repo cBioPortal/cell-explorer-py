@@ -318,7 +318,6 @@ def test_catalogue_does_not_load_value_facts(seeded_app, monkeypatch):
             row = (await s.exec(select(DatasetStoreMetadata).where(
                 DatasetStoreMetadata.n_obs == 12))).first()
             row.value_facts = {"cell_type": {"values": ["SECRET-VALUE"]}}
-            row.uns_facts = {"schema_version": "SECRET-UNS"}
             s.add(row)
             await s.commit()
 
@@ -339,5 +338,5 @@ def test_catalogue_does_not_load_value_facts(seeded_app, monkeypatch):
     single = client.get("/api/datasets/harvested")
     assert listing.json() == before
     assert single.status_code == 200
-    assert seen and all({"value_facts", "uns_facts"} <= unloaded for unloaded in seen)
+    assert seen and all("value_facts" in unloaded for unloaded in seen)
     assert "SECRET" not in listing.text + single.text

@@ -68,8 +68,6 @@ def is_eligible(name: str, dtype: str | None, cardinality: int | None) -> bool:
         dtype == "categorical"
         and cardinality is not None
         and cardinality <= MAP_VALUE_CAP
-        # Ontology ids duplicate a readable column and are never useful labels.
-        and not name.endswith("_ontology_term_id")
     )
 
 

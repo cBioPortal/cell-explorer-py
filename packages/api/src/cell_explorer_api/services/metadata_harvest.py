@@ -35,18 +35,13 @@ from cell_explorer_api.services.fields import (
 from cell_explorer_api.services.store_metadata import (
     StoreMetadata,
     extract_store_metadata,
-    obs_column_raw_dtype,
 )
-from cell_explorer_api.services.value_facts import (
-    PRIMARY_COLUMN,
-    count_and_pair,
-    sibling_id_column,
-)
+from cell_explorer_api.services.value_facts import count_and_pair
 from cell_explorer_api.services.value_map.store import apply_suggestions
 from cell_explorer_api.services.value_map.view import mapped_fields, recorded_values
 
-# Columns to count -> the canonical name of the schema field each feeds.
-CountColumns = Callable[[StoreMetadata], Mapping[str, str]]
+# Columns to count -> the IDs column an administrator set for the field each feeds, or None.
+CountColumns = Callable[[StoreMetadata], Mapping[str, str | None]]
 
 log = structlog.get_logger(__name__)
 
@@ -61,10 +56,6 @@ class HarvestOutcome:
     error: str | None = None
 
 
-def _is_bool(zarr_store: ZarrStore, column: str) -> bool:
-    return obs_column_raw_dtype(zarr_store, column).lstrip("|<>") in ("bool", "b1")
-
-
 async def _add_counts(
     zarr_store: ZarrStore, metadata: StoreMetadata, count_columns: CountColumns, ds: str
 ) -> StoreMetadata:
@@ -75,19 +66,12 @@ async def _add_counts(
         log.warning("harvest.count_columns_failed", ds=ds, error=str(exc))
         return metadata
     facts = {column: dict(entry) for column, entry in metadata.value_facts.items()}
-    obs_columns = set(metadata.obs_columns)
-    for column, canonical in wanted.items():
+    for column, id_column in wanted.items():
         entry = facts.get(column)
         if entry is None:
             continue
-        id_column = entry["id_column"] or sibling_id_column(column, obs_columns, canonical)
-        # is_primary_data is usually a bool column, so it has no value facts of its own.
-        id_is_bool = id_column == PRIMARY_COLUMN and id_column not in facts and _is_bool(
-            zarr_store, id_column)
-        if id_column not in facts and not id_is_bool:
-            id_column = None
-        counts, pairs = await count_and_pair(zarr_store, column, id_column, id_is_bool=id_is_bool)
-        entry.update(counts=counts, id_pairs=pairs, id_column=id_column)
+        counts, pairs = await count_and_pair(zarr_store, column, id_column)
+        entry.update(counts=counts, id_pairs=pairs, id_column=id_column if pairs is not None else None)
     return replace(metadata, value_facts=facts)
 
 
@@ -185,7 +169,6 @@ async def store_harvest_result(
         row.strata = md.strata
         row.descriptors = dict(md.descriptors)
         row.value_facts = dict(md.value_facts)
-        row.uns_facts = dict(md.uns_facts)
         row.fetched_at = now
         row.error = None
     else:
@@ -216,7 +199,7 @@ async def _auto_suggest(
         log.warning("value_map.auto_suggest_failed", ds=dataset.slug, error=str(exc), exc_info=True)
         return
     for f in listed:
-        recorded = recorded_values(resolved[f.key], facts)
+        recorded = recorded_values(resolved[f.key], facts, None)
         if f.key in started or recorded is None:
             continue
         values, id_pairs = recorded
@@ -251,11 +234,11 @@ async def harvest_and_store(
             for name, f in md.obs_facets.items()
         ]
         resolved = resolve_bindings(columns, bindings, field_defs)
-        canonical = {f.key: f.canonical for f in field_defs if f.kind == "schema"}
+        schema = {f.key for f in field_defs if f.kind == "schema"}
         return {
-            r.column: canonical[key]
+            r.column: None
             for key, r in resolved.items()
-            if key in canonical and r.column is not None and r.problem is None
+            if key in schema and r.column is not None and r.problem is None
         }
 
     outcome = await harvest_store_metadata(dataset, store, datasource, count_columns)

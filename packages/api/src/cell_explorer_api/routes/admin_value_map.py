@@ -249,7 +249,7 @@ async def confirm_suggestions(
     else:
         listed = {f.key for f in mapped_fields(ctx.resolved, ctx.fields)}
         facts = (ctx.metadata.value_facts if ctx.metadata is not None else None) or {}
-        recorded = recorded_values(ctx.resolved[field], facts) if field in listed else None
+        recorded = recorded_values(ctx.resolved[field], facts, None) if field in listed else None
         wanted = set(recorded[0]) if recorded is not None else set()
     changes: list[Change] = []
     skipped: list[Skipped] = []
@@ -292,7 +292,7 @@ async def suggest_values(
     facts = (ctx.metadata.value_facts if ctx.metadata is not None else None) or {}
     batch_id, applied = uuid.uuid4(), 0
     for f in listed:
-        recorded = recorded_values(ctx.resolved[f.key], facts)
+        recorded = recorded_values(ctx.resolved[f.key], facts, None)
         if recorded is None:
             continue  # values not recorded yet
         values, id_pairs = recorded

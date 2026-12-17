@@ -134,6 +134,17 @@ async def test_after_refresh_lists_values_and_counts(client):
     assert ct["counts"] == {"mapped": 0, "suggested": 0, "unmapped": 3, "flagged": 0}
 
 
+async def test_suggest_ignores_pairs_from_old_detection(client):
+    await _refresh(client, real_pairs=False)
+    await _set_facts(client, "cell_type", id_pairs=REAL_PAIRS,
+                     id_column="cell_type_ontology_term_id")
+    res = await client.post(f"{BASE}/suggest", json={"field": "cell_type"})
+    assert res.status_code == 200, res.text
+    sources = {v: r["entry"]["source"] for v, r in _rows(await _field(client)).items() if r["entry"]}
+    assert "file_ids" not in sources.values(), sources
+
+
+@pytest.mark.xfail(strict=True, reason="file_ids needs the admin-set IDs column (id-column Task 3)")
 async def test_suggest_then_confirm_all(client):
     await _refresh(client)
     res = await client.post(f"{BASE}/suggest", json={"field": None})
@@ -464,6 +475,7 @@ async def test_organism_constant_suggest_confirm_and_label(client):
         "NCBITaxon:9606", "confirmed", "Homo sapiens", None)
 
 
+@pytest.mark.xfail(strict=True, reason="file_ids needs the admin-set IDs column (id-column Task 3)")
 async def test_organism_set_by_hand_and_from_file_ids(client):
     await _refresh(client)
     res = await client.put("/api/admin/datasets/vf/fields/organism",

@@ -612,7 +612,6 @@ def test_admin_dataset_list_does_not_load_value_facts(seeded_app, monkeypatch):
                     obsm_keys=[], obs_columns=[], var_columns=[], layers=[],
                     fetched_at=datetime.now(timezone.utc).replace(tzinfo=None),
                     value_facts={"cell_type": {"values": ["SECRET-VALUE"]}},
-                    uns_facts={"schema_version": "SECRET-UNS"},
                 ),
             )
             await session.commit()
@@ -629,4 +628,4 @@ def test_admin_dataset_list_does_not_load_value_facts(seeded_app, monkeypatch):
     monkeypatch.setattr(routes, "_dataset_to_admin_response", spy)
     res = TestClient(seeded_app).get("/api/admin/datasets", headers=AUTH_HEADER)
     assert res.status_code == 200, res.text
-    assert seen and all({"value_facts", "uns_facts"} <= unloaded for unloaded in seen)
+    assert seen and all("value_facts" in unloaded for unloaded in seen)

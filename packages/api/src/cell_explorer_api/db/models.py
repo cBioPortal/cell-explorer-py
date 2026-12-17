@@ -204,12 +204,9 @@ class DatasetStoreMetadata(SQLModel, table=True):
     # strata read failed); {"schema_version": None, "atomic": None, "coarse": []}
     # = harvested, no strata.
     strata: dict | None = SQLField(default=None, sa_column=Column(JSON, nullable=True))
-    # Per obs column, the distinct values and counts behind the value map; per
-    # uns key, the harvested fact. Both uninterpreted, like obs_facets.
+    # Per obs column, the distinct values and counts behind the value map,
+    # uninterpreted like obs_facets.
     value_facts: dict = SQLField(
-        default_factory=dict, sa_column=Column(JSON, nullable=False, server_default="{}")
-    )
-    uns_facts: dict = SQLField(
         default_factory=dict, sa_column=Column(JSON, nullable=False, server_default="{}")
     )
     # Detected descriptors (x_value_type, gene_symbol_column, gene_id_type,
