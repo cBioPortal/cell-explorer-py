@@ -1284,6 +1284,7 @@
           "admin"
         ],
         "summary": "Set Binding",
+        "description": "Set what feeds `key` on one store (default: the active one).",
         "operationId": "set_binding_api_admin_datasets__slug__fields__key__put",
         "security": [
           {
@@ -1307,6 +1308,23 @@
             "schema": {
               "type": "string",
               "title": "Key"
+            }
+          },
+          {
+            "name": "store",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Store"
             }
           }
         ],
@@ -1392,6 +1410,23 @@
             "schema": {
               "type": "string",
               "title": "Slug"
+            }
+          },
+          {
+            "name": "store",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Store"
             }
           }
         ],
@@ -1492,7 +1527,7 @@
           "admin"
         ],
         "summary": "Confirm Suggestions",
-        "description": "Confirm the field's suggested entries (those named, or all for its current values).\n\nWith no values named, only suggestions for the values the field has now\n(recorded values, or its constant) are confirmed: orphaned ones are left.\nA suggested target no longer allowed (e.g. after a release upgrade) is\nskipped and reported. Other entries are left alone.",
+        "description": "Confirm the field's suggested entries (those named, or all for its current values).\n\nWith no values named, only suggestions for the values the field has now\n(recorded values, or its constant) are confirmed: orphaned ones are left.\nA suggested target no longer allowed (e.g. after a release upgrade) is\nskipped and reported. Other entries are left alone. `store` picks whose\nvalues count as current (default: the active store's).",
         "operationId": "confirm_suggestions_api_admin_datasets__slug__value_map__field__confirm_post",
         "security": [
           {
@@ -1516,6 +1551,23 @@
             "schema": {
               "type": "string",
               "title": "Field"
+            }
+          },
+          {
+            "name": "store",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Store"
             }
           }
         ],
@@ -1559,7 +1611,7 @@
           "admin"
         ],
         "summary": "Suggest Values",
-        "description": "Suggest targets for the recorded values of one field or every listed field, as one batch.",
+        "description": "Suggest targets for one store's recorded values (default: the active store's), as one batch.",
         "operationId": "suggest_values_api_admin_datasets__slug__value_map_suggest_post",
         "security": [
           {
@@ -1574,6 +1626,23 @@
             "schema": {
               "type": "string",
               "title": "Slug"
+            }
+          },
+          {
+            "name": "store",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Store"
             }
           }
         ],
@@ -3161,6 +3230,122 @@
         }
       }
     },
+    "/api/admin/datasets/{slug}/stores/{store_id}": {
+      "put": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Update Store",
+        "description": "Set this store's default view (None clears it).",
+        "operationId": "update_store_api_admin_datasets__slug__stores__store_id__put",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Slug"
+            }
+          },
+          {
+            "name": "store_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Store Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StoreUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StoreResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Delete Store",
+        "operationId": "delete_store_api_admin_datasets__slug__stores__store_id__delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Slug"
+            }
+          },
+          {
+            "name": "store_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Store Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/admin/datasets/{slug}/stores/{store_id}/descriptors/{name}": {
       "put": {
         "tags": [
@@ -3401,56 +3586,6 @@
                 }
               }
             }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/admin/datasets/{slug}/stores/{store_id}": {
-      "delete": {
-        "tags": [
-          "admin"
-        ],
-        "summary": "Delete Store",
-        "operationId": "delete_store_api_admin_datasets__slug__stores__store_id__delete",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "slug",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Slug"
-            }
-          },
-          {
-            "name": "store_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Store Id"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "Successful Response"
           },
           "422": {
             "description": "Validation Error",
@@ -8819,6 +8954,18 @@
               }
             ],
             "title": "Label"
+          },
+          "copy_from": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Copy From"
           }
         },
         "type": "object",
@@ -8898,9 +9045,25 @@
             ],
             "title": "Label"
           },
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          },
           "is_active": {
             "type": "boolean",
             "title": "Is Active"
+          },
+          "last_live_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Live At"
           },
           "created_at": {
             "type": "string",
@@ -8933,6 +9096,25 @@
                 "type": "null"
               }
             ]
+          },
+          "bindings": {
+            "items": {
+              "$ref": "#/components/schemas/FieldBindingResponse"
+            },
+            "type": "array",
+            "title": "Bindings"
+          },
+          "default_view": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default View"
           }
         },
         "type": "object",
@@ -8941,13 +9123,38 @@
           "datasource_id",
           "path",
           "label",
+          "version",
           "is_active",
+          "last_live_at",
           "created_at",
           "metadata",
           "explorable_problems",
-          "descriptors"
+          "descriptors",
+          "bindings",
+          "default_view"
         ],
         "title": "StoreResponse"
+      },
+      "StoreUpdate": {
+        "properties": {
+          "default_view": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default View"
+          }
+        },
+        "type": "object",
+        "required": [
+          "default_view"
+        ],
+        "title": "StoreUpdate"
       },
       "StrataSummary": {
         "properties": {

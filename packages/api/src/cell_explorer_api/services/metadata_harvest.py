@@ -27,8 +27,8 @@ from cell_explorer_api.services.credentials import credential_to_headers, mint_c
 from cell_explorer_api.services.fields import (
     ColumnFacts,
     FieldDef,
-    load_bindings,
     load_fields,
+    load_store_bindings,
     resolve_bindings,
     resolve_for_dataset,
 )
@@ -240,7 +240,7 @@ async def harvest_and_store(
 
     # Counts are only worth their reads for the columns feeding schema fields.
     field_defs = await load_fields(db)
-    bindings = await load_bindings(db, dataset.id)
+    bindings = await load_store_bindings(db, store.id)
 
     def count_columns(md: StoreMetadata) -> dict[str, str]:
         columns = [
@@ -273,4 +273,4 @@ async def harvest_and_store(
 
 async def suggest_on_activation(db: AsyncSession, dataset: Dataset, row: DatasetStoreMetadata) -> None:
     """Automatic suggestions from a store's harvest once it is the active store; failures are logged."""
-    await _auto_suggest(db, dataset, row, await load_fields(db), await load_bindings(db, dataset.id))
+    await _auto_suggest(db, dataset, row, await load_fields(db), await load_store_bindings(db, row.store_id))

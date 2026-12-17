@@ -1,10 +1,11 @@
 """The dataset schema's fields, and which column or constant feeds each one per dataset.
 
 Fields live in the `fields` table (fixed schema fields plus admin-made custom
-ones); the filters are the fields shown on the homepage. A dataset binds a
-field with a `dataset_field_bindings` row: a column name, a constant, or both
-null (none, the field is blocked). No row is auto: the eligible column named
-exactly the field's canonical, if no other field has it.
+ones); the filters are the fields shown on the homepage. A store binds a field
+with a `dataset_field_bindings` row: a column name, a constant, or both null
+(none, the field is blocked); the active store's rows are the dataset's. No row
+is auto: the eligible column named exactly the field's canonical, if no other
+field has it.
 
 Datasets do not share a schema, so nothing is guessed from column names beyond
 that one exact match. Suggested names are hints shown to admins; they never
@@ -25,7 +26,10 @@ from typing import Literal
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-from cell_explorer_api.db.models import DatasetFieldBinding, DatasetStoreMetadata, Field, Filter
+from cell_explorer_api.db.models import (
+    Dataset, DatasetFieldBinding, DatasetStore, DatasetStoreMetadata, Field, Filter,
+)
+from cell_explorer_api.services.dataset_stores import ACTIVE_STORE_JOIN
 
 # (key, label, canonical). The fixed schema fields, seeded by the fields migration
 # (which freezes its own copy). Only `is_primary` has a canonical other than its key.
@@ -109,26 +113,47 @@ Bindings = dict[str, tuple[str | None, str | None]]  # field key -> (source_colu
 
 
 async def load_bindings(db: AsyncSession, dataset_id: uuid.UUID) -> Bindings:
-    """A dataset's binding rows: field key -> (source_column, constant)."""
-    rows = await db.exec(
-        select(DatasetFieldBinding).where(DatasetFieldBinding.dataset_id == dataset_id)
-    )
-    return {b.field_key: (b.source_column, b.constant) for b in rows}
+    """A dataset's binding rows (its active store's): field key -> (source_column, constant)."""
+    return (await load_all_bindings(db, [dataset_id]))[dataset_id]
 
 
 async def load_all_bindings(
     db: AsyncSession, dataset_ids: Iterable[uuid.UUID],
 ) -> dict[uuid.UUID, Bindings]:
-    """Binding rows for many datasets in one query; every id gets a dict, maybe empty."""
+    """Active-store binding rows for many datasets in one query; every id gets a dict, maybe empty."""
     ids = list(dataset_ids)
     out: dict[uuid.UUID, Bindings] = {i: {} for i in ids}
     if not ids:
         return out
     rows = await db.exec(
-        select(DatasetFieldBinding).where(DatasetFieldBinding.dataset_id.in_(ids))
+        select(Dataset.id, DatasetFieldBinding)
+        .join(DatasetStore, ACTIVE_STORE_JOIN)
+        .join(DatasetFieldBinding, DatasetFieldBinding.store_id == DatasetStore.id)
+        .where(Dataset.id.in_(ids))
+    )
+    for dataset_id, b in rows:
+        out[dataset_id][b.field_key] = (b.source_column, b.constant)
+    return out
+
+
+async def load_store_bindings(db: AsyncSession, store_id: uuid.UUID) -> Bindings:
+    """One store's binding rows, active or not."""
+    return (await load_bindings_for_stores(db, [store_id]))[store_id]
+
+
+async def load_bindings_for_stores(
+    db: AsyncSession, store_ids: Iterable[uuid.UUID],
+) -> dict[uuid.UUID, Bindings]:
+    """Binding rows for many stores in one query; every id gets a dict, maybe empty."""
+    ids = list(store_ids)
+    out: dict[uuid.UUID, Bindings] = {i: {} for i in ids}
+    if not ids:
+        return out
+    rows = await db.exec(
+        select(DatasetFieldBinding).where(DatasetFieldBinding.store_id.in_(ids))
     )
     for b in rows:
-        out[b.dataset_id][b.field_key] = (b.source_column, b.constant)
+        out[b.store_id][b.field_key] = (b.source_column, b.constant)
     return out
 
 

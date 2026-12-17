@@ -14,6 +14,7 @@ from sqlmodel import select
 
 from cell_explorer_api.db.models import Dataset, DatasetFieldBinding, Datasource, DatasourceType
 from cell_explorer_api.main import create_app
+from cell_explorer_api.services.dataset_stores import get_active_store
 from factories import make_dataset
 
 API_KEY = "test-admin-key"
@@ -83,7 +84,8 @@ def _rows(app, slug):
         async with AsyncSession(app.state.db_engine) as session:
             ds = (await session.exec(select(Dataset).where(Dataset.slug == slug))).one()
             rows = (await session.exec(
-                select(DatasetFieldBinding).where(DatasetFieldBinding.dataset_id == ds.id)
+                select(DatasetFieldBinding).where(
+                    DatasetFieldBinding.store_id == (await get_active_store(session, ds.id)).id)
             )).all()
             return {r.field_key: (r.source_column, r.constant) for r in rows}, ds.updated_at
 
@@ -227,7 +229,8 @@ def test_bindings_list_every_field_with_problem(seeded_app):
     async def bind():
         async with AsyncSession(seeded_app.state.db_engine) as session:
             ds = (await session.exec(select(Dataset).where(Dataset.slug == "full"))).one()
-            session.add(DatasetFieldBinding(dataset_id=ds.id, field_key="tissue", source_column="gone"))
+            store = await get_active_store(session, ds.id)
+            session.add(DatasetFieldBinding(store_id=store.id, field_key="tissue", source_column="gone"))
             await session.commit()
 
     asyncio.run(bind())
@@ -305,3 +308,162 @@ def test_requires_admin_auth(seeded_app):
         "/api/admin/datasets/full/fields/tissue", json={"state": "auto"}
     )
     assert res.status_code == 403
+
+
+# --- A draft store's own links (?store=) ---
+
+EXPLORABLE = dict(
+    status="ok", n_obs=10, n_vars=5, zarr_version=3, x_encoding="array",
+    obsm_keys=["X_umap"], obsm_ncols={"X_umap": 2}, var_columns=[], layers=[],
+)
+LIVE_VIEW = {"pointSize": 2}
+
+
+def _cat(*values):
+    return {"dtype": "categorical", "cardinality": len(values), "values": list(values)}
+
+
+@pytest_asyncio.fixture()
+async def draft_app(app, seed_filters):
+    """Dataset `lv`: live store links cell_type to `ct`; a draft (a copy of live's
+    links and view) whose file has `CellType` instead. Dataset `ot` is another one."""
+    from cell_explorer_api.db.models import DatasetStoreMetadata, utcnow
+    from cell_explorer_api.services.dataset_stores import add_store
+
+    engine = create_engine("sqlite+aiosqlite://")
+    async with engine.begin() as conn:
+        await conn.run_sync(SQLModel.metadata.create_all)
+    async with AsyncSession(engine, expire_on_commit=False) as session:
+        ds = Datasource(name="CDN", type=DatasourceType.S3_CLOUDFRONT,
+                        base_url="https://cdn.example.com")
+        session.add(ds)
+        seed_filters(session)
+        await session.flush()
+        lv = await make_dataset(
+            session, datasource=ds, slug="lv", is_public=True, default_view=LIVE_VIEW,
+            metadata=dict(EXPLORABLE, fetched_at=utcnow(), obs_columns=["ct"],
+                          obs_facets={"ct": _cat("T")}),
+            bindings={"cell_type": ("ct", None)},
+        )
+        draft = await add_store(session, lv, datasource_id=ds.id, path="lv/v2.zarr")
+        session.add(DatasetStoreMetadata(
+            store_id=draft.id, **EXPLORABLE, fetched_at=utcnow(), obs_columns=["CellType"],
+            obs_facets={"CellType": _cat("B")},
+        ))
+        ot = await make_dataset(session, datasource=ds, slug="ot", is_public=True)
+        await session.commit()
+        app.state.ids = {
+            "live": (await get_active_store(session, lv.id)).id,
+            "draft": draft.id,
+            "other": (await get_active_store(session, ot.id)).id,
+        }
+    app.state.db_engine = engine
+    return app
+
+
+def _store_listing(app, slug="lv"):
+    res = TestClient(app).get(f"/api/admin/datasets/{slug}/stores", headers=AUTH_HEADER)
+    assert res.status_code == 200, res.text
+    return {s["id"]: s for s in res.json()["stores"]}
+
+
+def _set_draft_cell_type(app):
+    draft = app.state.ids["draft"]
+    return TestClient(app).put(
+        f"/api/admin/datasets/lv/fields/cell_type?store={draft}",
+        json={"state": "column", "column": "CellType"}, headers=AUTH_HEADER,
+    )
+
+
+def test_set_binding_on_a_draft_leaves_live_alone(draft_app):
+    res = _set_draft_cell_type(draft_app)
+    assert res.status_code == 200, res.text
+    assert (res.json()["column"], res.json()["values"]) == ("CellType", ["B"])
+    public = TestClient(draft_app).get("/api/datasets/lv").json()
+    assert public["filter_values"]["cell_type"] == ["T"], "visitors still see the live link"
+    stores = _store_listing(draft_app)
+    draft = _binding(stores[str(draft_app.state.ids["draft"])], "cell_type")
+    live = _binding(stores[str(draft_app.state.ids["live"])], "cell_type")
+    assert (draft["state"], draft["column"], draft["problem"]) == ("column", "CellType", None)
+    assert (live["column"], live["problem"]) == ("ct", None)
+
+
+def test_set_binding_on_a_draft_checks_the_draft_links(draft_app):
+    """`already feeds` looks at the draft's rows, not live's."""
+    draft = draft_app.state.ids["draft"]
+    client = TestClient(draft_app)
+    assert _set_draft_cell_type(draft_app).status_code == 200
+    res = client.put(f"/api/admin/datasets/lv/fields/tissue?store={draft}",
+                     json={"state": "column", "column": "CellType"}, headers=AUTH_HEADER)
+    assert res.status_code == 422
+    assert res.json()["detail"] == "CellType already feeds Cell type"
+
+
+def test_reactivating_restores_old_links(draft_app):
+    ids = {k: str(v) for k, v in draft_app.state.ids.items()}
+    client = TestClient(draft_app)
+    assert _set_draft_cell_type(draft_app).status_code == 200
+    res = client.put(f"/api/admin/datasets/lv/stores/{ids['draft']}",
+                     json={"default_view": {"pointSize": 5}}, headers=AUTH_HEADER)
+    assert res.status_code == 200, res.text
+
+    on = client.post(f"/api/admin/datasets/lv/stores/{ids['draft']}/activate", headers=AUTH_HEADER)
+    assert on.status_code == 200, on.text
+    assert _binding(on.json(), "cell_type")["column"] == "CellType"
+    assert on.json()["default_view"] == {"pointSize": 5}
+
+    back = client.post(f"/api/admin/datasets/lv/stores/{ids['live']}/activate", headers=AUTH_HEADER)
+    assert back.status_code == 200, back.text
+    assert _binding(back.json(), "cell_type")["column"] == "ct"
+    assert back.json()["default_view"] == LIVE_VIEW
+    assert _binding(_admin_dataset(draft_app, "lv"), "cell_type")["column"] == "ct"
+
+
+def test_store_param_from_another_dataset_is_404(draft_app):
+    client = TestClient(draft_app)
+    other = draft_app.state.ids["other"]
+    base = "/api/admin/datasets/lv"
+    params = {"store": str(other)}
+    results = [
+        client.put(f"{base}/fields/cell_type", params=params,
+                   json={"state": "auto"}, headers=AUTH_HEADER),
+        client.get(f"{base}/value-map", params=params, headers=AUTH_HEADER),
+        client.post(f"{base}/value-map/suggest", params=params, json={}, headers=AUTH_HEADER),
+        client.post(f"{base}/value-map/cell_type/confirm", params=params, json={},
+                    headers=AUTH_HEADER),
+        client.get(f"{base}/conformance", params=params, headers=AUTH_HEADER),
+    ]
+    assert [r.status_code for r in results] == [404] * 5
+    assert {r.json()["detail"] for r in results} == {"Store not found"}
+
+
+def test_put_store_default_view(draft_app):
+    draft = str(draft_app.state.ids["draft"])
+    client = TestClient(draft_app)
+    _, before = _rows(draft_app, "lv")
+    view = {"colorBy": "category", "category": "CellType"}
+    res = client.put(f"/api/admin/datasets/lv/stores/{draft}",
+                     json={"default_view": view}, headers=AUTH_HEADER)
+    assert res.status_code == 200, res.text
+    assert res.json()["default_view"] == view
+    assert _store_listing(draft_app)[draft]["default_view"] == view
+    assert _admin_dataset(draft_app, "lv")["default_view"] == LIVE_VIEW
+    assert _rows(draft_app, "lv")[1] > before
+
+    bad = client.put(f"/api/admin/datasets/lv/stores/{draft}",
+                     json={"default_view": {"colorBy": "gene"}}, headers=AUTH_HEADER)
+    assert bad.status_code == 422
+    assert bad.json()["detail"].startswith("invalid default_view: ")
+    assert _store_listing(draft_app)[draft]["default_view"] == view
+
+    cleared = client.put(f"/api/admin/datasets/lv/stores/{draft}",
+                         json={"default_view": None}, headers=AUTH_HEADER)
+    assert cleared.status_code == 200
+    assert cleared.json()["default_view"] is None
+
+
+def test_put_store_of_another_dataset_is_404(draft_app):
+    other = draft_app.state.ids["other"]
+    res = TestClient(draft_app).put(f"/api/admin/datasets/lv/stores/{other}",
+                                    json={"default_view": None}, headers=AUTH_HEADER)
+    assert res.status_code == 404

@@ -3,13 +3,18 @@
 import pytest
 import pytest_asyncio
 from fastapi.testclient import TestClient
-from sqlmodel import SQLModel
+from sqlmodel import SQLModel, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from cell_explorer_api.config import Settings
 from cell_explorer_api.db import create_engine
-from cell_explorer_api.db.models import Datasource, DatasourceType, Field, utcnow
+from cell_explorer_api.db.models import (
+    Dataset, DatasetFieldBinding, DatasetStore, Datasource, DatasourceType, Field, utcnow,
+)
 from cell_explorer_api.main import create_app
+from cell_explorer_api.services.fields import (
+    load_all_bindings, load_bindings, load_bindings_for_stores, load_store_bindings,
+)
 from factories import make_dataset, seed_reference_releases
 
 API_KEY = "test-admin-key"
@@ -270,3 +275,28 @@ def test_custom_field_has_no_ontology(client):
     assert res.json()["ontologies"] == [] and res.json()["release"] is None
     listed = {f["key"]: f for f in client.get("/api/admin/fields", headers=AUTH).json()["fields"]}
     assert listed["grade"]["ontologies"] == [] and listed["grade"]["release"] is None
+
+
+@pytest.mark.asyncio
+async def test_load_bindings_reads_the_active_store(app):
+    """The dataset's links are its active store's; each store keeps its own rows."""
+    async with AsyncSession(app.state.db_engine, expire_on_commit=False) as session:
+        dataset = (await session.exec(select(Dataset).where(Dataset.slug == "d"))).one()
+        active = (await session.exec(
+            select(DatasetStore).where(DatasetStore.dataset_id == dataset.id))).one()
+        inactive = DatasetStore(dataset_id=dataset.id, datasource_id=active.datasource_id,
+                                path="d-v2.zarr", version=2)
+        session.add(inactive)
+        await session.flush()
+        session.add(DatasetFieldBinding(store_id=active.id, field_key="cell_type", source_column="a"))
+        session.add(DatasetFieldBinding(store_id=inactive.id, field_key="cell_type", source_column="b"))
+        await session.commit()
+
+        assert await load_bindings(session, dataset.id) == {"cell_type": ("a", None)}
+        assert await load_all_bindings(session, [dataset.id]) == {
+            dataset.id: {"cell_type": ("a", None)}}
+        assert await load_store_bindings(session, inactive.id) == {"cell_type": ("b", None)}
+        assert await load_bindings_for_stores(session, [active.id, inactive.id]) == {
+            active.id: {"cell_type": ("a", None)},
+            inactive.id: {"cell_type": ("b", None)},
+        }

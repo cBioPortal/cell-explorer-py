@@ -299,7 +299,8 @@ async def test_copy_from_sqlite(sqlite_url, migrated_url):
             session.add(Field(key="grade", label="Grade", kind="custom", canonical="grade"))
             await session.flush()
             session.add(Filter(key="grade", order=50))
-            binding = DatasetFieldBinding(dataset_id=dataset.id, field_key="grade", constant="G1")
+            store = await get_active_store(session, dataset.id)
+            binding = DatasetFieldBinding(store_id=store.id, field_key="grade", constant="G1")
             session.add(binding)
             user = UserAccount(issuer="https://idp", provider_sub="user-1", provider_roles=["lab-a"])
             session.add(user)
@@ -333,7 +334,7 @@ async def test_copy_from_sqlite(sqlite_url, migrated_url):
         async with AsyncSession(target, expire_on_commit=False) as session:
             copied = await session.get(Dataset, dataset.id)
             assert copied.collection_id == collection.id
-            assert copied.default_view == {"pointSize": 3}
+            assert (await get_active_store(session, dataset.id)).default_view == {"pointSize": 3}
             assert copied.created_at == dataset.created_at
             assert (await session.get(Datasource, ds.id)).type is DatasourceType.HTTP_TOKEN
             lineage = (await session.exec(select(DatasetLineage))).all()

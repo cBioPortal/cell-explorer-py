@@ -29,12 +29,12 @@ from cell_explorer_api.db.models import (
 )
 from cell_explorer_api.reference.terms import ReleaseMismatchError, UnknownTermError
 from cell_explorer_api.services.conformance import Conformance, conformance
-from cell_explorer_api.services.dataset_stores import get_active_store
+from cell_explorer_api.services.dataset_stores import get_active_store, store_of
 from cell_explorer_api.services.fields import (
     FieldDef,
     Resolved,
-    load_bindings,
     load_fields,
+    load_store_bindings,
     resolve_for_dataset,
 )
 from cell_explorer_api.services.value_map.store import (
@@ -55,6 +55,7 @@ from cell_explorer_api.services.value_map.view import (
     list_batches,
     mapped_fields,
     recorded_values,
+    store_values,
     value_history,
 )
 
@@ -114,6 +115,7 @@ class _Context:
     metadata: DatasetStoreMetadata | None
     fields: tuple[FieldDef, ...]
     resolved: dict[str, Resolved]
+    live_values: dict[str, set[str]]  # the active store's values, when `store` is another one
 
 
 async def _dataset(db: AsyncSession, slug: str) -> Dataset:
@@ -123,14 +125,26 @@ async def _dataset(db: AsyncSession, slug: str) -> Dataset:
     return dataset
 
 
-async def _context(db: AsyncSession, slug: str) -> _Context:
+async def _context(db: AsyncSession, slug: str, store_id: uuid.UUID | None) -> _Context:
+    """The dataset's map key, and one store's values and links (default: the active store's).
+
+    For a store other than the active one, also the active store's recorded values:
+    the map is shared, so an entry the live store still uses is not orphaned.
+    """
     dataset = await _dataset(db, slug)
-    store = await get_active_store(db, dataset.id)
-    metadata = (await db.exec(
-        select(DatasetStoreMetadata).where(DatasetStoreMetadata.store_id == store.id))).first()
+    store = await store_of(db, dataset, store_id)
     fields = await load_fields(db)
-    resolved = resolve_for_dataset(metadata, await load_bindings(db, dataset.id), fields)
-    return _Context(dataset.id, metadata, fields, resolved)
+
+    async def values_and_links(s: DatasetStore) -> tuple[DatasetStoreMetadata | None, dict[str, Resolved]]:
+        md = await db.get(DatasetStoreMetadata, s.id)
+        return md, resolve_for_dataset(md, await load_store_bindings(db, s.id), fields)
+
+    metadata, resolved = await values_and_links(store)
+    live_values: dict[str, set[str]] = {}
+    if not store.is_active:
+        live_md, live_resolved = await values_and_links(await get_active_store(db, dataset.id))
+        live_values = store_values(live_md, live_resolved, fields)
+    return _Context(dataset.id, metadata, fields, resolved, live_values)
 
 
 def _schema_field(fields: tuple[FieldDef, ...], key: str) -> FieldDef:
@@ -169,10 +183,13 @@ async def _batch_size(db: AsyncSession, batch_id: uuid.UUID | None) -> int:
 
 
 @router.get("/datasets/{slug}/value-map")
-async def get_value_map(slug: str, db: AsyncSession = Depends(get_db)) -> ValueMapResponse:
+async def get_value_map(
+    slug: str, store: uuid.UUID | None = Query(default=None), db: AsyncSession = Depends(get_db),
+) -> ValueMapResponse:
     """Each bound schema field's recorded values with their entries, orphaned entries and flags."""
-    ctx = await _context(db, slug)
-    return await build_value_map(db, ctx.dataset_id, ctx.metadata, ctx.resolved, ctx.fields)
+    ctx = await _context(db, slug, store)
+    return await build_value_map(
+        db, ctx.dataset_id, ctx.metadata, ctx.resolved, ctx.fields, kept=ctx.live_values)
 
 
 @router.put("/datasets/{slug}/value-map/{field}")
@@ -210,6 +227,7 @@ async def set_values(
 @router.post("/datasets/{slug}/value-map/{field}/confirm")
 async def confirm_suggestions(
     slug: str, field: str, body: ConfirmRequest,
+    store: uuid.UUID | None = Query(default=None),
     db: AsyncSession = Depends(get_db), actor: AdminActor = Depends(require_admin),
 ) -> BatchResponse:
     """Confirm the field's suggested entries (those named, or all for its current values).
@@ -217,9 +235,10 @@ async def confirm_suggestions(
     With no values named, only suggestions for the values the field has now
     (recorded values, or its constant) are confirmed: orphaned ones are left.
     A suggested target no longer allowed (e.g. after a release upgrade) is
-    skipped and reported. Other entries are left alone.
+    skipped and reported. Other entries are left alone. `store` picks whose
+    values count as current (default: the active store's).
     """
-    ctx = await _context(db, slug)
+    ctx = await _context(db, slug, store)
     _schema_field(ctx.fields, field)
     suggested = (await db.exec(select(DatasetValueMap).where(
         DatasetValueMap.dataset_id == ctx.dataset_id, DatasetValueMap.field_key == field,
@@ -261,10 +280,11 @@ async def confirm_suggestions(
 @router.post("/datasets/{slug}/value-map/suggest")
 async def suggest_values(
     slug: str, body: SuggestRequest,
+    store: uuid.UUID | None = Query(default=None),
     db: AsyncSession = Depends(get_db), actor: AdminActor = Depends(require_admin),
 ) -> BatchResponse:
-    """Suggest targets for the recorded values of one field or every listed field, as one batch."""
-    ctx = await _context(db, slug)
+    """Suggest targets for one store's recorded values (default: the active store's), as one batch."""
+    ctx = await _context(db, slug, store)
     listed = mapped_fields(ctx.resolved, ctx.fields)
     if body.field is not None:
         _schema_field(ctx.fields, body.field)
@@ -348,13 +368,8 @@ async def get_conformance(
     db: AsyncSession = Depends(get_db),
 ) -> Conformance:
     dataset = await _dataset(db, slug)
-    if store is None:
-        chosen = await get_active_store(db, dataset.id)
-    else:
-        chosen = await db.get(DatasetStore, store)
-        if chosen is None or chosen.dataset_id != dataset.id:
-            raise HTTPException(status_code=404, detail="Store not found")
+    chosen = await store_of(db, dataset, store)
     metadata = await db.get(DatasetStoreMetadata, chosen.id)
     fields = await load_fields(db)
-    bindings = await load_bindings(db, dataset.id)
+    bindings = await load_store_bindings(db, chosen.id)
     return await conformance(db, dataset, chosen, metadata, fields, bindings)

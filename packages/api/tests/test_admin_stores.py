@@ -15,7 +15,9 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 from cell_explorer_api.config import Settings
 from cell_explorer_api.db import create_engine
-from cell_explorer_api.db.models import Dataset, DatasetStoreMetadata, Datasource, DatasourceType
+from cell_explorer_api.db.models import (
+    Dataset, DatasetStore, DatasetStoreMetadata, Datasource, DatasourceType,
+)
 from cell_explorer_api.main import create_app
 
 # See test_metadata_harvest.py / test_store_metadata.py for why this marker is
@@ -249,16 +251,20 @@ async def test_refresh_store(app_with_datasource):
     assert res.json()["metadata"]["last_attempt_at"] > store["metadata"]["last_attempt_at"]
 
 
+async def _set_store_view(app, store_id: str, view: dict) -> None:
+    async with AsyncSession(app.state.db_engine) as session:
+        store = await session.get(DatasetStore, uuid.UUID(store_id))
+        store.default_view = view
+        session.add(store)
+        await session.commit()
+
+
 async def test_preflight_reports_default_view_warning(app_with_datasource):
+    """Preflight checks the candidate store's own default view."""
     app, ds = app_with_datasource
     async with _client_with_dataset(app, ds) as client:
-        put = await client.put(
-            "/api/admin/datasets/tiny",
-            json={"default_view": {"colorBy": "gene", "gene": "NOPE"}},
-            headers=AUTH_HEADER,
-        )
-        assert put.status_code == 200, put.text
         store = (await _add_store(client, ds, "tiny_v2.zarr")).json()
+        await _set_store_view(app, store["id"], {"colorBy": "gene", "gene": "NOPE"})
         res = await client.get(
             f"/api/admin/datasets/tiny/stores/{store['id']}/preflight", headers=AUTH_HEADER
         )
@@ -266,15 +272,11 @@ async def test_preflight_reports_default_view_warning(app_with_datasource):
         assert res.json()["explorable_problems"] == []
         assert any("NOPE" in w for w in res.json()["warnings"])
 
-        await client.put(
-            "/api/admin/datasets/tiny",
-            json={"default_view": {"colorBy": "gene", "gene": "GENE1"}},
-            headers=AUTH_HEADER,
-        )
+        await _set_store_view(app, store["id"], {"colorBy": "gene", "gene": "GENE1"})
         ok = await client.get(
             f"/api/admin/datasets/tiny/stores/{store['id']}/preflight", headers=AUTH_HEADER
         )
-    assert ok.json()["warnings"] == []
+    assert ok.json()["warnings"] == ["default view differs from the live store's"]
 
 
 async def test_preflight_warns_what_visitors_lose(app_with_datasource):
@@ -287,8 +289,9 @@ async def test_preflight_warns_what_visitors_lose(app_with_datasource):
         )
     assert res.status_code == 200
     assert res.json()["warnings"] == [
-        "obs columns not in store: tissue, tissue_ontology_term_id, observation_joinid",
-        "obsm keys not in store: X_umap",
+        "Cell metadata columns in the live version that this version lacks: "
+        "tissue, tissue_ontology_term_id, observation_joinid.",
+        "Embeddings in the live version that this version lacks: X_umap.",
     ]
 
 
@@ -328,10 +331,11 @@ async def test_stores_and_preflight_follow_bindings(app_with_fields):
     assert tags["tiny_v3.zarr"]["tissue"] == "tissue"
     assert tags["chat_obs_v3.zarr"]["cell_type"] is None, "the bound column is missing there"
     assert res.json()["warnings"] == [
-        "Tissue would lose its column",
-        "Cell type would lose its column",
-        "obs columns not in store: tissue, tissue_ontology_term_id, observation_joinid",
-        "obsm keys not in store: X_umap",
+        "The Tissue field would have no column assigned; it reads from column 'tissue' in the live version.",
+        "The Cell type field would have no column assigned; it reads from column 'observation_joinid' in the live version.",
+        "Cell metadata columns in the live version that this version lacks: "
+        "tissue, tissue_ontology_term_id, observation_joinid.",
+        "Embeddings in the live version that this version lacks: X_umap.",
     ]
 
 
@@ -345,6 +349,19 @@ async def test_delete_active_store_409(app_with_datasource):
             f"/api/admin/datasets/tiny/stores/{active['id']}", headers=AUTH_HEADER
         )
     assert res.status_code == 409
+    assert res.json()["detail"] == "Cannot delete the live store"
+
+
+async def test_store_list_has_version_and_last_live_at(app_with_datasource):
+    app, ds = app_with_datasource
+    async with _client_with_dataset(app, ds) as client:
+        await _add_store(client, ds, "tiny_v2.zarr")
+        stores = (await client.get("/api/admin/datasets/tiny/stores", headers=AUTH_HEADER)).json()[
+            "stores"
+        ]
+    live, new = stores
+    assert live["version"] == 1 and live["last_live_at"] is not None
+    assert new["version"] == 2 and new["last_live_at"] is None
 
 
 async def test_delete_inactive_store(app_with_datasource):
@@ -471,12 +488,13 @@ async def drift_engine(seed_filters):
     await engine.dispose()
 
 
-async def _drift_preflight(engine, candidate_cols, *, recorded=None, entries=("T",)):
+async def _drift_preflight(engine, candidate_cols, *, recorded=None, entries=("T",),
+                           draft_links=None):
     """Active store has cell_type {T, B}; `entries` = values with a confirmed map entry.
 
     Returns the preflight response for a candidate store with `candidate_cols`.
     """
-    from cell_explorer_api.db.models import DatasetStore, DatasetValueMap
+    from cell_explorer_api.db.models import DatasetFieldBinding, DatasetStore, DatasetValueMap
     from factories import make_dataset
     from test_term_search import _metadata, _release
 
@@ -492,10 +510,13 @@ async def _drift_preflight(engine, candidate_cols, *, recorded=None, entries=("T
                                   target="CL:1", status="confirmed", release_id=rel.id,
                                   updated_by="t"))
         cand = DatasetStore(dataset_id=d.id, datasource_id=ds.id, path="cand.zarr",
-                            is_active=False)
+                            version=2, is_active=False)
         s.add(cand)
         await s.flush()
         s.add(DatasetStoreMetadata(store_id=cand.id, **_metadata(candidate_cols, recorded=recorded)))
+        for key, (column, constant) in (draft_links or {}).items():
+            s.add(DatasetFieldBinding(store_id=cand.id, field_key=key,
+                                      source_column=column, constant=constant))
         await s.commit()
         store_id = cand.id
     app = create_app(Settings(database_url="sqlite+aiosqlite://", admin_api_key=API_KEY))
@@ -532,3 +553,129 @@ async def test_preflight_no_drift(drift_engine):
     body = await _drift_preflight(
         drift_engine, {"cell_type": {"T": 1, "B": 1}}, entries=("T", "B"))
     assert body["drift"] == []
+
+
+async def _bind(app, store_id, column, key="cell_type"):
+    from cell_explorer_api.db.models import DatasetFieldBinding, Field
+
+    async with AsyncSession(app.state.db_engine) as s:
+        if await s.get(Field, key) is None:
+            s.add(Field(key=key, label=key, kind="schema", canonical=key, suggested=[]))
+            await s.flush()
+        s.add(DatasetFieldBinding(store_id=uuid.UUID(str(store_id)), field_key=key, source_column=column))
+        await s.commit()
+
+
+async def _store_columns(app, store_id):
+    from cell_explorer_api.db.models import DatasetFieldBinding
+
+    async with AsyncSession(app.state.db_engine) as s:
+        rows = (await s.exec(select(DatasetFieldBinding).where(
+            DatasetFieldBinding.store_id == uuid.UUID(str(store_id))))).all()
+    return sorted((r.field_key, r.source_column) for r in rows)
+
+
+async def _active_id(app):
+    async with AsyncSession(app.state.db_engine) as s:
+        return (await s.exec(select(DatasetStore).where(DatasetStore.is_active.is_(True)))).one().id
+
+
+async def test_create_store_copy_from_a_draft(app_with_datasource):
+    app, ds = app_with_datasource
+    async with _client_with_dataset(app, ds) as client:
+        await _bind(app, await _active_id(app), "live_col")
+        draft = (await _add_store(client, ds, "tiny_v2.zarr")).json()
+        await _bind(app, draft["id"], "draft_col", key="tissue")
+        res = await _add_store(client, ds, "tiny_v4.zarr", copy_from=draft["id"])
+    assert res.status_code == 201, res.text
+    assert await _store_columns(app, res.json()["id"]) == [
+        ("cell_type", "live_col"), ("tissue", "draft_col")]
+
+
+async def test_create_store_copy_from_another_dataset_is_422(app_with_datasource):
+    app, ds = app_with_datasource
+    async with _client_with_dataset(app, ds) as client:
+        other = await client.post(
+            "/api/admin/datasets", json=_payload(ds, "tiny_v2.zarr", slug="other"), headers=AUTH_HEADER)
+        assert other.status_code == 201, other.text
+        stores = (await client.get("/api/admin/datasets/other/stores", headers=AUTH_HEADER)).json()
+        res = await _add_store(client, ds, "tiny_v4.zarr", copy_from=stores["stores"][0]["id"])
+    assert res.status_code == 422
+    assert res.json()["detail"] == "Store to copy from not found"
+
+
+async def test_delete_store_removes_its_links(app_with_datasource):
+    app, ds = app_with_datasource
+    async with _client_with_dataset(app, ds) as client:
+        live = await _active_id(app)
+        await _bind(app, live, "live_col")
+        draft = (await _add_store(client, ds, "tiny_v2.zarr")).json()
+        assert await _store_columns(app, draft["id"]) == [("cell_type", "live_col")]
+        res = await client.delete(
+            f"/api/admin/datasets/tiny/stores/{draft['id']}", headers=AUTH_HEADER)
+    assert res.status_code == 204
+    assert await _store_columns(app, draft["id"]) == []
+    assert await _store_columns(app, live) == [("cell_type", "live_col")]
+
+
+async def test_put_path_keeps_the_links_and_view(app_with_datasource):
+    app, ds = app_with_datasource
+    async with _client_with_dataset(app, ds) as client:
+        live = await _active_id(app)
+        await _bind(app, live, "live_col")
+        async with AsyncSession(app.state.db_engine) as s:
+            store = await s.get(DatasetStore, live)
+            store.default_view = {"gene": "CD3E"}
+            s.add(store)
+            await s.commit()
+        res = await client.put(
+            "/api/admin/datasets/tiny", json={"path": "tiny_v2.zarr"}, headers=AUTH_HEADER)
+        assert res.status_code == 200, res.text
+        new = await _active_id(app)
+        assert new != live
+    assert await _store_columns(app, new) == [("cell_type", "live_col")]
+    async with AsyncSession(app.state.db_engine) as s:
+        assert (await s.get(DatasetStore, new)).default_view == {"gene": "CD3E"}
+
+
+async def _preflight(client, store_id):
+    res = await client.get(
+        f"/api/admin/datasets/tiny/stores/{store_id}/preflight", headers=AUTH_HEADER
+    )
+    assert res.status_code == 200, res.text
+    return res.json()
+
+
+async def test_preflight_checks_the_draft_view(app_with_datasource):
+    app, ds = app_with_datasource
+    async with _client_with_dataset(app, ds) as client:
+        store = (await _add_store(client, ds, "tiny_v2.zarr")).json()
+        await _set_store_view(app, str(await _active_id(app)), {"category": "live_only_col"})
+        await _set_store_view(app, store["id"], {"category": "nope_col"})
+        warnings = (await _preflight(client, store["id"]))["warnings"]
+    assert "The default view's colour column, 'nope_col', does not exist in this version." in warnings
+    assert not any("live_only_col" in w for w in warnings)
+
+
+async def test_preflight_says_the_view_changes(app_with_datasource):
+    app, ds = app_with_datasource
+    async with _client_with_dataset(app, ds) as client:
+        store = (await _add_store(client, ds, "tiny_v2.zarr")).json()
+        await _set_store_view(app, str(await _active_id(app)), {"colorBy": "gene", "gene": "GENE1"})
+        await _set_store_view(app, store["id"], {"colorBy": "gene", "gene": "GENE2"})
+        differ = (await _preflight(client, store["id"]))["warnings"]
+        await _set_store_view(app, store["id"], {"colorBy": "gene", "gene": "GENE1"})
+        same = (await _preflight(client, store["id"]))["warnings"]
+    assert "default view differs from the live store's" in differ
+    assert "default view differs from the live store's" not in same
+
+
+async def test_drift_uses_the_draft_links(drift_engine):
+    # Active store links cell_type -> cell_type; the draft links it to `ct`,
+    # whose values {T, X} give one unmapped and one orphaned (B).
+    body = await _drift_preflight(
+        drift_engine, {"cell_type": {"T": 1, "B": 1}, "ct": {"T": 1, "X": 1}},
+        entries=("T", "B"), draft_links={"cell_type": ("ct", None)},
+    )
+    assert body["drift"] == [
+        {"field": "cell_type", "label": "Cell type", "unmapped": 1, "orphaned": 1}]

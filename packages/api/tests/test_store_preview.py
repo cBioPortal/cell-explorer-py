@@ -154,6 +154,35 @@ def test_preview_filter_values_follow_the_previewed_store(preview_app):
     assert active["filter_values"] == {"cell_type": ["T"], "disease": ["healthy"]}
 
 
+def test_preview_uses_the_draft_links_and_view(preview_app):
+    import asyncio
+
+    from cell_explorer_api.db.models import DatasetFieldBinding, DatasetStore
+
+    sid = preview_app.state.store_ids["pub"]
+
+    async def edit_draft():
+        async with AsyncSession(preview_app.state.db_engine) as s:
+            store = await s.get(DatasetStore, sid)
+            store.default_view = {"pointSize": 3}
+            s.add(store)
+            row = (await s.exec(select(DatasetFieldBinding).where(
+                DatasetFieldBinding.store_id == sid,
+                DatasetFieldBinding.field_key == "disease"))).one()
+            row.constant = "melanoma"
+            s.add(row)
+            await s.commit()
+
+    asyncio.run(edit_draft())
+    client = _client(preview_app, ["admin"])
+    preview = client.get(f"/api/datasets/pub?store={sid}").json()
+    assert preview["default_view"] == {"pointSize": 3}
+    assert preview["filter_values"]["disease"] == ["melanoma"]
+    active = client.get("/api/datasets/pub").json()
+    assert active["default_view"] is None
+    assert active["filter_values"]["disease"] == ["healthy"]
+
+
 def test_preview_requires_admin(preview_app):
     sid = preview_app.state.store_ids["pub"]
     for client in (_client(preview_app), _client(preview_app, ["lab-smith"])):
