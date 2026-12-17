@@ -15,7 +15,6 @@ from cell_explorer_api.db import get_db
 from cell_explorer_api.db.models import Field, Filter, ReferenceRelease, utcnow
 from cell_explorer_api.reference.fields import field_reference
 from cell_explorer_api.services.fields import load_fields
-from cell_explorer_api.services.value_map.store import has_terms
 
 admin_router = APIRouter(prefix="/admin/fields", tags=["admin"], dependencies=[Depends(require_admin)])
 
@@ -39,10 +38,6 @@ class FieldAdminResponse(BaseModel):
     filter: FieldFilterInfo | None
     ontologies: list[str]
     release: str | None  # "<ontology> <version>", joined with ", "; None without ontologies
-    # Whether values map to terms (also organism ids and is_primary's true/false):
-    # such a field's constant is picked as a term.
-    has_terms: bool
-    placeholders: list[str]
 
 
 class FieldListAdmin(BaseModel):
@@ -155,12 +150,6 @@ async def _active_versions(db: AsyncSession) -> dict[str, str]:
     return {r.name: r.version for r in rows}
 
 
-def _term_info(key: str) -> dict:
-    reference = field_reference(key)
-    return {"has_terms": has_terms(key),
-            "placeholders": list(reference.placeholders) if reference else []}
-
-
 async def _response(db: AsyncSession, field: Field) -> FieldAdminResponse:
     row = await db.get(Filter, field.key)
     ontologies, release = await _ontologies(db, field.key, field.kind)
@@ -168,7 +157,7 @@ async def _response(db: AsyncSession, field: Field) -> FieldAdminResponse:
         key=field.key, label=field.label, kind=field.kind, canonical=field.canonical,
         suggested=list(field.suggested), description=field.description,
         filter=FieldFilterInfo(order=row.order, enabled=row.enabled) if row else None,
-        ontologies=ontologies, release=release, **_term_info(field.key),
+        ontologies=ontologies, release=release,
     )
 
 
@@ -184,7 +173,7 @@ async def list_fields(db: AsyncSession = Depends(get_db)):
             suggested=list(d.suggested), description=by_key[d.key].description,
             filter=None if d.filter_order is None
             else FieldFilterInfo(order=d.filter_order, enabled=d.filter_enabled),
-            ontologies=ontologies, release=release, **_term_info(d.key),
+            ontologies=ontologies, release=release,
         ))
     return FieldListAdmin(fields=out)
 

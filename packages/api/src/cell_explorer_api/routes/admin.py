@@ -29,7 +29,6 @@ from cell_explorer_api.db.oauth_models import McpResource
 from cell_explorer_api.routes.datasets import DEFER_FACTS, _obs_columns_response
 from cell_explorer_api.schemas.obs import ObsColumnInfo
 from cell_explorer_api.services import oauth_store, users
-from cell_explorer_api.services.value_map.view import ConstantKey, constant_keys, load_constant_terms
 from cell_explorer_api.services.dataset_stores import (
     ACTIVE_STORE_JOIN,
     activate_store,
@@ -292,7 +291,6 @@ async def _dataset_to_admin_response(
     bindings: Bindings | None = None,
     derived_from: list[str] | None = None,
     id_columns: Mapping[str, str] | None = None,
-    constant_terms: Mapping[ConstantKey, str] | None = None,
 ) -> DatasetAdminResponse:
     """`fields`, `bindings` (`store`'s rows) and `derived_from` are loaded when not given."""
     if fields is None:
@@ -303,8 +301,6 @@ async def _dataset_to_admin_response(
         id_columns = await load_store_id_columns(db, store.id)
     if derived_from is None:
         derived_from = (await load_lineage(db, [dataset.id])).get(dataset.id, [])
-    if constant_terms is None:
-        constant_terms = await load_constant_terms(db, constant_keys(dataset.id, bindings))
     resolved = resolve_for_dataset(metadata, bindings, fields)
     return DatasetAdminResponse(
         id=str(dataset.id),
@@ -324,8 +320,7 @@ async def _dataset_to_admin_response(
         primary_status=dataset.primary_status,
         derived_from=derived_from,
         bindings=[
-            binding_response(r, id_columns.get(r.field), obs_names(metadata), constant_terms, dataset.id)
-            for r in resolved.values()
+            binding_response(r, id_columns.get(r.field), obs_names(metadata)) for r in resolved.values()
         ],
         metadata=_metadata_response(metadata, column_tags(resolved, fields)),
     )
@@ -433,11 +428,9 @@ async def list_datasets_admin(
     bindings = await load_all_bindings(db, (d.id for d, _, _ in rows))
     id_columns = await load_id_columns_for_stores(db, [s.id for _, s, _ in rows])
     lineage = await load_lineage(db, [d.id for d, _, _ in rows])
-    terms = await load_constant_terms(
-        db, set().union(*(constant_keys(d.id, bindings[d.id]) for d, _, _ in rows)))
     return DatasetAdminListResponse(datasets=[
         await _dataset_to_admin_response(
-            db, d, s, m, fields, bindings[d.id], lineage.get(d.id, []), id_columns[s.id], terms)
+            db, d, s, m, fields, bindings[d.id], lineage.get(d.id, []), id_columns[s.id])
         for d, s, m in rows
     ])
 

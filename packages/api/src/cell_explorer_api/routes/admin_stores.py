@@ -30,7 +30,6 @@ from cell_explorer_api.routes.admin import (
     _metadata_response,
 )
 from cell_explorer_api.routes.admin_bindings import FieldBindingResponse, binding_response, obs_names
-from cell_explorer_api.services.value_map.view import ConstantKey, constant_keys, load_constant_terms
 from cell_explorer_api.services.dataset_stores import (
     StoreConflict,
     activate_store,
@@ -168,7 +167,6 @@ def _store_response(
     fields: tuple[FieldDef, ...],
     bindings: Bindings,
     id_columns: Mapping[str, str],
-    constant_terms: Mapping[ConstantKey, str],
 ) -> StoreResponse:
     """`bindings` and `id_columns` are `store`'s own rows, resolved against its own columns."""
     resolved = resolve_for_dataset(metadata, bindings, fields)
@@ -185,8 +183,7 @@ def _store_response(
         explorable_problems=explorable_problems(metadata),
         descriptors=_store_descriptors(store, metadata),
         bindings=[
-            binding_response(r, id_columns.get(r.field), obs_names(metadata), constant_terms, store.dataset_id)
-            for r in resolved.values()
+            binding_response(r, id_columns.get(r.field), obs_names(metadata)) for r in resolved.values()
         ],
         default_view=store.default_view,
     )
@@ -195,10 +192,9 @@ def _store_response(
 async def _load_store_response(
     db: AsyncSession, store: DatasetStore, metadata: DatasetStoreMetadata | None
 ) -> StoreResponse:
-    bindings = await load_store_bindings(db, store.id)
     return _store_response(
-        store, metadata, await load_fields(db), bindings, await load_store_id_columns(db, store.id),
-        await load_constant_terms(db, constant_keys(store.dataset_id, bindings)),
+        store, metadata, await load_fields(db), await load_store_bindings(db, store.id),
+        await load_store_id_columns(db, store.id),
     )
 
 
@@ -215,11 +211,9 @@ async def list_stores(slug: str, db: AsyncSession = Depends(get_db)) -> StoreLis
     fields = await load_fields(db)
     bindings = await load_bindings_for_stores(db, [s.id for s in stores])
     id_columns = await load_id_columns_for_stores(db, [s.id for s in stores])
-    terms = await load_constant_terms(
-        db, set().union(*(constant_keys(dataset.id, bindings[s.id]) for s in stores)))
     return StoreListResponse(
         stores=[
-            _store_response(s, await _metadata(db, s.id), fields, bindings[s.id], id_columns[s.id], terms)
+            _store_response(s, await _metadata(db, s.id), fields, bindings[s.id], id_columns[s.id])
             for s in stores
         ]
     )

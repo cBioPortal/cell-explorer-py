@@ -98,7 +98,6 @@ def test_put_sets_and_clears_binding(seeded_app):
     assert res.json() == {
         "field": "cell_type", "state": "column", "column": "author_cell_type",
         "constant": None, "values": ["a"], "problem": None, "id_column": None, "id_problem": None,
-        "constant_term": None,
     }
     res = _put(seeded_app, "full", "disease", "none")
     assert res.status_code == 200
@@ -178,56 +177,43 @@ def test_put_column_requires_column(seeded_app):
 
 
 def test_constant_set_and_clear(seeded_app):
-    res = _put(seeded_app, "full", "organism", "constant", term="NCBITaxon:9606")
-    assert res.status_code == 200, res.text
-    assert res.json()["constant"] == "Homo sapiens"
-    assert res.json()["values"] == ["Homo sapiens"]
-    assert _rows(seeded_app, "full")[0] == {"organism": (None, "Homo sapiens")}
+    res = _put(seeded_app, "full", "organism", "constant", constant="  human ")
+    assert res.status_code == 200
+    assert res.json()["constant"] == "human"
+    assert res.json()["values"] == ["human"]
+    assert _rows(seeded_app, "full")[0] == {"organism": (None, "human")}
     assert _put(seeded_app, "full", "organism", "auto").status_code == 200
     assert _rows(seeded_app, "full")[0] == {}
 
 
 def test_constant_works_without_column_facts(seeded_app):
-    assert _put(seeded_app, "empty", "organism", "constant", term="NCBITaxon:9606").status_code == 200
-
-
-@pytest.fixture()
-def grade(seeded_app, edit_filter):
-    """A custom field: its constant is free text."""
-    edit_filter(seeded_app.state.db_engine, "grade", label="Grade", order=50,
-                canonical="grade", suggested=[])
-    return seeded_app
+    assert _put(seeded_app, "empty", "organism", "constant", constant="human").status_code == 200
 
 
 @pytest.mark.parametrize("value", [None, "", "   ", "x" * 201])
-def test_constant_rejects_blank_or_long(grade, value):
+def test_constant_rejects_blank_or_long(seeded_app, value):
     extra = {} if value is None else {"constant": value}
-    assert _put(grade, "full", "grade", "constant", **extra).status_code == 422
+    assert _put(seeded_app, "full", "organism", "constant", **extra).status_code == 422
 
 
-def test_constant_200_chars_ok(grade):
-    assert _put(grade, "full", "grade", "constant", constant="x" * 200).status_code == 200
-
-
-def test_custom_field_constant_refuses_a_term(grade):
-    res = _put(grade, "full", "grade", "constant", term="x")
-    assert (res.status_code, res.json()["detail"]) == (422, "Grade has no terms")
+def test_constant_200_chars_ok(seeded_app):
+    assert _put(seeded_app, "full", "organism", "constant", constant="x" * 200).status_code == 200
 
 
 def test_unchanged_put_keeps_updated_at(seeded_app):
-    assert _put(seeded_app, "full", "organism", "constant", term="NCBITaxon:9606").status_code == 200
+    assert _put(seeded_app, "full", "organism", "constant", constant="human").status_code == 200
     _, before = _rows(seeded_app, "full")
-    assert _put(seeded_app, "full", "organism", "constant", term="NCBITaxon:9606").status_code == 200
+    assert _put(seeded_app, "full", "organism", "constant", constant="human").status_code == 200
     assert _put(seeded_app, "full", "tissue", "auto").status_code == 200  # no row, no change
     assert _rows(seeded_app, "full")[1] == before
-    assert _put(seeded_app, "full", "organism", "constant", term="NCBITaxon:10090").status_code == 200
+    assert _put(seeded_app, "full", "organism", "constant", constant="mouse").status_code == 200
     assert _rows(seeded_app, "full")[1] > before
 
 
 def test_switching_state_replaces_row(seeded_app):
     assert _col(seeded_app, "full", "tissue", "condition").status_code == 200
-    assert _put(seeded_app, "full", "tissue", "constant", term="unknown").status_code == 200
-    assert _rows(seeded_app, "full")[0] == {"tissue": (None, "unknown")}
+    assert _put(seeded_app, "full", "tissue", "constant", constant="lung").status_code == 200
+    assert _rows(seeded_app, "full")[0] == {"tissue": (None, "lung")}
     assert _put(seeded_app, "full", "tissue", "none").status_code == 200
     assert _rows(seeded_app, "full")[0] == {"tissue": (None, None)}
 
@@ -258,18 +244,17 @@ def test_unharvested_dataset_bindings(seeded_app):
 
 
 def test_constant_only_feeds_enabled_filters(seeded_app, edit_filter):
-    # Placeholders and organism ids need no ontology file.
-    assert _put(seeded_app, "full", "organism", "constant", term="NCBITaxon:9606").status_code == 200
-    assert _put(seeded_app, "full", "tissue", "constant", term="unknown").status_code == 200
-    assert _put(seeded_app, "full", "disease", "constant", term="unknown").status_code == 200
+    assert _put(seeded_app, "full", "organism", "constant", constant="human").status_code == 200
+    assert _put(seeded_app, "full", "tissue", "constant", constant="lung").status_code == 200
+    assert _put(seeded_app, "full", "disease", "constant", constant="healthy").status_code == 200
     edit_filter(seeded_app.state.db_engine, "tissue", enabled=False)
     body = _admin_dataset(seeded_app, "full")
-    assert _binding(body, "organism")["constant"] == "Homo sapiens"
-    assert _binding(body, "tissue")["constant"] == "unknown"
+    assert _binding(body, "organism")["constant"] == "human"
+    assert _binding(body, "tissue")["constant"] == "lung"
     # Only enabled filters feed the public filter values: organism is no filter, tissue is off.
     public = TestClient(seeded_app).get("/api/datasets").json()["datasets"]
     values = next(d for d in public if d["slug"] == "full")["filter_values"]
-    assert values["disease"] == ["unknown"], "a constant on an enabled filter is shown"
+    assert values["disease"] == ["healthy"], "a constant on an enabled filter is shown"
     assert "organism" not in values
     assert "tissue" not in values
 
@@ -550,7 +535,7 @@ def test_set_id_column_on_auto_field_pins_its_column(ids_app):
 
 
 def test_id_column_rules(ids_app):
-    assert _put(ids_app, "ids", "disease", "constant", term="unknown").status_code == 200
+    assert _put(ids_app, "ids", "disease", "constant", constant="healthy").status_code == 200
     res = _ids(ids_app, "disease", "my_ids")
     assert (res.status_code, res.json()["detail"]) == (422, "Disease reads from no column")
     res = _ids(ids_app, "tissue", "my_ids")
@@ -577,8 +562,8 @@ def test_clearing_the_id_column(ids_app):
 
 def test_changing_the_source_clears_a_stale_id_column(ids_app):
     assert _ids(ids_app, "cell_type", "my_ids").status_code == 200
-    assert _put(ids_app, "ids", "cell_type", "constant", term="unknown").status_code == 200
-    assert _id_rows(ids_app)["cell_type"] == (None, "unknown", None)
+    assert _put(ids_app, "ids", "cell_type", "constant", constant="T").status_code == 200
+    assert _id_rows(ids_app)["cell_type"] == (None, "T", None)
 
     assert _col(ids_app, "ids", "cell_type", "cell_type").status_code == 200
     assert _ids(ids_app, "cell_type", "my_ids").status_code == 200

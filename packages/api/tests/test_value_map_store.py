@@ -8,7 +8,7 @@ from cell_explorer_api.db.models import Dataset, Datasource, DatasourceType, Dat
 from cell_explorer_api.reference.terms import active_release
 from cell_explorer_api.services.value_map import store
 from cell_explorer_api.services.value_map.store import (
-    Change, InvalidTarget, apply_changes, apply_suggestions, check_target, has_terms, term_label,
+    Change, InvalidTarget, apply_changes, apply_suggestions, check_target,
 )
 from cell_explorer_api.services.value_map.suggest import Suggestion
 from factories import make_dataset, seed_reference_releases
@@ -92,20 +92,6 @@ async def test_is_primary_and_unreferenced_field(db):
     assert await check_target("is_primary", "true") is None
     with pytest.raises(InvalidTarget):
         await check_target("custom_field", "true")
-
-
-def test_has_terms():
-    assert has_terms("organism") and has_terms("cell_type") and has_terms("is_primary")
-    assert not has_terms("custom_field")
-
-
-async def test_term_label(db):
-    assert await term_label("organism", "NCBITaxon:9606") == "Homo sapiens"
-    assert await term_label("cancer_type", "na") == "na"  # placeholder: itself
-    assert await term_label("is_primary", "true") == "true"  # boolean: itself
-    for field, term in (("organism", "NCBITaxon:0"), ("is_primary", "yes"), ("custom_field", "x")):
-        with pytest.raises(InvalidTarget):
-            await term_label(field, term)
 
 
 async def test_clear_removes_entry_and_logs(db):
