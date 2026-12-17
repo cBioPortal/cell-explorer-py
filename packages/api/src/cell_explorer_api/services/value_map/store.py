@@ -62,6 +62,23 @@ async def check_target(field_key: str, target: str) -> str | None:
     return entry.ontology
 
 
+def has_terms(field_key: str) -> bool:
+    """Whether the field's values map to terms (an ontology, a fixed id list, or true/false)."""
+    return field_key == "is_primary" or field_reference(field_key) is not None
+
+
+async def term_label(field_key: str, term: str) -> str:
+    """The label a constant takes for an allowed `term`: the term's own, or the placeholder or boolean itself.
+
+    Raises InvalidTarget for anything `check_target` refuses.
+    """
+    ontology = await check_target(field_key, term)
+    if field_key == "is_primary" or (ontology is None and term in field_reference(field_key).placeholders):
+        return term
+    entry = await asyncio.to_thread(allowed_term, field_key, term)
+    return entry.label
+
+
 async def _validated(db: AsyncSession, changes: Sequence[Change]) -> dict[tuple[str, str], int | None]:
     """Each target's release id; loads the terms with one `ensure_terms` per ontology."""
     ontologies: dict[tuple[str, str], str | None] = {}
