@@ -340,6 +340,8 @@ class DatasetFieldBinding(SQLModel, table=True):
 
     `source_column` set = that obs column, `constant` set = one value for every
     cell, both null = none (the field is blocked on this store).
+    `id_column`, optional and set only by an administrator, names a column of
+    ontology IDs for the field's values; it is only set with `source_column`.
     """
 
     __tablename__ = "dataset_field_bindings"
@@ -356,6 +358,7 @@ class DatasetFieldBinding(SQLModel, table=True):
     field_key: str = SQLField(foreign_key="fields.key")
     source_column: str | None = None
     constant: str | None = None
+    id_column: str | None = None
 
 
 class DatasetValueMap(SQLModel, table=True):

@@ -2,6 +2,7 @@
 
 import uuid
 from collections import Counter
+from collections.abc import Collection
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -26,6 +27,7 @@ from cell_explorer_api.services.fields import (
     load_all_bindings,
     load_fields,
     load_store_bindings,
+    load_store_id_columns,
     resolve_for_dataset,
 )
 
@@ -41,12 +43,19 @@ class FieldBindingResponse(BaseModel):
     constant: str | None
     values: list[str] | None
     problem: Literal["missing", "ineligible"] | None
+    # The administrator-set IDs column; "missing" when this version has no such column.
+    id_column: str | None = None
+    id_problem: Literal["missing"] | None = None
 
 
 class BindingUpdate(BaseModel):
     state: Literal["auto", "column", "constant", "none"]
     column: str | None = None
     constant: str | None = None
+
+
+class IdColumnUpdate(BaseModel):
+    column: str | None = None
 
 
 class UnboundColumn(BaseModel):
@@ -58,11 +67,23 @@ class UnboundColumnsResponse(BaseModel):
     columns: list[UnboundColumn]
 
 
-def binding_response(r: Resolved) -> FieldBindingResponse:
+def binding_response(
+    r: Resolved, id_column: str | None = None, columns: Collection[str] | None = None,
+) -> FieldBindingResponse:
+    """`columns`: the version's obs column names, None when not harvested (nothing is missing then)."""
+    missing = id_column is not None and columns is not None and id_column not in columns
     return FieldBindingResponse(
         field=r.field, state=r.state, column=r.column, constant=r.constant,
         values=r.values, problem=r.problem,
+        id_column=id_column, id_problem="missing" if missing else None,
     )
+
+
+def obs_names(metadata: DatasetStoreMetadata | None) -> set[str] | None:
+    """A version's obs column names; None before a successful harvest."""
+    if metadata is None or metadata.obs_columns is None:
+        return None
+    return set(metadata.obs_columns)
 
 
 async def _store_metadata(db: AsyncSession, store_id: uuid.UUID) -> DatasetStoreMetadata | None:
@@ -141,6 +162,8 @@ async def set_binding(
             if row is None:
                 row = DatasetFieldBinding(store_id=store_id, field_key=key)
             row.source_column, row.constant = new
+            if row.source_column is None or row.source_column == row.id_column:
+                row.id_column = None  # IDs belong to a column, and never the field's own
             db.add(row)
         dataset.updated_at = utcnow()
         db.add(dataset)
@@ -148,7 +171,60 @@ async def set_binding(
         if metadata is not None:
             await db.refresh(metadata)  # commit expired it
         stored = await load_store_bindings(db, store_id)
-    return binding_response(resolve_for_dataset(metadata, stored, fields)[key])
+    id_columns = await load_store_id_columns(db, store_id)
+    return binding_response(
+        resolve_for_dataset(metadata, stored, fields)[key], id_columns.get(key), obs_names(metadata))
+
+
+@router.put("/datasets/{slug}/fields/{key}/id-column")
+async def set_id_column(
+    slug: str,
+    key: str,
+    body: IdColumnUpdate,
+    store: uuid.UUID | None = Query(default=None),
+    db: AsyncSession = Depends(get_db),
+) -> FieldBindingResponse:
+    """Set or clear the optional IDs column of `key` on one store (default: the active one).
+
+    Only a field that reads from a column can have one. On an auto field the
+    auto-matched column is written as the field's column, so the IDs stay with it.
+    """
+    dataset = (await db.exec(select(Dataset).where(Dataset.slug == slug))).first()
+    if dataset is None:
+        raise HTTPException(status_code=404, detail="Dataset not found")
+    fields = await load_fields(db)
+    field = next((f for f in fields if f.key == key), None)
+    if field is None:
+        raise HTTPException(status_code=404, detail=f"Field not found: {key}")
+    store_id = (await store_of(db, dataset, store)).id
+    metadata = await _store_metadata(db, store_id)
+    stored = await load_store_bindings(db, store_id)
+    resolved = resolve_for_dataset(metadata, stored, fields)[key]
+    row = (await db.exec(select(DatasetFieldBinding).where(
+        DatasetFieldBinding.store_id == store_id, DatasetFieldBinding.field_key == key))).first()
+
+    column = body.column
+    if column is not None:
+        if resolved.column is None or resolved.problem is not None:
+            raise _invalid(f"{field.label} reads from no column")
+        facts = {c.name: c for c in column_facts(metadata.obs_facets if metadata else None)}
+        if column not in facts or facts[column].dtype != "categorical":
+            raise _invalid(f"{column} is not a categorical column in this version")
+        if column == resolved.column:
+            raise _invalid(f"{column} is the column {field.label} reads from")
+        if row is None:
+            row = DatasetFieldBinding(store_id=store_id, field_key=key, source_column=resolved.column)
+    if row is not None and row.id_column != column:
+        row.id_column = column
+        db.add(row)
+        dataset.updated_at = utcnow()
+        db.add(dataset)
+        await db.commit()
+        if metadata is not None:
+            await db.refresh(metadata)  # commit expired it
+        stored = await load_store_bindings(db, store_id)
+    return binding_response(
+        resolve_for_dataset(metadata, stored, fields)[key], column, obs_names(metadata))
 
 
 @router.get("/fields/unbound-columns")

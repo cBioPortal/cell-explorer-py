@@ -155,6 +155,26 @@ async def load_bindings_for_stores(
     return out
 
 
+async def load_store_id_columns(db: AsyncSession, store_id: uuid.UUID) -> dict[str, str]:
+    """One store's administrator-set IDs columns: field key -> column."""
+    return (await load_id_columns_for_stores(db, [store_id]))[store_id]
+
+
+async def load_id_columns_for_stores(
+    db: AsyncSession, store_ids: Iterable[uuid.UUID],
+) -> dict[uuid.UUID, dict[str, str]]:
+    """IDs columns for many stores in one query; every id gets a dict, maybe empty."""
+    ids = list(store_ids)
+    out: dict[uuid.UUID, dict[str, str]] = {i: {} for i in ids}
+    if not ids:
+        return out
+    rows = await db.exec(select(DatasetFieldBinding).where(
+        DatasetFieldBinding.store_id.in_(ids), DatasetFieldBinding.id_column.is_not(None)))
+    for b in rows:
+        out[b.store_id][b.field_key] = b.id_column
+    return out
+
+
 @dataclass(frozen=True)
 class Resolved:
     field: str
