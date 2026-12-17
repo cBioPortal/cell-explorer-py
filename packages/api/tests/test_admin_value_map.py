@@ -734,6 +734,26 @@ async def test_is_primary_constant_true(client):
     assert await _entries(client, "is_primary") == {"true": ("true", "confirmed")}
 
 
+async def test_failed_map_write_keeps_the_old_constant(client, monkeypatch):
+    """The binding is flushed before the map write; a failure there must take both back."""
+    from cell_explorer_api.reference.terms import ReleaseMismatchError
+    from cell_explorer_api.routes import admin_bindings
+
+    await _refresh(client, real_pairs=False)
+    await _constant(client, "organism", "NCBITaxon:9606")
+
+    async def fail(*args, **kwargs):
+        raise ReleaseMismatchError("NCBITaxon", "v1", "v2")
+
+    monkeypatch.setattr(admin_bindings, "apply_changes", fail)
+    res = await _constant(client, "organism", "NCBITaxon:10090")
+    assert res.status_code == 409, res.text
+    rows = [(b.field_key, b.constant) for b in await _db_rows(client, DatasetFieldBinding)]
+    assert ("organism", "Homo sapiens") in rows and ("organism", "Mus musculus") not in rows
+    assert await _entries(client, "organism") == {"Homo sapiens": ("NCBITaxon:9606", "confirmed")}
+    assert len(await _db_rows(client, DatasetValueMapHistory)) == 1
+
+
 async def test_undo_leaves_a_constant_pick_alone(client):
     await _refresh(client, real_pairs=False)
     await _constant(client, "organism", "NCBITaxon:9606")
