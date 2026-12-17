@@ -35,6 +35,7 @@ from cell_explorer_api.services.fields import (
     Resolved,
     load_fields,
     load_store_bindings,
+    load_store_id_columns,
     resolve_for_dataset,
 )
 from cell_explorer_api.services.value_map.store import (
@@ -290,9 +291,10 @@ async def suggest_values(
         _schema_field(ctx.fields, body.field)
         listed = [f for f in listed if f.key == body.field]
     facts = (ctx.metadata.value_facts if ctx.metadata is not None else None) or {}
+    id_columns = await load_store_id_columns(db, ctx.metadata.store_id) if ctx.metadata is not None else {}
     batch_id, applied = uuid.uuid4(), 0
     for f in listed:
-        recorded = recorded_values(ctx.resolved[f.key], facts, None)
+        recorded = recorded_values(ctx.resolved[f.key], facts, id_columns.get(f.key))
         if recorded is None:
             continue  # values not recorded yet
         values, id_pairs = recorded

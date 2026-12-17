@@ -17,6 +17,7 @@ from cell_explorer_api.db.models import (
     DatasetFieldBinding,
     DatasetStore,
     DatasetStoreMetadata,
+    Datasource,
     utcnow,
 )
 from cell_explorer_api.services.dataset_stores import ACTIVE_STORE_JOIN, store_of
@@ -30,6 +31,7 @@ from cell_explorer_api.services.fields import (
     load_store_id_columns,
     resolve_for_dataset,
 )
+from cell_explorer_api.services.metadata_harvest import open_store_zarr, pair_field_ids
 
 router = APIRouter(prefix="/admin", tags=["admin"], dependencies=[Depends(require_admin)])
 
@@ -217,6 +219,21 @@ async def set_id_column(
     if row is not None and row.id_column != column:
         row.id_column = column
         db.add(row)
+        if metadata is not None and row.source_column in (metadata.value_facts or {}):
+            # Read now, so Suggest can use the IDs without a refresh. Values not
+            # recorded yet are paired by the next refresh.
+            try:
+                zarr_store = None
+                if column is not None:
+                    chosen = await db.get(DatasetStore, store_id)
+                    datasource = await db.get(Datasource, chosen.datasource_id)
+                    zarr_store = await open_store_zarr(dataset, chosen, datasource)
+                await pair_field_ids(metadata, zarr_store, row.source_column, column)
+            except Exception as exc:
+                await db.rollback()
+                detail = str(exc) if isinstance(exc, ValueError) else f"Could not read {column}"
+                raise HTTPException(status_code=502, detail=detail) from exc
+            db.add(metadata)
         dataset.updated_at = utcnow()
         db.add(dataset)
         await db.commit()
