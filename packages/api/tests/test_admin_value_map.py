@@ -734,6 +734,38 @@ async def test_is_primary_constant_true(client):
     assert await _entries(client, "is_primary") == {"true": ("true", "confirmed")}
 
 
+async def _admin_binding(client, field):
+    datasets = (await client.get("/api/admin/datasets")).json()["datasets"]
+    vf = next(d for d in datasets if d["slug"] == "vf")
+    return next(b for b in vf["bindings"] if b["field"] == field)
+
+
+async def _store_binding(client, field):
+    stores = (await client.get("/api/admin/datasets/vf/stores")).json()["stores"]
+    live = next(s for s in stores if s["is_active"])
+    return next(b for b in live["bindings"] if b["field"] == field)
+
+
+async def test_responses_carry_the_constant_term(client):
+    await _refresh(client, real_pairs=False)
+    res = await _constant(client, "organism", "NCBITaxon:9606")
+    assert res.json()["constant_term"] == "NCBITaxon:9606"
+    assert (await _admin_binding(client, "organism"))["constant_term"] == "NCBITaxon:9606"
+    assert (await _store_binding(client, "organism"))["constant_term"] == "NCBITaxon:9606"
+    assert (await _admin_binding(client, "cell_type"))["constant_term"] is None
+
+
+async def test_legacy_constant_lists_and_cleans_up(client):
+    await _refresh(client, real_pairs=False)
+    await _legacy_constant(client, "organism", "human")
+    await client.put(f"{BASE}/organism", json={"changes": [
+        {"value": "human", "target": "NCBITaxon:9606", "status": "suggested"}]})
+    binding = await _admin_binding(client, "organism")
+    assert (binding["constant"], binding["constant_term"]) == ("human", None)
+    assert (await client.put(f"{FIELDS}/organism", json={"state": "auto"})).status_code == 200
+    assert await _entries(client, "organism") == {}
+
+
 async def test_custom_field_constant_is_free_text(client):
     res = await client.put(f"{FIELDS}/custom_big", json={"state": "constant", "constant": "x"})
     assert (res.status_code, res.json()["constant"]) == (200, "x")

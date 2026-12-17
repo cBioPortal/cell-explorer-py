@@ -2,7 +2,7 @@
 
 import uuid
 from collections import Counter
-from collections.abc import Collection
+from collections.abc import Collection, Mapping
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -35,7 +35,9 @@ from cell_explorer_api.services.metadata_harvest import open_store_zarr, pair_fi
 from cell_explorer_api.services.value_map.store import (
     Change, InvalidTarget, apply_changes, has_terms, term_label,
 )
-from cell_explorer_api.services.value_map.view import still_recorded
+from cell_explorer_api.services.value_map.view import (
+    ConstantKey, constant_keys, load_constant_terms, still_recorded,
+)
 from cell_explorer_api.routes.admin_value_map import catalog_errors
 
 router = APIRouter(prefix="/admin", tags=["admin"], dependencies=[Depends(require_admin)])
@@ -53,6 +55,8 @@ class FieldBindingResponse(BaseModel):
     # The administrator-set IDs column; "missing" when this version has no such column.
     id_column: str | None = None
     id_problem: Literal["missing"] | None = None
+    # A constant's confirmed term in the dataset's value map.
+    constant_term: str | None = None
 
 
 class BindingUpdate(BaseModel):
@@ -78,13 +82,21 @@ class UnboundColumnsResponse(BaseModel):
 
 def binding_response(
     r: Resolved, id_column: str | None = None, columns: Collection[str] | None = None,
+    constant_terms: Mapping[ConstantKey, str] | None = None, dataset_id: uuid.UUID | None = None,
 ) -> FieldBindingResponse:
-    """`columns`: the version's obs column names, None when not harvested (nothing is missing then)."""
+    """`columns`: the version's obs column names, None when not harvested (nothing is missing then).
+
+    `constant_terms` (from `load_constant_terms`) with `dataset_id` give a constant its confirmed term.
+    """
+    term = None
+    if r.constant is not None and constant_terms:
+        term = constant_terms.get((dataset_id, r.field, r.constant))
     missing = id_column is not None and columns is not None and id_column not in columns
     return FieldBindingResponse(
         field=r.field, state=r.state, column=r.column, constant=r.constant,
         values=r.values, problem=r.problem,
         id_column=id_column, id_problem="missing" if missing else None,
+        constant_term=term,
     )
 
 
@@ -126,6 +138,7 @@ async def set_binding(
     dataset = (await db.exec(select(Dataset).where(Dataset.slug == slug))).first()
     if dataset is None:
         raise HTTPException(status_code=404, detail="Dataset not found")
+    dataset_id = dataset.id  # commits expire the row
     fields = await load_fields(db)
     field = next((f for f in fields if f.key == key), None)
     if field is None:
@@ -212,18 +225,20 @@ async def set_binding(
         await db.flush()
         old = current[1] if current is not None else None
         if (old is not None and old != (new or (None, None))[1] and has_terms(key)
-                and not await still_recorded(db, dataset.id, fields, key, old)):
+                and not await still_recorded(db, dataset_id, fields, key, old)):
             changes.append(("clear", Change(key, old, None, None)))
     if changes:
-        await _write_map(db, dataset.id, changes, actor.label)
+        await _write_map(db, dataset_id, changes, actor.label)
     if new != current or changes:
         await db.commit()
         if metadata is not None:
             await db.refresh(metadata)  # commit expired it
         stored = await load_store_bindings(db, store_id)
     id_columns = await load_store_id_columns(db, store_id)
+    terms = await load_constant_terms(db, constant_keys(dataset_id, stored))
     return binding_response(
-        resolve_for_dataset(metadata, stored, fields)[key], id_columns.get(key), obs_names(metadata))
+        resolve_for_dataset(metadata, stored, fields)[key], id_columns.get(key), obs_names(metadata),
+        terms, dataset_id)
 
 
 async def _write_map(
@@ -259,6 +274,7 @@ async def set_id_column(
     dataset = (await db.exec(select(Dataset).where(Dataset.slug == slug))).first()
     if dataset is None:
         raise HTTPException(status_code=404, detail="Dataset not found")
+    dataset_id = dataset.id  # commits expire the row
     fields = await load_fields(db)
     field = next((f for f in fields if f.key == key), None)
     if field is None:
@@ -308,8 +324,9 @@ async def set_id_column(
         if metadata is not None:
             await db.refresh(metadata)  # commit expired it
         stored = await load_store_bindings(db, store_id)
+    terms = await load_constant_terms(db, constant_keys(dataset_id, stored))
     return binding_response(
-        resolve_for_dataset(metadata, stored, fields)[key], column, obs_names(metadata))
+        resolve_for_dataset(metadata, stored, fields)[key], column, obs_names(metadata), terms, dataset_id)
 
 
 @router.get("/fields/unbound-columns")

@@ -5,7 +5,7 @@ save), never from parsing ontology files.
 """
 
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from datetime import datetime
 from typing import Literal
 
@@ -106,6 +106,29 @@ def mapped_fields(resolved: Mapping[str, Resolved], fields: Sequence[FieldDef]) 
                 r.column is not None or r.constant is not None):
             out.append(f)
     return out
+
+
+ConstantKey = tuple[uuid.UUID, str, str]  # (dataset id, field key, constant)
+
+
+def constant_keys(dataset_id: uuid.UUID, bindings: Mapping[str, tuple[str | None, str | None]]) -> set[ConstantKey]:
+    """The (dataset, field, constant) of each constant in a version's binding rows."""
+    return {(dataset_id, key, constant) for key, (_, constant) in bindings.items() if constant is not None}
+
+
+async def load_constant_terms(db: AsyncSession, keys: Collection[ConstantKey]) -> dict[ConstantKey, str]:
+    """The confirmed term of each constant that has one, in one query."""
+    if not keys:
+        return {}
+    rows = (await db.exec(select(
+        DatasetValueMap.dataset_id, DatasetValueMap.field_key,
+        DatasetValueMap.source_value, DatasetValueMap.target,
+    ).where(
+        col(DatasetValueMap.dataset_id).in_({k[0] for k in keys}),
+        col(DatasetValueMap.source_value).in_({k[2] for k in keys}),
+        DatasetValueMap.status == "confirmed",
+    ))).all()
+    return {(d, f, v): t for d, f, v, t in rows if (d, f, v) in keys}
 
 
 async def still_recorded(

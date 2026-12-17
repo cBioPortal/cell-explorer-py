@@ -98,6 +98,7 @@ def test_put_sets_and_clears_binding(seeded_app):
     assert res.json() == {
         "field": "cell_type", "state": "column", "column": "author_cell_type",
         "constant": None, "values": ["a"], "problem": None, "id_column": None, "id_problem": None,
+        "constant_term": None,
     }
     res = _put(seeded_app, "full", "disease", "none")
     assert res.status_code == 200

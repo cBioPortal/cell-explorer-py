@@ -1284,7 +1284,7 @@
           "admin"
         ],
         "summary": "Set Binding",
-        "description": "Set what feeds `key` on one store (default: the active one).",
+        "description": "Set what feeds `key` on one store (default: the active one).\n\nOn a field with terms a constant is picked as a term: its label is stored\nand the dataset's value map records label -> term, confirmed, in the same\ncommit. A constant that goes away takes its map entry with it, unless a\nversion of the dataset still records that value.",
         "operationId": "set_binding_api_admin_datasets__slug__fields__key__put",
         "security": [
           {
@@ -4823,6 +4823,17 @@
               }
             ],
             "title": "Constant"
+          },
+          "term": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Term"
           }
         },
         "type": "object",
@@ -7214,6 +7225,17 @@
               }
             ],
             "title": "Release"
+          },
+          "has_terms": {
+            "type": "boolean",
+            "title": "Has Terms"
+          },
+          "placeholders": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Placeholders"
           }
         },
         "type": "object",
@@ -7226,7 +7248,9 @@
           "description",
           "filter",
           "ontologies",
-          "release"
+          "release",
+          "has_terms",
+          "placeholders"
         ],
         "title": "FieldAdminResponse"
       },
@@ -7319,6 +7343,17 @@
               }
             ],
             "title": "Id Problem"
+          },
+          "constant_term": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Constant Term"
           }
         },
         "type": "object",

@@ -72,6 +72,7 @@ def test_list_puts_filters_first(client):
         "suggested": ["organ", "tissue_site"], "description": None,
         "filter": {"order": 10, "enabled": True},
         "ontologies": ["UBERON"], "release": first["release"],
+        "has_terms": True, "placeholders": ["unknown"],
     }
     assert first["release"].startswith("UBERON ")
     assert res.json()["fields"][-1]["filter"] is None
@@ -87,7 +88,7 @@ def test_create_custom_field(client):
     res = client.post("/api/admin/fields", json={**NEW, "description": "Tumour grade"}, headers=AUTH)
     assert res.status_code == 201, res.text
     assert res.json() == {**NEW, "kind": "custom", "description": "Tumour grade", "filter": None,
-                           "ontologies": [], "release": None}
+                           "ontologies": [], "release": None, "has_terms": False, "placeholders": []}
     assert "grade" in _keys(client.get("/api/admin/fields", headers=AUTH))
     assert "grade" not in [f["key"] for f in client.get("/api/filters").json()["filters"]]
 
@@ -268,6 +269,16 @@ def test_list_shows_ontologies_and_release(client):
     assert fields["disease"]["release"].startswith("MONDO ") and ", PATO " in fields["disease"]["release"]
     for key in ("is_primary", "organism"):
         assert fields[key]["ontologies"] == [] and fields[key]["release"] is None
+
+
+def test_list_shows_which_fields_pick_terms(client):
+    fields = {f["key"]: f for f in client.get("/api/admin/fields", headers=AUTH).json()["fields"]}
+    assert (fields["organism"]["has_terms"], fields["organism"]["placeholders"]) == (True, [])
+    assert (fields["is_primary"]["has_terms"], fields["is_primary"]["placeholders"]) == (True, [])
+    assert fields["cancer_type"]["placeholders"] == ["unknown", "na"]
+    client.post("/api/admin/fields", json=NEW, headers=AUTH)
+    listed = {f["key"]: f for f in client.get("/api/admin/fields", headers=AUTH).json()["fields"]}
+    assert (listed["grade"]["has_terms"], listed["grade"]["placeholders"]) == (False, [])
 
 
 def test_custom_field_has_no_ontology(client):
