@@ -5,6 +5,7 @@ import pytest
 from cell_explorer_agent import FakeLLMClient, Script
 from cell_explorer_agent.config import AgentConfig
 
+from log_events import log_events
 from cell_explorer_api.services.chat_session import (
     AccessDeniedError,
     ChatDisabledError,
@@ -20,8 +21,10 @@ class _FakeUser:
 
 
 def _make_db_row(dataset=None, datasource=None):
-    """Produce a (dataset, datasource) tuple."""
-    return (dataset, datasource)
+    """Produce a (dataset, active store, datasource) tuple."""
+    if dataset is None:
+        return None
+    return (dataset, MagicMock(id=dataset.slug, path=dataset.path, descriptor_overrides={}), datasource)
 
 
 async def _mk_db_session(row):
@@ -30,6 +33,7 @@ async def _mk_db_session(row):
     result.first.return_value = row
     db = MagicMock()
     db.exec = AsyncMock(return_value=result)
+    db.get = AsyncMock(return_value=None)  # no harvested metadata row
     return db
 
 
@@ -428,3 +432,53 @@ async def test_dataset_ctx_cache_is_independent_per_slug():
         await make_chat_agent(user=user, dataset_slug="ds-a", db=db_a2, settings=settings, llm=llm)
 
     assert call_count == 2, f"build_dataset_context called {call_count}x; expected 2 (one per slug, ds-a's second is cached)"
+
+
+@pytest.mark.asyncio
+async def test_dataset_open_failure_logged(caplog):
+    import logging
+
+    from cell_explorer_api.services.chat_session import ZarrUnreachableError
+
+    # The dataset's path is a stale mirror; the log names the active store's.
+    dataset = MagicMock(slug="pbmc3k", is_public=True, required_roles=[],
+                        chat_enabled=True, path="stale-mirror.zarr")
+    datasource = MagicMock(fetch_base_url="https://example.com")
+    db = await _mk_db_session((dataset, MagicMock(path="pbmc3k.zarr"), datasource))
+
+    with patch("cell_explorer_api.services.chat_session.ZarrStore") as MockZS, \
+         caplog.at_level(logging.WARNING):
+        MockZS.open = AsyncMock(side_effect=OSError("connection refused"))
+        with pytest.raises(ZarrUnreachableError):
+            await make_chat_agent(
+                user=_FakeUser(roles=[]), dataset_slug="pbmc3k", db=db,
+                settings=MagicMock(), llm=FakeLLMClient(scripts=[]),
+            )
+
+    (rec,) = [e for e in log_events(caplog) if e["event"] == "dataset.open_failed"]
+    assert rec["level"] == "warning"
+    assert rec["ds"] == "pbmc3k"
+    assert rec["path"] == "pbmc3k.zarr"
+    assert rec["error"] == "OSError: connection refused"
+
+
+@pytest.mark.asyncio
+async def test_open_failed_error_is_length_capped(caplog):
+    import logging
+
+    from cell_explorer_api.services.chat_session import ZarrUnreachableError
+
+    dataset = MagicMock(slug="pbmc3k", is_public=True, required_roles=[],
+                        chat_enabled=True, path="pbmc3k.zarr")
+    datasource = MagicMock(fetch_base_url="https://example.com")
+    db = await _mk_db_session(_make_db_row(dataset, datasource))
+    with patch("cell_explorer_api.services.chat_session.ZarrStore") as MockZS, \
+         caplog.at_level(logging.WARNING):
+        MockZS.open = AsyncMock(side_effect=OSError("x" * 5000))
+        with pytest.raises(ZarrUnreachableError):
+            await make_chat_agent(
+                user=_FakeUser(roles=[]), dataset_slug="pbmc3k", db=db,
+                settings=MagicMock(), llm=FakeLLMClient(scripts=[]),
+            )
+    (rec,) = [e for e in log_events(caplog) if e["event"] == "dataset.open_failed"]
+    assert len(rec["error"]) == 500

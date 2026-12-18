@@ -65,7 +65,9 @@ class StrataStore:
         atomic_strata_count: int | None,
         coarse_axes_map: dict[str, list[str]],
         coarse_strata_count_map: dict[str, int],
+        schema_version: str | None = None,
     ) -> None:
+        self._schema_version = schema_version
         self._zarr = zarr_store
         self._atomic_axes = atomic_axes
         self._atomic_strata_count = atomic_strata_count
@@ -79,6 +81,8 @@ class StrataStore:
         atomic_strata_count: int | None = None
         coarse_axes_map: dict[str, list[str]] = {}
         coarse_strata_count_map: dict[str, int] = {}
+        atomic_version: str | None = None
+        coarse_versions: dict[str, str] = {}
 
         try:
             strata_group = await zarr_store.get_group("uns/strata")
@@ -96,6 +100,7 @@ class StrataStore:
             atomic_group = await strata_group.getitem("atomic")
             attrs = dict(atomic_group.attrs)
             if attrs.get("schema_version") is not None:
+                atomic_version = str(attrs["schema_version"])
                 axes = attrs.get("axes")
                 if isinstance(axes, list):
                     atomic_axes = list(axes)
@@ -115,6 +120,7 @@ class StrataStore:
                 attrs = dict(coarse_group.attrs)
                 if attrs.get("schema_version") is None:
                     continue
+                coarse_versions[slug] = str(attrs["schema_version"])
                 axes = attrs.get("axes")
                 if isinstance(axes, list):
                     coarse_axes_map[slug] = list(axes)
@@ -130,9 +136,15 @@ class StrataStore:
             atomic_strata_count=atomic_strata_count,
             coarse_axes_map=coarse_axes_map,
             coarse_strata_count_map=coarse_strata_count_map,
+            schema_version=atomic_version
+            or (coarse_versions[min(coarse_versions)] if coarse_versions else None),
         )
 
     # --- Discovery (sync) ---
+
+    def schema_version(self) -> str | None:
+        """Atomic group's schema_version, else the first coarse group's, else None."""
+        return self._schema_version
 
     def has_atomic(self) -> bool:
         return self._atomic_axes is not None

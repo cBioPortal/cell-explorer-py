@@ -17,6 +17,7 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 from cell_explorer_api.config import Settings
 from cell_explorer_api.db.models import Dataset, Datasource, DatasourceType
+from cell_explorer_api.services.dataset_stores import activate_store, add_store
 
 
 async def main() -> None:
@@ -54,6 +55,11 @@ async def main() -> None:
                 is_public=True,
             )
             session.add(dataset)
+            await session.flush()
+            store = await add_store(
+                session, dataset, datasource_id=dataset.datasource_id, path=dataset.path
+            )
+            await activate_store(session, dataset, store)
             await session.commit()
             print(f"Created dataset slug={slug}")
         else:

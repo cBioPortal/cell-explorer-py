@@ -31,12 +31,12 @@ ever torn down mid-suite.
 import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
-from sqlmodel import SQLModel
+from sqlmodel import SQLModel, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from cell_explorer_api.config import Settings
 from cell_explorer_api.db import create_engine
-from cell_explorer_api.db.models import Datasource, DatasourceType
+from cell_explorer_api.db.models import DatasetStore, Datasource, DatasourceType
 from cell_explorer_api.main import create_app
 
 # See test_metadata_harvest.py / test_store_metadata.py for why this marker is
@@ -134,7 +134,7 @@ async def test_update_path_reharvests(app_with_datasource):
     assert res.json()["metadata"]["n_obs"] == 12
 
 
-async def test_update_path_to_broken_store_clears_stale_values(app_with_datasource):
+async def test_update_path_to_broken_store_is_refused(app_with_datasource):
     app, datasource_id = app_with_datasource
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         created = await client.post(
@@ -149,17 +149,12 @@ async def test_update_path_to_broken_store_clears_stale_values(app_with_datasour
             json={"path": "does_not_exist.zarr"},
             headers=AUTH_HEADER,
         )
-        assert res.status_code == 200
-        metadata = res.json()["metadata"]
-        assert metadata["status"] == "error"
-        assert (
-            metadata["n_obs"] is None
-        ), "a failed re-harvest after a path change must not keep the old store's counts"
+        assert res.status_code == 409
+        assert res.json()["detail"]["problems"] == ["last harvest failed"]
 
         public = await client.get("/api/datasets/tiny")
-    assert (
-        public.json()["metadata"] is None
-    ), "the public surface must report unknown, not a stale number, after a failed re-harvest"
+    assert public.json()["metadata"]["n_obs"] == 12, "the active store is untouched"
+    assert public.json()["url"].endswith("tiny_v3.zarr")
 
 
 async def test_update_unrelated_field_does_not_reharvest(app_with_datasource):
@@ -178,3 +173,56 @@ async def test_update_unrelated_field_does_not_reharvest(app_with_datasource):
         )
     assert res.status_code == 200
     assert res.json()["metadata"]["last_attempt_at"] == attempted_at
+
+
+async def test_admin_list_includes_strata(app_with_datasource):
+    app, datasource_id = app_with_datasource
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        res = await client.post(
+            "/api/admin/datasets",
+            json=_create_payload(datasource_id, "strata_v3.zarr", slug="strata"),
+            headers=AUTH_HEADER,
+        )
+        assert res.status_code == 201
+        listing = await client.get("/api/admin/datasets", headers=AUTH_HEADER)
+    strata = listing.json()["datasets"][0]["metadata"]["strata"]
+    assert strata == {
+        "schema_version": "1.0",
+        "atomic": {"axes": ["cell_type", "tissue"], "n_strata": 4},
+        "coarse": [{"slug": "cell_type", "axes": ["cell_type"], "n_strata": 2}],
+    }
+
+
+async def test_update_path_switches_store_and_reuses_the_old_one(app_with_datasource):
+    app, datasource_id = app_with_datasource
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        await client.post(
+            "/api/admin/datasets",
+            json=_create_payload(datasource_id, "tiny_v3.zarr"),
+            headers=AUTH_HEADER,
+        )
+        created = (await client.get("/api/admin/datasets", headers=AUTH_HEADER)).json()
+        first_attempt = created["datasets"][0]["metadata"]["last_attempt_at"]
+        moved = await client.put(
+            "/api/admin/datasets/tiny", json={"path": "tiny_v2.zarr"}, headers=AUTH_HEADER
+        )
+        assert moved.json()["path"] == "tiny_v2.zarr"
+
+        back = await client.put(
+            "/api/admin/datasets/tiny", json={"path": "tiny_v3.zarr"}, headers=AUTH_HEADER
+        )
+        public = await client.get("/api/datasets/tiny")
+    assert back.json()["path"] == "tiny_v3.zarr"
+    assert back.json()["metadata"]["n_obs"] == 12
+    assert back.json()["metadata"]["status"] == "ok"
+    assert (
+        back.json()["metadata"]["last_attempt_at"] > first_attempt
+    ), "switching back to an existing store must re-harvest it"
+    assert public.json()["metadata"]["n_obs"] == 12
+
+    async with AsyncSession(app.state.db_engine) as session:
+        stores = (await session.exec(select(DatasetStore))).all()
+    assert sorted((s.path, s.is_active) for s in stores) == [
+        ("tiny_v2.zarr", False),
+        ("tiny_v3.zarr", True),
+    ]

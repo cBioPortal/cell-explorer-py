@@ -1,4 +1,4 @@
-.PHONY: help install dev dev-docker test test-cell2zarr test-zarr-auth-proxy test-zarr-access test-cell-explorer-agent test-all db-migrate db-revision db-seed seed-spectrum openapi generate-app-config dev-keys chat-login chat-logout chat-datasets chat-ask chat-ask-traced chat-repl
+.PHONY: help install dev dev-docker test test-cell2zarr test-zarr-auth-proxy test-zarr-access test-cell-explorer-agent test-all db-migrate db-revision db-seed seed-spectrum openapi generate-app-config dev-keys chat-login chat-logout chat-datasets chat-ask chat-ask-traced chat-repl reference reference-compare
 
 # chat-* targets auto-source .env so the CLI picks up KEYCLOAK_*, CELL_EXPLORER_API_URL, etc.
 WITH_ENV = set -a; [ -f .env ] && . ./.env; set +a;
@@ -10,13 +10,19 @@ install: ## Install all dependencies
 	uv sync
 
 dev: ## Start API dev server with hot-reload
-	uv run --project packages/api uvicorn cell_explorer_api.main:app --reload --port 8000
+	uv run --project packages/api uvicorn cell_explorer_api.main:app --reload --port 8000 --no-access-log
 
 dev-docker: ## Start API via docker-compose (serves frontend from dist)
 	GIT_SHA=$$(git rev-parse --short=7 HEAD) docker compose up
 
 test: ## Run API tests
 	uv run --project packages/api pytest packages/api/tests/ -v
+
+reference: ## Rebuild vendored reference files from pinned publisher releases (ONLY=CL for one)
+	uv run --project packages/api python -m cell_explorer_api.reference.build $(if $(ONLY),--only $(ONLY))
+
+reference-compare: ## Compare pinned publisher releases with the vendored reference files (writes nothing)
+	uv run --project packages/api python -m cell_explorer_api.reference.build --compare $(if $(ONLY),--only $(ONLY))
 
 test-cell2zarr: ## Run cell2zarr tests
 	uv run --project packages/cell2zarr pytest packages/cell2zarr/tests/ -v

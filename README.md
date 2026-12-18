@@ -81,6 +81,9 @@ than "broken".
 | Variable | Default | Notes |
 |---|---|---|
 | `ACCESS_CONTACT` | unset | Email shown to signed-in users who lack access to a private dataset ("Email … to request access"), served by `/api/info`. Unset means "Contact your administrator" with no address |
+| `PUBLIC_URL` | unset | Public base URL of this deployment (e.g. `https://cell-explorer.example.org`). With auth enabled, turns on the OAuth server under `/api/oauth` that signs MCP clients in; unset means no OAuth routes exist |
+| `OAUTH_REGISTRATIONS_PER_HOUR` | `200` | OAuth client registrations (`/api/oauth/register`) allowed per client IP per hour, counted per replica. Server-side clients (Claude.ai and Claude Desktop connectors, LibreChat) register from shared egress IPs, so keep it well above one user's needs. Behind a proxy, set uvicorn's `FORWARDED_ALLOW_IPS` (see `ANON_CHAT_PER_IP_PER_HOUR`) or every client shares the proxy's address |
+| `USER_CACHE_TTL_SECONDS` | `10` | How long each replica caches a user's app roles and disabled flag; grants and disables take effect within this time |
 
 ### Data and logging
 
@@ -89,9 +92,12 @@ than "broken".
 | `APP_DATA_DIR` | `./data` | Holds the SQLite database and `logs/` |
 | `DATABASE_URL` | unset | Defaults to SQLite at `$APP_DATA_DIR/cell_explorer.db`; Postgres: `postgresql+asyncpg://user:pass@host:5432/db` |
 | `LOG_LEVEL` | `INFO` | |
+| `LOG_CONSOLE_FORMAT` | `json` | `json` or `text` (readable, for development); the log file is always JSON |
 | `LOG_ROTATION_INTERVAL` | `daily` | `daily`, `hourly` or `weekly` |
 | `LOG_BACKUP_COUNT` | `30` | Rotated files retained |
 | `LOG_FILENAME` | `cell-explorer.log` | Written under `$APP_DATA_DIR/logs/`; the same lines also go to stderr |
+| `LOG_SOURCE` | `auto` | Where the admin Logs page reads from: `file` (this process's log file and its rotated copies), `kubernetes` (every API pod's log via the Kubernetes API; needs a service account allowed to `get`/`list` pods and `get` `pods/log`), `off`, or `auto` — Kubernetes when running in a pod that may read pod logs, otherwise the file, with the reason shown on the page |
+| `LOG_K8S_SELECTOR` | unset | Label selector for the API pods whose logs are read (e.g. `app=cell-explorer`); unset uses this pod's own `app` label |
 
 ### Authentication
 
@@ -123,6 +129,13 @@ and remain supported aliases for the generic names above.
 | `KEYCLOAK_CLIENT_SECRET` | unset | |
 | `KEYCLOAK_IDP_HINT` | unset | Skips the provider chooser. Ignored unless `AUTH_PROVIDER=keycloak` |
 
+**Personal data.** Cell Explorer stores the name and email of everyone who signs in (a `users` row
+is created on their first signed-in request), plus an audit log of admin actions on users.
+
+**Users are keyed by the configured issuer** (`KEYCLOAK_URL` + `KEYCLOAK_REALM`, or `OIDC_ISSUER`).
+Changing it, including a hostname move or a trailing slash, starts everyone with fresh user rows,
+and their app grants stop applying.
+
 ### Sessions and CORS
 
 | Variable | Default | Notes |
@@ -142,6 +155,44 @@ and remain supported aliases for the generic names above.
 | `ANON_CHAT_PER_IP_PER_HOUR` | `200` | Signed-out questions per client IP per clock hour. Behind a proxy, set uvicorn's `FORWARDED_ALLOW_IPS` to the proxy's private address range (e.g. the VPC CIDR) so the real client IP is used. **Never `*`**: uvicorn then trusts the leftmost `X-Forwarded-For` entry, which any client can forge. Unset, every visitor shares the proxy's address |
 | `ANON_CHAT_PER_DAY` | `10000` | Signed-out questions per UTC day for the whole deployment: the ceiling on what signed-out chat can cost. Signed-in users are never counted |
 | `CLI_STATE_SECRET` | unset | Signs the CLI login callback state |
+
+### Registering an MCP server (signed-in tier)
+
+An MCP server that signs users in through this API is registered once with the admin API. The
+`key` is shown only in the create response; store it as the MCP server's secret
+(`CELL_EXPLORER_MCP_KEY`).
+
+The registered `url` must equal the MCP server's `MCP_PUBLIC_URL` exactly: its **signed-in**
+address (e.g. `https://mcp.example.org/cell-explorer/signed-in/mcp`), not the open one. Clients
+sign in for that URL, and the API refuses any other.
+
+```bash
+# Register (url must be absolute https; http only for localhost). 409 if the URL is already registered and active;
+# re-registering a revoked URL rotates it: same row, new key, old key stays dead.
+curl -X POST "$API/api/admin/mcp-resources" -H "Authorization: Bearer $ADMIN_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"url": "https://mcp.example.org/cell-explorer/signed-in/mcp", "name": "Signed-in MCP"}'
+# -> 201 {"id": "...", "url": "...", "name": "...", "key": "..."}
+
+curl "$API/api/admin/mcp-resources" -H "Authorization: Bearer $ADMIN_API_KEY"      # list (no keys)
+curl -X DELETE "$API/api/admin/mcp-resources/$ID" -H "Authorization: Bearer $ADMIN_API_KEY"  # revoke the key (204)
+curl -X POST "$API/api/admin/users/$USER_ID/revoke-mcp" -H "Authorization: Bearer $ADMIN_API_KEY"  # end a user's MCP connections -> {"revoked": N}
+```
+
+`$USER_ID` is the user's id from `GET /api/admin/users`. The older
+`DELETE /api/admin/oauth/grants/{user_sub}` still works and is audited too when the subject
+has a users row.
+
+- **Revoking or rotating an MCP key does not end users' connections.** Users stay connected and
+  keep working once the MCP server has the new key. To cut a user off, end their grants with
+  `POST /api/admin/users/{id}/revoke-mcp`.
+- **Private datasets also need `mcp_enabled: true`** (`PUT /api/admin/datasets/{slug}`) to reach
+  MCP clients; without it they stay hidden from MCP callers even for users who can see them on the
+  website. Public datasets are unaffected.
+- Clients register redirect URIs as usual and must reuse one exactly, except `http` loopback URIs
+  (`localhost`, `127.0.0.1`, `[::1]`), which match on any port, as native clients such as Claude
+  Code use an ephemeral port. The host must be spelled as registered: `localhost` does not match
+  `127.0.0.1`.
 
 ## Branding
 

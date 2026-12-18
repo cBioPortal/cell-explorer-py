@@ -22,6 +22,31 @@ def test_static_assets_served(static_dir: Path):
     assert "console.log" in response.text
 
 
+def test_hashed_assets_are_cached_for_good(static_dir: Path):
+    """Vite gives every build's files new names, so a hit can be kept forever."""
+    client = TestClient(create_app(Settings(static_dir=static_dir)))
+    response = client.get("/assets/main.js")
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "public, max-age=31536000, immutable"
+
+
+def test_revalidated_asset_keeps_its_cache_header(static_dir: Path):
+    client = TestClient(create_app(Settings(static_dir=static_dir)))
+    etag = client.get("/assets/main.js").headers["etag"]
+    response = client.get("/assets/main.js", headers={"If-None-Match": etag})
+    assert response.status_code == 304
+    assert response.headers["cache-control"] == "public, max-age=31536000, immutable"
+
+
+def test_missing_asset_404_is_never_stored(static_dir: Path):
+    """Mid-rollout, a new page can ask an old pod for a file it doesn't have.
+    That 404 must not be kept by a CDN or browser, or the page stays blank."""
+    client = TestClient(create_app(Settings(static_dir=static_dir)))
+    response = client.get("/assets/index-NEWBUILD.js")
+    assert response.status_code == 404
+    assert response.headers["cache-control"] == "no-store"
+
+
 def test_api_routes_take_precedence_over_catchall(static_dir: Path):
     app = create_app(Settings(static_dir=static_dir))
     client = TestClient(app)

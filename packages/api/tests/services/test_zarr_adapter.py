@@ -63,26 +63,39 @@ async def test_var_names_resolves_gene_column_when_index_is_ensembl():
             index=["ENSG00000153563", "ENSG00000010610", "ENSG00000156738"],
         )
     )
-    adapter = AnnDataZarrAccess(store)
+    adapter = AnnDataZarrAccess(store, gene_symbol_column="gene")
     assert await adapter.var_names() == ["CD8A", "CD4", "MS4A1"]
 
 
 @pytest.mark.asyncio
-async def test_var_names_prefers_feature_name_over_gene():
-    """Priority order: feature_name wins over gene when both are present, so
-    datasets with both columns get the canonical symbol column."""
+async def test_var_names_ignores_symbol_columns_unless_told():
+    """No gene_symbol_column means the var index, even if a symbol column exists."""
+    store = _make_fake_anndata_store()
+    store.var = AsyncMock(
+        return_value=pd.DataFrame(
+            {"feature_name": ["CD8A", "CD4", "MS4A1"]},
+            index=["ENSG00000153563", "ENSG00000010610", "ENSG00000156738"],
+        )
+    )
+    adapter = AnnDataZarrAccess(store)
+    assert await adapter.var_names() == ["ENSG00000153563", "ENSG00000010610", "ENSG00000156738"]
+
+
+@pytest.mark.asyncio
+async def test_var_names_uses_the_given_column_even_when_feature_name_exists():
+    """The recorded column wins; there is no candidate-list priority in the adapter."""
     store = _make_fake_anndata_store()
     store.var = AsyncMock(
         return_value=pd.DataFrame(
             {
                 "feature_name": ["CD8A", "CD4", "MS4A1"],
-                "gene": ["alt-CD8A", "alt-CD4", "alt-MS4A1"],
+                "gene_symbols": ["alt-CD8A", "alt-CD4", "alt-MS4A1"],
             },
             index=["ENSG00000153563", "ENSG00000010610", "ENSG00000156738"],
         )
     )
-    adapter = AnnDataZarrAccess(store)
-    assert await adapter.var_names() == ["CD8A", "CD4", "MS4A1"]
+    adapter = AnnDataZarrAccess(store, gene_symbol_column="gene_symbols")
+    assert await adapter.var_names() == ["alt-CD8A", "alt-CD4", "alt-MS4A1"]
 
 
 import numpy as np

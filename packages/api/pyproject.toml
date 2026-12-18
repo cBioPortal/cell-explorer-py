@@ -1,6 +1,6 @@
 [project]
 name = "cell-explorer-api"
-version = "0.15.0"
+version = "0.18.0"
 description = "FastAPI cell-explorer API and static file serving"
 requires-python = ">=3.12"
 dependencies = [
@@ -18,6 +18,9 @@ dependencies = [
     "cell-explorer-agent",
     "zarr-access",
     "asyncpg>=0.30.0",
+    "mcp>=2.3,<2.4",
+    "zstandard>=0.23",
+    "structlog>=25.1",
 ]
 
 [tool.uv.sources]

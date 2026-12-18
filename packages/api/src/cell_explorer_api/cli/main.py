@@ -8,6 +8,7 @@ from typing import Any
 
 import typer
 
+import cell_explorer_api.logging_setup  # noqa: F401  (side effect: configures structlog -> stdlib, so CLI warnings go to stderr)
 from cell_explorer_api.cli.callback_server import CallbackTimeout, start_callback_server
 from cell_explorer_api.cli.config import (
     AuthConfig,
@@ -97,14 +98,16 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from sqlmodel.ext.asyncio.session import AsyncSession as SQLModelAsyncSession
 
 from cell_explorer_api.config import Settings
-from cell_explorer_api.db.models import Dataset, Datasource
+from cell_explorer_api.db.models import Dataset
 from cell_explorer_api.services.access import user_can_access
+from cell_explorer_api.services.users import AccountDisabled, resolve_person
 from cell_explorer_api.cli.config import load_auth_config
 from cell_explorer_api.cli.errors import NotLoggedInError, SessionExpiredError
 from cell_explorer_api.cli.tokens import ensure_fresh_access_token
 
 ERR_NOT_LOGGED_IN = 6
 ERR_SESSION_EXPIRED = 6
+ERR_ACCOUNT_DISABLED = 3  # same as access denied
 
 
 @dataclass
@@ -114,7 +117,10 @@ class _User:
 
 
 async def _load_user_from_auth(settings: Settings) -> _User:
-    """Load auth.json, refresh if needed, decode the access token, return _User."""
+    """Load auth.json, refresh if needed, decode the access token, return _User.
+
+    Roles are the effective ones from the users table. Raises AccountDisabled.
+    """
     from cell_explorer_api.auth.oidc import OidcClient
 
     cfg = load_auth_config()
@@ -122,7 +128,11 @@ async def _load_user_from_auth(settings: Settings) -> _User:
     await oidc.discover()
     await oidc.fetch_jwks()
     cfg = await ensure_fresh_access_token(cfg, oidc)
-    user_obj = oidc.decode_token(cfg.access_token)
+    engine = create_async_engine(settings.effective_database_url, echo=False)
+    try:
+        user_obj = await resolve_person(engine, settings, oidc.decode_token(cfg.access_token))
+    finally:
+        await engine.dispose()
     # The auth.models.User has sub/name/email/roles but no `username` field.
     # Compute a display value from whichever fields are populated.
     display = user_obj.email or user_obj.name or user_obj.sub
@@ -136,7 +146,7 @@ def _list_datasets_sync() -> list[dict]:
 
     async def _run():
         async with SQLModelAsyncSession(engine) as session:
-            stmt = select(Dataset, Datasource).join(Datasource)
+            stmt = select(Dataset)
             result = await session.exec(stmt)
             rows = result.all()
             return [
@@ -146,7 +156,7 @@ def _list_datasets_sync() -> list[dict]:
                     "is_public": d.is_public,
                     "required_roles": list(d.required_roles or []),
                 }
-                for d, _ in rows
+                for d in rows
             ]
 
     try:
@@ -171,6 +181,9 @@ def datasets() -> None:
     except SessionExpiredError:
         typer.echo("error: session expired. Run 'cell-explorer-chat login' again.")
         raise typer.Exit(code=ERR_SESSION_EXPIRED)
+    except AccountDisabled:
+        typer.echo("error: Your account has been disabled.")
+        raise typer.Exit(code=ERR_ACCOUNT_DISABLED)
 
     rows = _list_datasets_sync()
 
@@ -179,6 +192,7 @@ def datasets() -> None:
         def __init__(self, row):
             self.is_public = row["is_public"]
             self.required_roles = row["required_roles"]
+            self.mcp_enabled = False  # CLI users are never MCP callers
 
     visible = [row for row in rows if user_can_access(_DS(row), user=user)]
 
@@ -295,6 +309,9 @@ def ask(
     except SessionExpiredError:
         typer.echo("error: session expired. Run 'cell-explorer-chat login' again.")
         raise typer.Exit(code=ERR_SESSION_EXPIRED)
+    except AccountDisabled:
+        typer.echo("error: Your account has been disabled.")
+        raise typer.Exit(code=ERR_ACCOUNT_DISABLED)
 
     # Single Runner keeps one event loop alive for both agent construction
     # and the agent's tool calls. asyncio.run() per step would close the loop
@@ -330,6 +347,9 @@ def repl(
     except SessionExpiredError:
         typer.echo("error: session expired. Run 'cell-explorer-chat login' again.")
         raise typer.Exit(code=ERR_SESSION_EXPIRED)
+    except AccountDisabled:
+        typer.echo("error: Your account has been disabled.")
+        raise typer.Exit(code=ERR_ACCOUNT_DISABLED)
 
     from cell_explorer_agent.messages import AssistantMessage
 

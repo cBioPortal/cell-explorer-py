@@ -136,6 +136,85 @@ def test_get_context_resolves_facet_for_a_known_column(seeded_app):
     assert cols["tissue"]["facet"] == "tissue"
 
 
+def _bind(app, key, column=None, constant=None):
+    """Give public-atlas one binding row (column, constant; both None = none)."""
+    import asyncio
+
+    from sqlmodel import select
+    from sqlmodel.ext.asyncio.session import AsyncSession
+
+    from cell_explorer_api.db.models import Dataset, DatasetFieldBinding
+    from cell_explorer_api.services.dataset_stores import get_active_store
+
+    async def _set():
+        async with AsyncSession(app.state.db_engine) as session:
+            d = (await session.exec(
+                select(Dataset).where(Dataset.slug == "public-atlas")
+            )).first()
+            store = await get_active_store(session, d.id)
+            session.add(DatasetFieldBinding(
+                store_id=store.id, field_key=key, source_column=column, constant=constant,
+            ))
+            await session.commit()
+
+    asyncio.run(_set())
+
+
+def _context_facets(app, columns):
+    client = TestClient(app)
+    _set_auth_cookie(client, app)
+    fake = _FakeChatAgent(ctx=_FakeDatasetCtx(obs_columns=columns))
+
+    async def _make_agent(**_):
+        return fake
+
+    with patch("cell_explorer_api.routes.chat.make_chat_agent", _make_agent):
+        response = client.get("/api/chat/public-atlas/context")
+
+    assert response.status_code == 200, response.text
+    return {c["name"]: c["facet"] for c in response.json()["obs_columns"]}
+
+
+def test_get_context_follows_a_none_binding(seeded_app):
+    """A dataset whose tissue filter is set to none must not tag `tissue`."""
+    _bind(seeded_app, "tissue")
+    facets = _context_facets(
+        seeded_app, [_FakeObsCol(name="tissue", values=["lung", "liver"])],
+    )
+    assert facets["tissue"] is None
+
+
+def test_get_context_follows_a_column_binding(seeded_app):
+    """An override moves the tag; a constant tags no column."""
+    _bind(seeded_app, "cell_type", column="author_cell_type")
+    _bind(seeded_app, "disease", constant="healthy")
+    facets = _context_facets(seeded_app, [
+        _FakeObsCol(name="cell_type", values=["T"]),
+        _FakeObsCol(name="author_cell_type", values=["T cell"]),
+        _FakeObsCol(name="disease", values=["flu"]),
+    ])
+    assert facets == {"cell_type": None, "author_cell_type": "cell_type", "disease": None}
+
+
+def test_get_context_turned_off_filter_tags_nothing(seeded_app, edit_filter):
+    edit_filter(seeded_app.state.db_engine, "tissue", enabled=False)
+    client = TestClient(seeded_app)
+    _set_auth_cookie(client, seeded_app)
+    fake = _FakeChatAgent(ctx=_FakeDatasetCtx(
+        obs_columns=[_FakeObsCol(name="tissue", values=["lung", "liver"])],
+    ))
+
+    async def _make_agent(**_):
+        return fake
+
+    with patch("cell_explorer_api.routes.chat.make_chat_agent", _make_agent):
+        response = client.get("/api/chat/public-atlas/context")
+
+    assert response.status_code == 200, response.text
+    cols = {c["name"]: c for c in response.json()["obs_columns"]}
+    assert cols["tissue"]["facet"] is None
+
+
 def test_get_context_anonymous_does_not_401(seeded_app):
     """After switching to optional_auth, /context returns 200 for anonymous
     users on chat-enabled datasets (with permission.reason='requires_auth')."""

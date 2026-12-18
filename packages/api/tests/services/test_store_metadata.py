@@ -3,7 +3,8 @@
 import pytest
 from zarr_access import ZarrStore
 
-from cell_explorer_api.services.store_metadata import extract_store_metadata
+from log_events import log_events
+from cell_explorer_api.services.store_metadata import extract_store_metadata, obsm_ncols
 
 # zarr_server is a session-scoped async fixture (it starts one aiohttp server
 # for the whole test session). The root pyproject.toml defaults async test
@@ -17,7 +18,7 @@ pytestmark = pytest.mark.asyncio(loop_scope="session")
 
 async def _extract(base_url: str, name: str):
     store = await ZarrStore.open(f"{base_url}/{name}")
-    return await extract_store_metadata(store)
+    return await extract_store_metadata(store, f"{base_url}/{name}")
 
 
 async def test_extracts_shape_from_v3_store(zarr_server):
@@ -85,7 +86,7 @@ async def test_reports_cardinality_but_no_values_over_the_cap(zarr_server, monke
         return await real(store, column)
 
     monkeypatch.setattr(sm, "read_categories", spy)
-    monkeypatch.setattr(sm, "FACET_VALUE_CAP", 2)
+    monkeypatch.setattr("cell_explorer_api.services.fields.FACET_VALUE_CAP", 2)
     md = await _extract(zarr_server, "tiny_v3.zarr")
 
     assert md.obs_facets["tissue"].cardinality == 3, "cardinality is free from metadata, always reported"
@@ -94,11 +95,18 @@ async def test_reports_cardinality_but_no_values_over_the_cap(zarr_server, monke
     assert "cell_type" in calls, "the spy is wired up and under-cap columns still read"
 
 
-async def test_excludes_ontology_term_id_columns(zarr_server):
+async def test_ontology_id_columns_are_ordinary_columns(zarr_server):
     md = await _extract(zarr_server, "tiny_v3.zarr")
-    twin = md.obs_facets["tissue_ontology_term_id"]
-    assert twin.cardinality == 1
-    assert twin.values is None, "ontology ids are never shipped as facet values"
+    ids = md.obs_facets["tissue_ontology_term_id"]
+    assert ids.cardinality == 1
+    assert ids.values == ["UBERON:0002048"], "no column is treated as an id column by its name"
+
+
+async def test_harvest_records_no_id_column_without_a_setting(zarr_server):
+    md = await _extract(zarr_server, "value_facts_v3.zarr")
+    ct = md.value_facts["cell_type"]
+    assert ct["id_column"] is None and ct["id_pairs"] is None
+    assert not hasattr(md, "uns_facts")
 
 
 async def test_records_numeric_columns_without_values(zarr_server):
@@ -133,6 +141,41 @@ async def test_no_consolidated_metadata_yields_empty_obs_facets(zarr_server):
     assert md.n_vars == 5
 
 
+@pytest.mark.parametrize("name", ["tiny_v3.zarr", "tiny_v2.zarr"])
+async def test_obsm_ncols_without_consolidated_metadata(zarr_server, name):
+    # Without a consolidated document the shape comes from the array itself.
+    store = await ZarrStore.open(f"{zarr_server}/{name}")
+    store._consolidated_metadata = None
+    md = await extract_store_metadata(store)
+    assert md.obsm_ncols == {"X_umap": 2}
+
+
+class _Array:
+    def __init__(self, shape):
+        self.shape = shape
+
+
+class _StubStore:
+    """No consolidated metadata; arrays by path, anything else unreadable."""
+
+    zarr_version = 3
+    consolidated_metadata = None
+
+    def __init__(self, arrays):
+        self._arrays = arrays
+
+    async def get_array(self, path):
+        if path not in self._arrays:
+            raise KeyError(path)
+        return self._arrays[path]
+
+
+async def test_obsm_ncols_records_1d_as_one_and_skips_unreadable():
+    store = _StubStore({"obsm/X_umap": _Array((12, 2)), "obsm/score": _Array((12,))})
+    ncols = await obsm_ncols(store, ["X_umap", "score", "missing"])
+    assert ncols == {"X_umap": 2, "score": 1}
+
+
 async def test_a_failing_values_read_does_not_fail_the_harvest(zarr_server, monkeypatch):
     # One unreadable column must cost that column, not the dataset.
     from cell_explorer_api.services import store_metadata as sm
@@ -149,3 +192,34 @@ async def test_a_failing_values_read_does_not_fail_the_harvest(zarr_server, monk
     assert md.obs_facets["tissue"].values is None
     assert md.obs_facets["cell_type"].values is not None, "other columns still read"
     assert md.n_obs == 12, "counts unaffected"
+
+
+async def test_strata_summary_from_store(zarr_server):
+    md = await _extract(zarr_server, "strata_v3.zarr")
+    assert md.strata == {
+        "schema_version": "1.0",
+        "atomic": {"axes": ["cell_type", "tissue"], "n_strata": 4},
+        "coarse": [{"slug": "cell_type", "axes": ["cell_type"], "n_strata": 2}],
+    }
+
+
+async def test_strata_summary_empty_without_strata(zarr_server):
+    # Harvested-and-none is distinct from unknown (None).
+    md = await _extract(zarr_server, "tiny_v3.zarr")
+    assert md.strata == {"schema_version": None, "atomic": None, "coarse": []}
+
+
+async def test_strata_read_failure_is_none(zarr_server, monkeypatch, caplog):
+    from zarr_access import StrataStore
+
+    async def boom(cls, zarr_store):
+        raise RuntimeError("strata unreadable")
+
+    monkeypatch.setattr(StrataStore, "open", classmethod(boom))
+    md = await _extract(zarr_server, "strata_v3.zarr")
+    assert md.n_obs == 12
+    assert md.strata is None
+    assert any(
+        e["event"] == "store_metadata.strata_summary_failed" and "strata_v3.zarr" in e["source"]
+        for e in log_events(caplog)
+    )

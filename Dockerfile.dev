@@ -11,6 +11,7 @@ COPY packages/cell-explorer-agent/pyproject.toml packages/cell-explorer-agent/py
 COPY packages/cell2zarr/pyproject.toml packages/cell2zarr/pyproject.toml
 COPY packages/zarr-access/pyproject.toml packages/zarr-access/pyproject.toml
 COPY packages/zarr-auth-proxy/pyproject.toml packages/zarr-auth-proxy/pyproject.toml
+COPY packages/mcp/pyproject.toml packages/mcp/pyproject.toml
 RUN uv sync --no-install-workspace
 
 # Copy source and install workspace packages
@@ -22,4 +23,4 @@ EXPOSE 8000
 # Run pending Alembic migrations once at container start, then exec uvicorn
 # with --reload. The reload swaps workers on code change but doesn't restart
 # the container, so migrations run exactly once per `docker compose up`.
-CMD ["sh", "-c", "uv run --project packages/api alembic -c packages/api/alembic.ini upgrade head && exec uv run uvicorn cell_explorer_api.main:app --host 0.0.0.0 --port 8000 --reload --reload-dir /app/packages/api/src"]
+CMD ["sh", "-c", "uv run --project packages/api alembic -c packages/api/alembic.ini upgrade head && exec uv run uvicorn cell_explorer_api.main:app --host 0.0.0.0 --port 8000 --no-access-log --reload --reload-dir /app/packages/api/src"]

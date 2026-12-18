@@ -5,18 +5,17 @@ import pytest_asyncio
 from fastapi.testclient import TestClient
 from datetime import datetime, timezone
 
-from sqlmodel import SQLModel, select
+from sqlmodel import SQLModel
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from cell_explorer_api.config import Settings
 from cell_explorer_api.db import create_engine
 from cell_explorer_api.db.models import (
-    Dataset,
-    DatasetMetadata,
     Datasource,
     DatasourceType,
 )
 from cell_explorer_api.main import create_app
+from factories import make_dataset
 
 
 def _utcnow() -> datetime:
@@ -29,7 +28,7 @@ def app():
 
 
 @pytest_asyncio.fixture()
-async def seeded_app(app):
+async def seeded_app(app, seed_filters):
     """Four datasets: harvested, harvest-then-failed, never harvested, and
     partially-populated (a row that should never occur from a real harvest,
     but must still not be served as real metadata if it does)."""
@@ -41,18 +40,12 @@ async def seeded_app(app):
             name="CDN", type=DatasourceType.S3_CLOUDFRONT, base_url="https://cdn.example.com"
         )
         session.add(ds)
+        seed_filters(session)
         await session.flush()
 
-        for slug in ("harvested", "stale", "never", "partial"):
-            session.add(Dataset(
-                datasource_id=ds.id, name=slug.title(), slug=slug,
-                path=f"{slug}.zarr", is_public=True,
-            ))
-        await session.flush()
-
-        ids = {d.slug: d.id for d in (await session.exec(select(Dataset))).all()}
-        session.add(DatasetMetadata(
-            dataset_id=ids["harvested"], n_obs=12, n_vars=5, zarr_version=3,
+        metadata = {}
+        metadata["harvested"] = dict(
+            n_obs=12, n_vars=5, zarr_version=3,
             obsm_keys=["X_umap"], obs_columns=["cell_type"], var_columns=["feature_name"],
             layers=["counts"], x_dtype="float32", x_encoding="array",
             fetched_at=_utcnow(), status="ok",
@@ -63,34 +56,48 @@ async def seeded_app(app):
                                   "values": ["a", "b"]},
                 "n_counts": {"dtype": "numeric", "cardinality": None, "values": None},
             },
-        ))
-        session.add(DatasetMetadata(
-            dataset_id=ids["stale"], n_obs=99, n_vars=7, zarr_version=2,
-            fetched_at=_utcnow(),
-            status="error", error="boom at https://internal.example.com",
-        ))
-        session.add(DatasetMetadata(
-            dataset_id=ids["never"], status="error", error="never worked",
-        ))
-        session.add(DatasetMetadata(
-            dataset_id=ids["partial"], n_obs=42, fetched_at=_utcnow(),
-            status="error", error="partial write",
-        ))
-        session.add(Dataset(
-            datasource_id=ds.id, name="No Facets", slug="no-facets",
-            path="no-facets.zarr", is_public=True,
-        ))
-        await session.flush()
-        no_facets_id = (
-            await session.exec(select(Dataset).where(Dataset.slug == "no-facets"))
-        ).first().id
-        session.add(DatasetMetadata(
-            dataset_id=no_facets_id, n_obs=8, n_vars=3, zarr_version=3,
-            obsm_keys=[], obs_columns=["tissue", "n_counts"], var_columns=["feature_name"],
+        )
+        metadata["mapped"] = dict(
+            n_obs=12, n_vars=5, zarr_version=3,
+            obsm_keys=[], obs_columns=["cell_type"], var_columns=[],
             layers=[], x_dtype="float32", x_encoding="array",
             fetched_at=_utcnow(), status="ok",
-            obs_facets={},
-        ))
+            obs_facets={
+                "cell_type": {"dtype": "categorical", "cardinality": 3,
+                              "values": ["a", "b", "c"]},
+                "author_cell_type": {"dtype": "categorical", "cardinality": 3,
+                                     "values": ["a", "b", "c"]},
+                "sex": {"dtype": "categorical", "cardinality": 2, "values": ["F", "M"]},
+            },
+        )
+        metadata["stale"] = dict(
+            n_obs=99, n_vars=7, zarr_version=2,
+            fetched_at=_utcnow(),
+            status="error", error="boom at https://internal.example.com",
+        )
+        metadata["never"] = dict(status="error", error="never worked")
+        metadata["partial"] = dict(
+            n_obs=42, fetched_at=_utcnow(),
+            status="error", error="partial write",
+        )
+        for slug in ("harvested", "stale", "never", "partial", "mapped"):
+            await make_dataset(
+                session, datasource=ds, name=slug.title(), slug=slug, is_public=True,
+                bindings=(
+                    {"cell_type": ("author_cell_type", None)} if slug == "mapped" else {}
+                ),
+                metadata=metadata[slug],
+            )
+        await make_dataset(
+            session, datasource=ds, name="No Facets", slug="no-facets", is_public=True,
+            metadata=dict(
+                n_obs=8, n_vars=3, zarr_version=3,
+                obsm_keys=[], obs_columns=["tissue", "n_counts"], var_columns=["feature_name"],
+                layers=[], x_dtype="float32", x_encoding="array",
+                fetched_at=_utcnow(), status="ok",
+                obs_facets={},
+            ),
+        )
         await session.commit()
     app.state.db_engine = engine
     return app
@@ -167,6 +174,13 @@ def test_an_unmapped_column_is_served_with_a_null_facet(seeded_app):
     assert cols["organ_unknown"]["values"] == ["a", "b"]
 
 
+def test_public_columns_follow_bindings(seeded_app):
+    cols = _cols(TestClient(seeded_app), "mapped")
+    assert cols["author_cell_type"]["facet"] == "cell_type"
+    assert cols["cell_type"]["facet"] is None
+    assert cols["sex"]["facet"] is None
+
+
 def test_name_is_the_real_column_not_the_canonical_key(seeded_app):
     cols = _cols(TestClient(seeded_app), "harvested")
     assert "tissue" in cols
@@ -198,3 +212,131 @@ def test_status_and_error_still_never_exposed(seeded_app):
         md = dataset["metadata"]
         if md is not None:
             assert "status" not in md and "error" not in md
+
+
+def test_public_columns_follow_added_filter(seeded_app, edit_filter):
+    edit_filter(seeded_app.state.db_engine, "organ", label="Organ", order=50,
+                canonical="organ_unknown", suggested=[])
+    cols = _cols(TestClient(seeded_app), "harvested")
+    assert cols["organ_unknown"]["facet"] == "organ"
+
+
+def test_turned_off_filter_tags_nothing_publicly(seeded_app, edit_filter):
+    edit_filter(seeded_app.state.db_engine, "tissue", enabled=False)
+    cols = _cols(TestClient(seeded_app), "harvested")
+    assert cols["tissue"]["facet"] is None
+    detail = TestClient(seeded_app).get("/api/datasets/harvested").json()
+    assert {c["name"]: c["facet"] for c in detail["metadata"]["obs_columns"]}["tissue"] is None
+
+
+# --- filter_values: the homepage's filter values per dataset ---
+
+
+def _facet_values_for(columns: list[dict]) -> dict[str, list[str]]:
+    """The frontend's old derivation (facetValuesFor): tagged categorical columns with values."""
+    by_facet: dict[str, list[dict]] = {}
+    for c in columns:
+        if not c["facet"] or c["dtype"] != "categorical" or not c["values"]:
+            continue
+        by_facet.setdefault(c["facet"], []).append(c)
+    out = {}
+    for key, candidates in by_facet.items():
+        canonical = [c for c in candidates if c["name"] == key]
+        values = list(dict.fromkeys(v for c in (canonical or candidates) for v in c["values"]))
+        if values:
+            out[key] = values
+    return out
+
+
+def _bind(app, slug, key, column=None, constant=None):
+    """Write one binding row directly (as the admin PUT would)."""
+    import asyncio
+
+    from sqlmodel import select
+
+    from cell_explorer_api.db.models import Dataset, DatasetFieldBinding
+    from cell_explorer_api.services.dataset_stores import get_active_store
+
+    async def run():
+        async with AsyncSession(app.state.db_engine) as session:
+            ds = (await session.exec(select(Dataset).where(Dataset.slug == slug))).one()
+            store = await get_active_store(session, ds.id)
+            session.add(DatasetFieldBinding(
+                store_id=store.id, field_key=key, source_column=column, constant=constant,
+            ))
+            await session.commit()
+
+    asyncio.run(run())
+
+
+def test_filter_values_match_column_tags(seeded_app):
+    datasets = _by_slug(TestClient(seeded_app))
+    for slug, dataset in datasets.items():
+        metadata = dataset["metadata"]
+        expected = _facet_values_for(metadata["obs_columns"]) if metadata else {}
+        assert dataset["filter_values"] == expected, slug
+    assert datasets["harvested"]["filter_values"] == {"tissue": ["lung", "liver", "brain"]}
+    assert datasets["mapped"]["filter_values"] == {"cell_type": ["a", "b", "c"]}
+    assert datasets["no-facets"]["filter_values"] == {}
+    assert datasets["never"]["filter_values"] == {}
+
+
+def test_single_dataset_carries_filter_values(seeded_app):
+    body = TestClient(seeded_app).get("/api/datasets/mapped").json()
+    assert body["filter_values"] == {"cell_type": ["a", "b", "c"]}
+
+
+def test_constant_on_an_enabled_filter_is_a_filter_value(seeded_app):
+    _bind(seeded_app, "harvested", "disease", constant="healthy")
+    datasets = _by_slug(TestClient(seeded_app))
+    assert datasets["harvested"]["filter_values"] == {
+        "tissue": ["lung", "liver", "brain"], "disease": ["healthy"],
+    }
+
+
+def test_never_harvested_dataset_with_a_constant(seeded_app, edit_filter):
+    _bind(seeded_app, "never", "organism", constant="Homo sapiens")
+    assert _by_slug(TestClient(seeded_app))["never"]["filter_values"] == {}, "organism is no filter"
+    edit_filter(seeded_app.state.db_engine, "organism", order=50)
+    assert _by_slug(TestClient(seeded_app))["never"]["filter_values"] == {
+        "organism": ["Homo sapiens"],
+    }
+
+
+def test_catalogue_does_not_load_value_facts(seeded_app, monkeypatch):
+    """Value facts can be large and the public response never uses them: both queries defer them."""
+    import asyncio
+
+    from sqlalchemy import inspect
+    from sqlmodel import select
+
+    from cell_explorer_api.db.models import DatasetStoreMetadata
+    from cell_explorer_api.routes import datasets as routes
+
+    async def add_facts():
+        async with AsyncSession(seeded_app.state.db_engine) as s:
+            row = (await s.exec(select(DatasetStoreMetadata).where(
+                DatasetStoreMetadata.n_obs == 12))).first()
+            row.value_facts = {"cell_type": {"values": ["SECRET-VALUE"]}}
+            s.add(row)
+            await s.commit()
+
+    asyncio.run(add_facts())
+    client = TestClient(seeded_app)
+    before = client.get("/api/datasets").json()
+
+    seen = []
+    original = routes._dataset_to_response
+
+    def spy(dataset, store, datasource, metadata, *args, **kwargs):
+        if metadata is not None:
+            seen.append(inspect(metadata).unloaded)
+        return original(dataset, store, datasource, metadata, *args, **kwargs)
+
+    monkeypatch.setattr(routes, "_dataset_to_response", spy)
+    listing = client.get("/api/datasets")
+    single = client.get("/api/datasets/harvested")
+    assert listing.json() == before
+    assert single.status_code == 200
+    assert seen and all("value_facts" in unloaded for unloaded in seen)
+    assert "SECRET" not in listing.text + single.text

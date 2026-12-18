@@ -15,8 +15,9 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 from cell_explorer_api.auth.oidc import OidcClient
 from cell_explorer_api.config import Settings
-from cell_explorer_api.db.models import Dataset, Datasource, DatasourceType
+from cell_explorer_api.db.models import Datasource, DatasourceType
 from cell_explorer_api.main import create_app
+from factories import make_dataset
 
 
 def _generate_rsa_keypair():
@@ -55,8 +56,9 @@ async def seeded_app(app, db_url):
         session.add(ds)
         await session.flush()
 
-        public_dataset = Dataset(
-            datasource_id=ds.id,
+        await make_dataset(
+            session,
+            datasource=ds,
             name="Public Atlas",
             slug="public-atlas",
             path="datasets/public.zarr",
@@ -64,16 +66,15 @@ async def seeded_app(app, db_url):
             chat_enabled=True,
             default_view={"pointSize": 3},
         )
-        private_dataset = Dataset(
-            datasource_id=ds.id,
+        await make_dataset(
+            session,
+            datasource=ds,
             name="Private Study",
             slug="private-study",
             path="datasets/private.zarr",
             is_public=False,
             required_roles=["lab-smith"],
         )
-        session.add(public_dataset)
-        session.add(private_dataset)
         await session.commit()
 
     # Point the app's engine to the seeded database

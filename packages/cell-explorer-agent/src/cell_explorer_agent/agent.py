@@ -1,6 +1,5 @@
 """ChatAgent — turn loop over an LLMClient with data + ui-action tools."""
 
-import json
 import logging
 import time
 import uuid
@@ -12,16 +11,8 @@ _MAX_ARG_LOG_LEN = 200
 
 
 def _short_args(args: dict[str, Any]) -> str:
-    """Compact, length-capped representation of tool args for log lines.
-
-    Serialize as JSON for readability; truncate so a single call with a large
-    payload (gene-id list, etc.) doesn't blow out a log line. Non-JSON-able
-    values fall back to repr.
-    """
-    try:
-        s = json.dumps(args, separators=(",", ":"), default=str)
-    except Exception:
-        s = repr(args)
+    """Argument names only, for log lines: values can carry user text or gene lists."""
+    s = ",".join(sorted(str(k) for k in args))
     return s if len(s) <= _MAX_ARG_LOG_LEN else s[:_MAX_ARG_LOG_LEN] + "...(truncated)"
 
 
@@ -126,6 +117,7 @@ class ChatAgent:
             environment=(telemetry_context or {}).get("environment", "unknown"),
             user_input=user_text,
             view_state=view_state,
+            request_id=(telemetry_context or {}).get("request_id"),
             # is_public still drives the visibility tag; this decides whether
             # content is sent (LANGFUSE_REDACT_PRIVATE=false for self-hosted).
             redact_content=self.config.langfuse_redact_private and not is_public,
@@ -185,7 +177,11 @@ class ChatAgent:
 
                 if stop_reason == "end_turn" or not pending_calls:
                     trace.set_output("".join(final_assistant_text_buffer))
-                    yield Done(usage=total_usage, trace_id=trace.trace_id)
+                    yield Done(
+                        usage=total_usage,
+                        trace_id=trace.trace_id,
+                        tool_limit_hit=limit_reached,
+                    )
                     return
 
                 if limit_reached:
@@ -198,7 +194,11 @@ class ChatAgent:
                         retryable=False,
                     )
                     trace.set_output("".join(final_assistant_text_buffer))
-                    yield Done(usage=total_usage, trace_id=trace.trace_id)
+                    yield Done(
+                        usage=total_usage,
+                        trace_id=trace.trace_id,
+                        tool_limit_hit=limit_reached,
+                    )
                     return
 
                 results: list[ToolResult] = []

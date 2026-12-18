@@ -1,26 +1,55 @@
 """FastAPI application factory."""
 
 import hashlib
-import logging
 from contextlib import asynccontextmanager
-from logging.handlers import TimedRotatingFileHandler
 from pathlib import Path
 
 from fastapi import FastAPI, Request
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
+from starlette.exceptions import HTTPException as StarletteHTTPException
+import structlog
 
 from cell_explorer_api.branding import load_bundle
 from cell_explorer_api.config import Settings, validate_static_dir
+from cell_explorer_api.logging_setup import CONSOLE_HANDLER_NAME, configure_logging, start_listener, stop_listener  # noqa: F401
 from cell_explorer_api.routes import router
 from cell_explorer_api.shell import render_index_html, render_webmanifest
 
-logger = logging.getLogger(__name__)
+log = structlog.get_logger(__name__)
 
 # Brand assets are operator content that only changes on restart, but they are
 # reachable at a stable URL across restarts, so they get a short revalidation
 # window rather than the immutable treatment hashed /assets/* filenames get.
 BRAND_ASSET_CACHE_CONTROL = "public, max-age=300"
+
+# Built frontend files under /assets/ have content-hashed names: a changed file
+# always gets a new name, so a hit can be kept for good.
+HASHED_ASSET_CACHE_CONTROL = "public, max-age=31536000, immutable"
+
+
+class HashedAssets(StaticFiles):
+    """The built frontend's /assets/ files, with explicit caching.
+
+    Without a Cache-Control of our own, the CDN adds its default browser TTL
+    to every response, 404s included. Mid-rollout, a page from a new pod can
+    ask an old pod for a file only the new build has; a cached 404 then leaves
+    that browser on a blank page for hours. So a miss is never stored, and a
+    hit is kept for good.
+    """
+
+    async def get_response(self, path, scope):
+        try:
+            response = await super().get_response(path, scope)
+        except StarletteHTTPException as exc:
+            if exc.status_code == 404:
+                return PlainTextResponse(
+                    "Not Found", status_code=404, headers={"Cache-Control": "no-store"}
+                )
+            raise
+        if response.status_code in (200, 304):
+            response.headers["Cache-Control"] = HASHED_ASSET_CACHE_CONTROL
+        return response
 
 
 def _resolve_static_file(static_dir: Path, path: str) -> Path | None:
@@ -61,36 +90,45 @@ def _not_modified(request: Request, etag: str) -> bool:
     )
 
 
-CONSOLE_HANDLER_NAME = "cell-explorer-console"
+async def _log_startup(settings: Settings, engine) -> None:
+    """One line saying how this process is configured. Flags and hosts only, no secrets.
 
-
-def _configure_logging(settings: Settings) -> None:
-    """Log to a rotating file under the data directory and to stderr.
-
-    The file suits a single host with a persistent data directory; stderr is
-    what `kubectl logs` and `docker logs` show, and the only copy that survives
-    a container without a persistent volume.
+    Best effort: a failure here is logged, never allowed to stop the app.
+    Resolving the log source may probe the Kubernetes API (a few seconds at
+    most); it is bounded here too.
     """
-    settings.log_dir.mkdir(parents=True, exist_ok=True)
-    formatter = logging.Formatter("%(asctime)s %(levelname)s %(name)s %(message)s")
+    import asyncio
+    from importlib.metadata import PackageNotFoundError, version
+    from urllib.parse import urlparse
 
-    handler = TimedRotatingFileHandler(
-        filename=settings.log_dir / settings.log_filename,
-        when=settings.log_rotation_when,
-        backupCount=settings.log_backup_count,
-    )
-    handler.setFormatter(formatter)
+    from cell_explorer_api.services.log_sources import resolve_source
 
-    root_logger = logging.getLogger()
-    root_logger.setLevel(settings.log_level.upper())
-    root_logger.addHandler(handler)
-
-    # One console handler per process, however many apps are created (tests create many).
-    if not any(h.name == CONSOLE_HANDLER_NAME for h in root_logger.handlers):
-        console = logging.StreamHandler()
-        console.set_name(CONSOLE_HANDLER_NAME)
-        console.setFormatter(formatter)
-        root_logger.addHandler(console)
+    try:
+        try:
+            app_version = version("cell-explorer-api")
+        except PackageNotFoundError:
+            app_version = "unknown"
+        issuer = settings.resolved_issuer
+        try:
+            source, source_note = await asyncio.wait_for(resolve_source(settings), 5.0)
+            source_name = source.name if source is not None else "off"
+        except Exception as exc:  # noqa: BLE001 — the startup line must still be written
+            source_name, source_note = "unknown", f"log source not resolved: {type(exc).__name__}"
+        note_field = {"log_source_note": source_note} if source_note else {}
+        log.info(
+            "startup",
+            version=app_version,
+            auth_enabled=settings.auth_enabled,
+            auth_provider=settings.auth_provider,
+            issuer_host=urlparse(issuer).hostname if issuer else None,
+            db_dialect=engine.dialect.name,
+            chat_enabled=settings.chat_enabled,
+            mcp_public_url_set=settings.public_url is not None,
+            log_source=source_name,
+            **note_field,
+        )
+    except Exception as exc:  # noqa: BLE001 — a log line must not stop startup
+        log.warning("startup.summary_failed", error=str(exc))
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -103,7 +141,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         settings = Settings()
 
     settings.app_data_dir.mkdir(parents=True, exist_ok=True)
-    _configure_logging(settings)
+    configure_logging(settings)
 
     app = FastAPI(
         title="Cell Explorer API",
@@ -135,6 +173,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app.add_middleware(TokenRefreshMiddleware)
 
+    # add_middleware() would place this inside Starlette's ServerErrorMiddleware,
+    # so an unhandled 500 would bypass it. Wrap the built stack to be truly
+    # outermost: every response, including that 500, gets the ID header.
+    from cell_explorer_api.request_log import RequestLogMiddleware
+
+    _build_stack = app.build_middleware_stack
+    app.build_middleware_stack = lambda: RequestLogMiddleware(_build_stack())
+
     # Database engine
     from cell_explorer_api.db import create_engine
 
@@ -150,22 +196,54 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # Unified lifespan: always dispose db engine; fetch JWKS only when auth enabled
     @asynccontextmanager
     async def lifespan(app):
-        if settings.auth_enabled:
-            await app.state.oidc.discover()
-            await app.state.oidc.fetch_jwks()
-        yield
-        # Flush any queued Langfuse traces before tearing down. The flush
-        # is a best-effort call that swallows errors; never raises.
-        from cell_explorer_agent.telemetry import langfuse_client
-        langfuse_client.flush()
-        await app.state.db_engine.dispose()
+        start_listener()
+        try:
+            await _log_startup(settings, app.state.db_engine)
+            if settings.auth_enabled:
+                await app.state.oidc.discover()
+                await app.state.oidc.fetch_jwks()
+            yield
+            # Flush any queued Langfuse traces before tearing down. The flush
+            # is a best-effort call that swallows errors; never raises.
+            from cell_explorer_agent.telemetry import langfuse_client
+            langfuse_client.flush()
+            await app.state.db_engine.dispose()
+        finally:
+            stop_listener()
 
     app.router.lifespan_context = lifespan
 
-    from cell_explorer_api.routes import create_admin_router, create_auth_router
+    from cell_explorer_api.routes import (
+        create_admin_bindings_router,
+        create_admin_fields_router,
+        create_admin_filters_router,
+        create_admin_logs_router,
+        create_admin_ontology_router,
+        create_admin_reference_router,
+        create_admin_router,
+        create_admin_users_router,
+        create_admin_value_map_router,
+        create_admin_stores_router,
+        create_auth_router,
+    )
 
     app.include_router(create_auth_router(), prefix="/api")
     app.include_router(create_admin_router(), prefix="/api")
+    app.include_router(create_admin_filters_router(), prefix="/api")
+    app.include_router(create_admin_fields_router(), prefix="/api")
+    app.include_router(create_admin_bindings_router(), prefix="/api")
+    app.include_router(create_admin_value_map_router(), prefix="/api")
+    app.include_router(create_admin_users_router(), prefix="/api")
+    app.include_router(create_admin_logs_router(), prefix="/api")
+    app.include_router(create_admin_stores_router(), prefix="/api")
+    app.include_router(create_admin_reference_router(), prefix="/api")
+    app.include_router(create_admin_ontology_router(), prefix="/api")
+
+    # MCP sign-in OAuth server: only with auth on and PUBLIC_URL set.
+    if settings.oauth_enabled:
+        from cell_explorer_api.routes.oauth import mount_oauth
+
+        mount_oauth(app, settings)
 
     # 1. API routes (highest precedence)
     app.include_router(router)
@@ -216,7 +294,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if assets_dir.is_dir():
                 app.mount(
                     "/assets",
-                    StaticFiles(directory=str(assets_dir)),
+                    HashedAssets(directory=str(assets_dir)),
                     name="assets",
                 )
 
@@ -233,10 +311,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     index_html.read_text(encoding="utf-8"), brand
                 )
             except (OSError, ValueError) as exc:
-                logger.warning(
-                    "Could not read %s (%s); serving it unbranded and uncached-as-before",
-                    index_html,
-                    exc,
+                log.warning(
+                    "static.index_unreadable", path=str(index_html), error=str(exc)
                 )
                 index_body = None
 
@@ -248,10 +324,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         manifest_path.read_text(encoding="utf-8"), brand
                     )
                 except (OSError, ValueError) as exc:
-                    logger.warning(
-                        "Could not read %s (%s); serving it as a static file",
-                        manifest_path,
-                        exc,
+                    log.warning(
+                        "static.manifest_unreadable",
+                        path=str(manifest_path),
+                        error=str(exc),
                     )
 
             # Both bodies are fixed for the process lifetime, so their
@@ -281,6 +357,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 file = _resolve_static_file(validated, path)
                 if file is not None and file != index_path:
                     return FileResponse(str(file))
+                # Discovery clients must see a 404, not the SPA shell, for
+                # well-known paths nothing serves.
+                if path.startswith(".well-known/"):
+                    return JSONResponse(status_code=404, content={"detail": "Not found"})
                 if index_body is None:
                     return FileResponse(str(index_html))
                 if _not_modified(request, index_headers["ETag"]):

@@ -14,8 +14,9 @@ class ObsColumnInfo(BaseModel):
     """One obs column as described to API callers.
 
     `name` is always the column's real name in the file. `facet` is the
-    canonical facet it was resolved to, or None when it matched no definition —
-    the interpretation, kept separate from the fact.
+    filter this column feeds for this dataset after the per-dataset mapping
+    (auto, set or none), or None — the interpretation, kept separate from the
+    fact.
 
     `values` and `cardinality` are produced by two different paths with
     different limits, not one shared computation: the catalogue

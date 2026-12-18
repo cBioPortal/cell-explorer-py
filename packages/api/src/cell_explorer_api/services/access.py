@@ -7,6 +7,7 @@ from typing import Protocol
 class _DatasetLike(Protocol):
     is_public: bool
     required_roles: list[str]
+    mcp_enabled: bool
 
 
 class _UserLike(Protocol):
@@ -17,12 +18,20 @@ def user_can_access(dataset: _DatasetLike, *, user: _UserLike | None) -> bool:
     """Return True iff the user can access the given dataset.
 
     - Public datasets are accessible to everyone (including anonymous).
-    - Private datasets require at least one role overlap with required_roles.
+    - MCP callers (user.via_mcp) additionally need the dataset's mcp_enabled flag
+      for private datasets; the flag never bypasses roles.
+    - Admins (role "admin") can access every private dataset, subject to the
+      MCP mcp_enabled check above.
+    - Other users need at least one role overlap with required_roles.
     """
     if dataset.is_public:
         return True
     if user is None:
         return False
+    if getattr(user, "via_mcp", False) and not dataset.mcp_enabled:
+        return False
+    if "admin" in user.roles:
+        return True
     if not dataset.required_roles:
         return False
     return bool(set(user.roles) & set(dataset.required_roles))

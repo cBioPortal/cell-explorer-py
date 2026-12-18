@@ -72,7 +72,7 @@ def _generate_rsa_keypair():
     return private_key, private_key.public_key()
 
 
-def test_admin_accepts_keycloak_admin_role():
+def test_admin_accepts_keycloak_admin_role(tables_db_engine):
     """When Keycloak is enabled, a JWT with 'admin' role grants admin access."""
     private_key, public_key = _generate_rsa_keypair()
     settings = Settings(
@@ -83,6 +83,7 @@ def test_admin_accepts_keycloak_admin_role():
         keycloak_client_secret="test-secret",
     )
     app = _make_test_app(settings)
+    app.state.db_engine = tables_db_engine
     oidc: OidcClient = app.state.oidc
     oidc._apply_discovery({
         "issuer": "https://auth.example.com/realms/test-realm",

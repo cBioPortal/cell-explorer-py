@@ -14,6 +14,7 @@ from fastapi import Depends, HTTPException, Request, Response
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
+from cell_explorer_api import request_context
 from cell_explorer_api.auth.dependencies import require_auth
 from cell_explorer_api.auth.models import User
 from cell_explorer_api.config import Settings
@@ -85,10 +86,17 @@ async def chat_user(slug: str, request: Request, db: AsyncSession = Depends(get_
         except HTTPException as exc:
             if exc.status_code not in (401, 501):
                 raise
+            # Falling back to anonymous: the 401 reason no longer applies.
+            ctx = request_context.current()
+            if ctx is not None:
+                ctx.denial_reason = None
 
     settings: Settings = request.app.state.settings
     dataset = (await db.exec(select(Dataset).where(Dataset.slug == slug))).first()
+    if dataset is not None:
+        request_context.note_dataset(dataset.slug)
     if not anonymous_chat_allowed(dataset, settings):
+        request_context.note_denial("not signed in")
         raise HTTPException(status_code=401, detail="Not authenticated")
 
     anon_id = anon_id_from_cookie(request)

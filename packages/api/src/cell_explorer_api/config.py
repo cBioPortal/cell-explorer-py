@@ -1,13 +1,14 @@
 """Application settings loaded from environment variables."""
 
-import logging
 import subprocess
 from pathlib import Path
+from typing import Literal
 
+import structlog
 from pydantic import model_validator
 from pydantic_settings import BaseSettings
 
-logger = logging.getLogger(__name__)
+log = structlog.get_logger(__name__)
 
 
 def _detect_git_sha() -> str | None:
@@ -55,9 +56,15 @@ class Settings(BaseSettings):
 
     # Logging
     log_level: str = "INFO"
+    # Console format: json (default) or text (readable, for development); the file is always JSON.
+    log_console_format: Literal["json", "text"] = "json"
     log_rotation_interval: str = "daily"
     log_backup_count: int = 30
     log_filename: str = "cell-explorer.log"
+    # Where the admin Logs page reads from: auto picks Kubernetes pod logs when
+    # this pod may read them, else the file above. Selector overrides the pods.
+    log_source: Literal["auto", "file", "kubernetes", "off"] = "auto"
+    log_k8s_selector: str | None = None
 
     # Auth (all optional — auth disabled when keycloak_url is not set)
     keycloak_url: str | None = None
@@ -104,8 +111,18 @@ class Settings(BaseSettings):
     anon_chat_per_ip_per_hour: int = 200
     anon_chat_per_day: int = 10000
 
+    # Public base URL of this deployment (https://host, no path). Setting it,
+    # with auth enabled, turns on the OAuth server that signs MCP clients in.
+    public_url: str | None = None
+    # OAuth client registrations per client IP per hour, per replica.
+    oauth_registrations_per_hour: int = 200
+
     # CLI integration
     cli_state_secret: str | None = None
+
+    # Seconds each replica caches a user's app roles and disabled flag.
+    # 0 or less disables the cache.
+    user_cache_ttl_seconds: float = 10.0
 
     @property
     def log_dir(self) -> Path:
@@ -179,6 +196,18 @@ class Settings(BaseSettings):
         return all([self.resolved_issuer, self.resolved_client_id, self.resolved_client_secret])
 
     @property
+    def oauth_issuer_url(self) -> str | None:
+        """Issuer of the MCP sign-in OAuth server, under /api/oauth."""
+        if self.public_url is None:
+            return None
+        return f"{self.public_url.rstrip('/')}/api/oauth"
+
+    @property
+    def oauth_enabled(self) -> bool:
+        """The OAuth server runs only with auth enabled and PUBLIC_URL set."""
+        return self.auth_enabled and self.public_url is not None
+
+    @property
     def cors_origin_list(self) -> list[str]:
         """Parse comma-separated CORS origins into a list."""
         if not self.cors_origins:
@@ -208,9 +237,9 @@ def validate_static_dir(path: Path) -> Path | None:
     Returns the path if valid, None otherwise.
     """
     if not path.is_dir():
-        logger.warning("STATIC_DIR %s does not exist", path)
+        log.warning("static_dir.missing", path=str(path))
         return None
     if not (path / "index.html").is_file():
-        logger.warning("STATIC_DIR %s has no index.html", path)
+        log.warning("static_dir.no_index", path=str(path))
         return None
     return path

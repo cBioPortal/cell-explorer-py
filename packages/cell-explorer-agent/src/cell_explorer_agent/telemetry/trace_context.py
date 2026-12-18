@@ -52,6 +52,7 @@ class TurnTrace:
         environment: str,
         user_input: str,
         view_state: dict[str, Any] | None,
+        request_id: str | None = None,
         redact_content: bool | None = None,
     ) -> None:
         self._client = client
@@ -69,6 +70,7 @@ class TurnTrace:
         self._environment = environment
         self._user_input = user_input
         self._view_state = view_state
+        self._request_id = request_id
         # v3 internals
         self._root_cm: Any | None = None
         self._root_obs: Any | None = None
@@ -104,6 +106,7 @@ class TurnTrace:
                 metadata={
                     "view_state": redact_view_state(self._view_state, public=self._send_content),
                     "dataset_slug": self._dataset_slug,
+                    **({"request_id": self._request_id} if self._request_id else {}),
                 },
             )
             self._root_obs = self._root_cm.__enter__()

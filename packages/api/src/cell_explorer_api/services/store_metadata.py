@@ -12,17 +12,18 @@ or curated, so they have a proper encoding-type and an X. Callers convert the
 exception into a recorded harvest error.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Literal
 
-from zarr_access import AnnDataStore, ZarrStore
+import structlog
+from zarr_access import AnnDataStore, StrataStore, ZarrStore
 
+from cell_explorer_api.services.descriptors import detect_descriptors
+from cell_explorer_api.services import fields
+from cell_explorer_api.services import value_facts as vf
+from cell_explorer_api.services.value_facts import read_categories
 
-# Above this many distinct values a column is not a usable filter, and shipping
-# its values would dominate the catalogue response. Cardinality is still
-# reported — it is free from the consolidated metadata.
-FACET_VALUE_CAP = 100
-
+log = structlog.get_logger(__name__)
 
 @dataclass(frozen=True)
 class ObsFacet:
@@ -47,6 +48,16 @@ class StoreMetadata:
     x_dtype: str | None
     x_encoding: str | None  # "array" | "csr_matrix" | "csc_matrix"
     obs_facets: dict[str, "ObsFacet"]
+    # None = unknown (the strata read raised); the empty summary
+    # {"schema_version": None, "atomic": None, "coarse": []} = no strata.
+    strata: dict | None = None
+    # obsm key -> column count (1-D arrays count as 1); a key whose shape
+    # could not be read is absent.
+    obsm_ncols: dict[str, int] = field(default_factory=dict)
+    # x_value_type, gene_symbol_column, gene_id_type, gene_reference.
+    descriptors: dict = field(default_factory=dict)
+    # column -> {"values", "counts", "id_pairs", "id_column"}; see value_facts.
+    value_facts: dict = field(default_factory=dict)
 
 
 async def _layer_keys(zarr_store: ZarrStore) -> list[str]:
@@ -115,6 +126,28 @@ def _node_shape(node: dict | None) -> list | None:
     return shape if isinstance(shape, list) else None
 
 
+async def obsm_ncols(zarr_store: ZarrStore, obsm_keys: list[str]) -> dict[str, int]:
+    """Column count of each obsm array; a 1-D array counts as 1.
+
+    Read from consolidated metadata when present, else from the array itself.
+    A key whose shape cannot be read is left out: its size is unknown.
+    """
+    cm = zarr_store.consolidated_metadata or {}
+    suffix = "" if zarr_store.zarr_version == 3 else "/.zarray"
+    ncols: dict[str, int] = {}
+    for key in obsm_keys:
+        shape = _node_shape(cm.get(f"obsm/{key}{suffix}"))
+        if shape is None:
+            try:
+                shape = getattr(await zarr_store.get_array(f"obsm/{key}"), "shape", None)
+            except Exception:
+                shape = None
+        if shape is None or len(shape) == 0:
+            continue
+        ncols[key] = int(shape[1]) if len(shape) >= 2 else 1
+    return ncols
+
+
 def obs_column_raw_dtype(zarr_store: ZarrStore, column: str) -> str:
     """A non-categorical column's stored dtype, e.g. "float32" or "|b1"; "" if unknown."""
     cm = zarr_store.consolidated_metadata or {}
@@ -157,19 +190,12 @@ def discover_obs_facets(zarr_store: ZarrStore, obs_columns: list[str]) -> dict[s
 
 
 def _eligible_for_values(column: str, facet: ObsFacet) -> bool:
+    # The facet cap, not the binding cap: obs_facets values ship in the catalogue.
     return (
         facet.dtype == "categorical"
         and facet.cardinality is not None
-        and facet.cardinality <= FACET_VALUE_CAP
-        # Ontology ids duplicate a readable column and are never useful labels.
-        and not column.endswith("_ontology_term_id")
+        and facet.cardinality <= fields.FACET_VALUE_CAP
     )
-
-
-async def read_categories(zarr_store: ZarrStore, column: str) -> list[str]:
-    """Read one column's category labels. Small: cardinality is already capped."""
-    arr = await zarr_store.get_array(f"obs/{column}/categories")
-    return [str(v) for v in await arr.getitem(slice(None))]
 
 
 async def _harvest_obs_facets(
@@ -188,26 +214,91 @@ async def _harvest_obs_facets(
     return facets
 
 
-async def extract_store_metadata(zarr_store: ZarrStore) -> StoreMetadata:
+async def _harvest_value_facts(
+    zarr_store: ZarrStore, obs_columns: list[str], facets: dict[str, ObsFacet]
+) -> dict[str, dict]:
+    """Values for every categorical column up to MAP_VALUE_CAP; counts and pairs come later."""
+    present = set(obs_columns)
+    out: dict[str, dict] = {}
+    for column, facet in facets.items():
+        if (
+            facet.dtype != "categorical"
+            or facet.cardinality is None
+            or facet.cardinality > fields.MAP_VALUE_CAP
+        ):
+            continue
+        try:
+            values = await vf.read_categories(zarr_store, column)
+        except Exception:
+            continue
+        out[column] = {"values": values, "counts": None, "id_pairs": None, "id_column": None}
+    return out
+
+
+async def _strata_summary(zarr_store: ZarrStore, source: str | None = None) -> dict | None:
+    """Summarise uns/strata from group attrs, or None when it cannot be read.
+
+    A failure here costs only the strata summary, never the harvest.
+    """
+    try:
+        strata = await StrataStore.open(zarr_store)
+        atomic = None
+        axes = strata.atomic_axes()
+        count = strata.atomic_strata_count()
+        if axes is not None and count is not None:
+            atomic = {"axes": axes, "n_strata": count}
+        coarse = []
+        for slug in strata.coarse_slugs():
+            try:
+                coarse.append(
+                    {
+                        "slug": slug,
+                        "axes": strata.coarse_axes(slug),
+                        "n_strata": strata.coarse_strata_count(slug),
+                    }
+                )
+            except KeyError:
+                # n_strata attr missing: leave the table out.
+                continue
+        return {"schema_version": strata.schema_version(), "atomic": atomic, "coarse": coarse}
+    except Exception as exc:
+        log.warning(
+            "store_metadata.strata_summary_failed",
+            source=source or "unknown store",
+            error=str(exc),
+        )
+        return None
+
+
+async def extract_store_metadata(
+    zarr_store: ZarrStore, source: str | None = None, *, ds: str | None = None
+) -> StoreMetadata:
     """Read catalog-facing metadata from an open store.
 
     Raises whatever AnnDataStore.open raises for a store that is not a
-    readable AnnData store.
+    readable AnnData store. ``source`` (the store URL) and ``ds`` (the dataset
+    slug) only label log lines.
     """
     anndata = await AnnDataStore.open(zarr_store)
     x_encoding, x_dtype = await _x_encoding_and_dtype(zarr_store)
     obs_columns = list(anndata.obs_columns)
     obs_facets = await _harvest_obs_facets(zarr_store, obs_columns)
+    obsm_keys = list(anndata.obsm_keys)
+    value_facts = await _harvest_value_facts(zarr_store, obs_columns, obs_facets)
 
     return StoreMetadata(
         n_obs=anndata.n_obs,
         n_vars=anndata.n_vars,
         zarr_version=zarr_store.zarr_version,
-        obsm_keys=list(anndata.obsm_keys),
+        obsm_keys=obsm_keys,
         obs_columns=obs_columns,
         var_columns=list(anndata.var_columns),
         layers=await _layer_keys(zarr_store),
         x_dtype=x_dtype,
         x_encoding=x_encoding,
         obs_facets=obs_facets,
+        strata=await _strata_summary(zarr_store, source),
+        obsm_ncols=await obsm_ncols(zarr_store, obsm_keys),
+        descriptors=await detect_descriptors(zarr_store, anndata, source=source, ds=ds),
+        value_facts=value_facts,
     )

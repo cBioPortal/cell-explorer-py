@@ -9,8 +9,8 @@ from cell_explorer_api.branding import (
 
 def _parse(raw):
     """Parse, collecting warnings so tests can assert on them."""
-    warnings: list[str] = []
-    brand = parse_brand(raw, warn=warnings.append)
+    warnings: list[tuple[str, str]] = []
+    brand = parse_brand(raw, warn=lambda field, reason: warnings.append((field, reason)))
     return brand, warnings
 
 
@@ -64,13 +64,13 @@ def test_valid_colors_accepted():
 def test_malformed_hex_rejected_and_defaults():
     brand, warnings = _parse({"colors": {"ink": "240D00"}})
     assert brand.colors.ink == DEFAULT_BRAND.colors.ink
-    assert any("ink" in w for w in warnings)
+    assert ("colors.ink", "not_a_colour") in warnings
 
 
 def test_ink_too_light_rejected():
     brand, warnings = _parse({"colors": {"ink": "#DDDDDD"}})
     assert brand.colors.ink == DEFAULT_BRAND.colors.ink
-    assert any("luminance" in w for w in warnings)
+    assert ("colors.ink", "too_light_for_dark_background") in warnings
 
 
 def test_dark_ink_passes_luminance_gate():
@@ -89,19 +89,19 @@ def test_relative_luminance_known_values():
 def test_asset_filename_with_traversal_rejected():
     brand, warnings = _parse({"logo": {"onDark": "../../etc/passwd"}})
     assert brand.logo.on_dark is None
-    assert any("onDark" in w for w in warnings)
+    assert any("onDark" in f for f, _ in warnings)
 
 
 def test_asset_filename_with_subdirectory_rejected():
     brand, warnings = _parse({"logo": {"onDark": "nested/logo.svg"}})
     assert brand.logo.on_dark is None
-    assert any("onDark" in w for w in warnings)
+    assert any("onDark" in f for f, _ in warnings)
 
 
 def test_disallowed_asset_extension_rejected():
     brand, warnings = _parse({"logo": {"onDark": "logo.exe"}})
     assert brand.logo.on_dark is None
-    assert any("onDark" in w for w in warnings)
+    assert any("onDark" in f for f, _ in warnings)
 
 
 def test_allowed_asset_extension_accepted():
@@ -113,13 +113,13 @@ def test_allowed_asset_extension_accepted():
 def test_javascript_logo_href_rejected():
     brand, warnings = _parse({"logoHref": "javascript:alert(1)"})
     assert brand.logo_href is None
-    assert any("logoHref" in w for w in warnings)
+    assert any("logoHref" in f for f, _ in warnings)
 
 
 def test_relative_logo_href_rejected():
     brand, warnings = _parse({"logoHref": "/somewhere"})
     assert brand.logo_href is None
-    assert any("logoHref" in w for w in warnings)
+    assert any("logoHref" in f for f, _ in warnings)
 
 
 def test_https_logo_href_accepted():
@@ -131,7 +131,7 @@ def test_https_logo_href_accepted():
 def test_overlong_text_rejected():
     brand, warnings = _parse({"name": "x" * 121})
     assert brand.name == DEFAULT_BRAND.name
-    assert any("name" in w for w in warnings)
+    assert ("name", "too_long") in warnings
 
 
 def test_unknown_keys_ignored():
@@ -152,13 +152,13 @@ def test_one_bad_field_does_not_sink_the_others():
 def test_non_dict_nested_value_does_not_raise():
     brand, warnings = _parse({"colors": "navy"})
     assert brand.colors.ink == DEFAULT_BRAND.colors.ink
-    assert any("colors" in w for w in warnings)
+    assert ("colors", "wrong_type") in warnings
 
 
 def test_asset_filename_with_backslash_traversal_rejected():
     brand, warnings = _parse({"logo": {"onDark": "..\\..\\evil.svg"}})
     assert brand.logo.on_dark is None
-    assert any("onDark" in w for w in warnings)
+    assert any("onDark" in f for f, _ in warnings)
 
 
 def test_valid_favicon_bundle_parses():
@@ -184,7 +184,7 @@ def test_valid_favicon_bundle_parses():
 def test_invalid_favicon_filename_rejected():
     brand, warnings = _parse({"favicon": {"ico": "evil/../../../etc/passwd.ico"}})
     assert brand.favicon.ico is None
-    assert any("ico" in w for w in warnings)
+    assert any("ico" in f for f, _ in warnings)
 
 
 # --- Filename length: a byte limit, not a character limit ------------------
@@ -194,7 +194,7 @@ def test_overlong_asset_filename_rejected():
     """Unbounded filenames reach a stat the OS refuses to answer (ENAMETOOLONG)."""
     brand, warnings = _parse({"logo": {"onDark": "a" * 252 + ".svg"}})  # 256 bytes
     assert brand.logo.on_dark is None
-    assert any("onDark" in w and "255 bytes" in w for w in warnings)
+    assert ("logo.onDark", "filename_too_long") in warnings
 
 
 def test_asset_filename_at_the_limit_accepted():
@@ -216,4 +216,4 @@ def test_asset_filename_cap_counts_bytes_not_characters():
 
     brand, warnings = _parse({"logo": {"onDark": name}})
     assert brand.logo.on_dark is None
-    assert any("onDark" in w and "255 bytes" in w for w in warnings)
+    assert ("logo.onDark", "filename_too_long") in warnings

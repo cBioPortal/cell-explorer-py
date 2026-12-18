@@ -1,30 +1,57 @@
 """Admin CRUD endpoints for datasources and datasets."""
 
 import uuid
-from collections import Counter
+from typing import Literal
+from collections.abc import Mapping, Sequence
 from datetime import datetime, timedelta, timezone
+from urllib.parse import urlparse
 
-from fastapi import APIRouter, Depends, HTTPException, Response
-from pydantic import BaseModel
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from pydantic import BaseModel, field_validator
+from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import select
 
-from cell_explorer_api.auth.admin import require_admin
+from cell_explorer_api.auth.admin import AdminActor, require_admin
 from cell_explorer_api.db import get_db
 from cell_explorer_api.db.models import (
+    DATASOURCE_TYPE_DESCRIPTIONS,
     Collection,
     Dataset,
-    DatasetMetadata,
+    DatasetStore,
+    DatasetStoreMetadata,
     Datasource,
     DatasourceType,
     utcnow,
 )
-from cell_explorer_api.routes.datasets import _obs_columns_response
+from cell_explorer_api.db.oauth_models import McpResource
+from cell_explorer_api.routes.datasets import DEFER_FACTS, _obs_columns_response
 from cell_explorer_api.schemas.obs import ObsColumnInfo
+from cell_explorer_api.services import oauth_store, users
+from cell_explorer_api.services.value_map.view import ConstantKey, constant_keys, load_constant_terms
+from cell_explorer_api.services.dataset_stores import (
+    ACTIVE_STORE_JOIN,
+    activate_store,
+    add_store,
+    get_active_store,
+)
+from cell_explorer_api.services.lineage import load_lineage, set_lineage
 from cell_explorer_api.services.default_view import DefaultViewError, validate_default_view
-from cell_explorer_api.services.facets import resolve_facet
-from cell_explorer_api.services.metadata_harvest import harvest_and_store
+from cell_explorer_api.routes.admin_bindings import FieldBindingResponse, binding_response, obs_names
+from cell_explorer_api.services.fields import (
+    Bindings,
+    FieldDef,
+    column_tags,
+    load_all_bindings,
+    load_fields,
+    load_id_columns_for_stores,
+    load_store_bindings,
+    load_store_id_columns,
+    resolve_for_dataset,
+)
+from cell_explorer_api.services.metadata_harvest import harvest_and_store, suggest_on_activation
+from cell_explorer_api.services.store_checks import explorable_problems, not_explorable
 
 router = APIRouter(prefix="/admin", tags=["admin"], dependencies=[Depends(require_admin)])
 
@@ -51,6 +78,7 @@ class DatasourceResponse(BaseModel):
     id: str
     name: str
     type: DatasourceType
+    type_description: str
     base_url: str
     internal_base_url: str | None
     credential_ref: str | None
@@ -121,6 +149,8 @@ class DatasetCreate(BaseModel):
     chat_enabled: bool = False
     # Signed-out visitors may chat (also needs chat_enabled and is_public).
     anonymous_chat: bool = False
+    # MCP clients may read this dataset when it is private (roles still apply).
+    mcp_enabled: bool = False
 
 
 class DatasetUpdate(BaseModel):
@@ -133,7 +163,25 @@ class DatasetUpdate(BaseModel):
     default_view: dict | None = None
     chat_enabled: bool | None = None
     anonymous_chat: bool | None = None
+    mcp_enabled: bool | None = None
     collection_id: str | None = None
+    primary_status: Literal["primary", "derived"] | None = None
+    derived_from: list[str] | None = None
+
+
+class StrataTableSummary(BaseModel):
+    axes: list[str]
+    n_strata: int
+
+
+class CoarseStrataTableSummary(StrataTableSummary):
+    slug: str
+
+
+class StrataSummary(BaseModel):
+    schema_version: str | None
+    atomic: StrataTableSummary | None
+    coarse: list[CoarseStrataTableSummary]
 
 
 class DatasetMetadataAdminResponse(BaseModel):
@@ -151,6 +199,7 @@ class DatasetMetadataAdminResponse(BaseModel):
     layers: list[str]
     x_dtype: str | None
     x_encoding: str | None
+    strata: StrataSummary | None = None
     fetched_at: datetime | None
     last_attempt_at: datetime
     status: str
@@ -171,6 +220,10 @@ class DatasetAdminResponse(BaseModel):
     default_view: dict | None
     chat_enabled: bool
     anonymous_chat: bool
+    mcp_enabled: bool
+    primary_status: str
+    derived_from: list[str]
+    bindings: list[FieldBindingResponse]
     metadata: DatasetMetadataAdminResponse | None = None
 
 
@@ -194,61 +247,114 @@ class BulkRefreshResponse(BaseModel):
     results: list[RefreshResult]
 
 
-# --- Facet schemas ---
-
-
-class UnmappedColumn(BaseModel):
-    name: str
-    dataset_count: int
-
-
-class UnmappedFacetsResponse(BaseModel):
-    columns: list[UnmappedColumn]
-
-
 DEFAULT_STALE_HOURS = 24
 
 
-def _dataset_to_admin_response(
-    dataset: Dataset, metadata: DatasetMetadata | None = None
+async def _store_metadata(db: AsyncSession, store_id: uuid.UUID) -> DatasetStoreMetadata | None:
+    return (
+        await db.exec(
+            select(DatasetStoreMetadata).where(DatasetStoreMetadata.store_id == store_id)
+        )
+    ).first()
+
+
+def _metadata_response(
+    metadata: DatasetStoreMetadata | None, tags: Mapping[str, str],
+) -> DatasetMetadataAdminResponse | None:
+    """`tags` (column -> filter key) from the dataset's resolved bindings."""
+    if metadata is None:
+        return None
+    obs_columns = _obs_columns_response(metadata, tags)
+    return DatasetMetadataAdminResponse(
+        n_obs=metadata.n_obs,
+        n_vars=metadata.n_vars,
+        zarr_version=metadata.zarr_version,
+        obsm_keys=metadata.obsm_keys,
+        obs_columns=obs_columns,
+        var_columns=metadata.var_columns,
+        layers=metadata.layers,
+        x_dtype=metadata.x_dtype,
+        x_encoding=metadata.x_encoding,
+        strata=metadata.strata,
+        fetched_at=metadata.fetched_at,
+        last_attempt_at=metadata.last_attempt_at,
+        status=metadata.status,
+        error=metadata.error,
+    )
+
+
+async def _dataset_to_admin_response(
+    db: AsyncSession,
+    dataset: Dataset,
+    store: DatasetStore,
+    metadata: DatasetStoreMetadata | None,
+    fields: Sequence[FieldDef] | None = None,
+    bindings: Bindings | None = None,
+    derived_from: list[str] | None = None,
+    id_columns: Mapping[str, str] | None = None,
+    constant_terms: Mapping[ConstantKey, str] | None = None,
 ) -> DatasetAdminResponse:
+    """`fields`, `bindings` (`store`'s rows) and `derived_from` are loaded when not given."""
+    if fields is None:
+        fields = await load_fields(db)
+    if bindings is None:
+        bindings = await load_store_bindings(db, store.id)
+    if id_columns is None:
+        id_columns = await load_store_id_columns(db, store.id)
+    if derived_from is None:
+        derived_from = (await load_lineage(db, [dataset.id])).get(dataset.id, [])
+    if constant_terms is None:
+        constant_terms = await load_constant_terms(db, constant_keys(dataset.id, bindings))
+    resolved = resolve_for_dataset(metadata, bindings, fields)
     return DatasetAdminResponse(
         id=str(dataset.id),
-        datasource_id=str(dataset.datasource_id),
+        datasource_id=str(store.datasource_id),
         collection_id=str(dataset.collection_id) if dataset.collection_id else None,
         name=dataset.name,
         slug=dataset.slug,
-        path=dataset.path,
+        path=store.path,
         description=dataset.description,
         is_public=dataset.is_public,
         required_roles=dataset.required_roles,
         prompt_addendum=dataset.prompt_addendum,
-        default_view=dataset.default_view,
+        default_view=store.default_view,
         chat_enabled=dataset.chat_enabled,
         anonymous_chat=dataset.anonymous_chat,
-        metadata=(
-            DatasetMetadataAdminResponse(
-                n_obs=metadata.n_obs,
-                n_vars=metadata.n_vars,
-                zarr_version=metadata.zarr_version,
-                obsm_keys=metadata.obsm_keys,
-                obs_columns=_obs_columns_response(metadata),
-                var_columns=metadata.var_columns,
-                layers=metadata.layers,
-                x_dtype=metadata.x_dtype,
-                x_encoding=metadata.x_encoding,
-                fetched_at=metadata.fetched_at,
-                last_attempt_at=metadata.last_attempt_at,
-                status=metadata.status,
-                error=metadata.error,
-            )
-            if metadata is not None
-            else None
-        ),
+        mcp_enabled=dataset.mcp_enabled,
+        primary_status=dataset.primary_status,
+        derived_from=derived_from,
+        bindings=[
+            binding_response(r, id_columns.get(r.field), obs_names(metadata), constant_terms, dataset.id)
+            for r in resolved.values()
+        ],
+        metadata=_metadata_response(metadata, column_tags(resolved, fields)),
     )
 
 
 # --- Datasource routes ---
+
+
+async def _get_datasource_or_404(datasource_id: str, db: AsyncSession) -> Datasource:
+    try:
+        ds_uuid = uuid.UUID(datasource_id)
+    except ValueError:
+        raise HTTPException(status_code=404, detail="Datasource not found")
+    ds = await db.get(Datasource, ds_uuid)
+    if ds is None:
+        raise HTTPException(status_code=404, detail="Datasource not found")
+    return ds
+
+
+def _datasource_response(ds: Datasource) -> DatasourceResponse:
+    return DatasourceResponse(
+        id=str(ds.id),
+        name=ds.name,
+        type=ds.type,
+        type_description=DATASOURCE_TYPE_DESCRIPTIONS[ds.type],
+        base_url=ds.base_url,
+        internal_base_url=ds.internal_base_url,
+        credential_ref=ds.credential_ref,
+    )
 
 
 @router.post("/datasources", status_code=201)
@@ -260,14 +366,7 @@ async def create_datasource(
     db.add(ds)
     await db.commit()
     await db.refresh(ds)
-    return DatasourceResponse(
-        id=str(ds.id),
-        name=ds.name,
-        type=ds.type,
-        base_url=ds.base_url,
-        internal_base_url=ds.internal_base_url,
-        credential_ref=ds.credential_ref,
-    )
+    return _datasource_response(ds)
 
 
 @router.get("/datasources")
@@ -275,18 +374,7 @@ async def list_datasources(
     db: AsyncSession = Depends(get_db),
 ) -> DatasourceListResponse:
     result = await db.exec(select(Datasource).order_by(Datasource.created_at, Datasource.id))
-    datasources = [
-        DatasourceResponse(
-            id=str(ds.id),
-            name=ds.name,
-            type=ds.type,
-            base_url=ds.base_url,
-            internal_base_url=ds.internal_base_url,
-        credential_ref=ds.credential_ref,
-        )
-        for ds in result.all()
-    ]
-    return DatasourceListResponse(datasources=datasources)
+    return DatasourceListResponse(datasources=[_datasource_response(ds) for ds in result.all()])
 
 
 @router.put("/datasources/{datasource_id}")
@@ -295,13 +383,7 @@ async def update_datasource(
     payload: DatasourceUpdate,
     db: AsyncSession = Depends(get_db),
 ) -> DatasourceResponse:
-    try:
-        ds_uuid = uuid.UUID(datasource_id)
-    except ValueError:
-        raise HTTPException(status_code=404, detail="Datasource not found")
-    ds = await db.get(Datasource, ds_uuid)
-    if ds is None:
-        raise HTTPException(status_code=404, detail="Datasource not found")
+    ds = await _get_datasource_or_404(datasource_id, db)
     updates = payload.model_dump(exclude_unset=True)
     for key, value in updates.items():
         setattr(ds, key, value)
@@ -309,38 +391,27 @@ async def update_datasource(
     db.add(ds)
     await db.commit()
     await db.refresh(ds)
-    return DatasourceResponse(
-        id=str(ds.id),
-        name=ds.name,
-        type=ds.type,
-        base_url=ds.base_url,
-        internal_base_url=ds.internal_base_url,
-        credential_ref=ds.credential_ref,
-    )
+    return _datasource_response(ds)
 
 
-# --- Facet routes ---
-
-
-@router.get("/facets/unmapped")
-async def list_unmapped_columns(
+@router.delete("/datasources/{datasource_id}", status_code=204)
+async def delete_datasource(
+    datasource_id: str,
     db: AsyncSession = Depends(get_db),
-) -> UnmappedFacetsResponse:
-    """Obs columns that matched no facet definition, most common first.
-
-    An unmapped column is a dataset quietly missing a facet it should have.
-    Surfacing it is what turns "add an alias" into a decision someone can make,
-    rather than a silence nobody notices.
-    """
-    rows = (await db.exec(select(DatasetMetadata))).all()
-    counts: Counter[str] = Counter()
-    for row in rows:
-        for name in row.obs_facets or {}:
-            if resolve_facet(name) is None:
-                counts[name] += 1
-    return UnmappedFacetsResponse(
-        columns=[UnmappedColumn(name=n, dataset_count=c) for n, c in counts.most_common()]
-    )
+) -> Response:
+    ds = await _get_datasource_or_404(datasource_id, db)
+    # Stores can't exist without a datasource, so refuse rather than orphan or cascade.
+    in_use = (
+        await db.exec(
+            select(func.count()).select_from(DatasetStore).where(DatasetStore.datasource_id == ds.id)
+        )
+    ).one()
+    if in_use:
+        noun = "store" if in_use == 1 else "stores"
+        raise HTTPException(status_code=409, detail=f"Datasource still has {in_use} {noun}")
+    await db.delete(ds)
+    await db.commit()
+    return Response(status_code=204)
 
 
 # --- Dataset routes ---
@@ -351,14 +422,24 @@ async def list_datasets_admin(
     db: AsyncSession = Depends(get_db),
 ) -> DatasetAdminListResponse:
     statement = (
-        select(Dataset, DatasetMetadata)
-        .outerjoin(DatasetMetadata, DatasetMetadata.dataset_id == Dataset.id)
+        select(Dataset, DatasetStore, DatasetStoreMetadata)
+        .join(DatasetStore, ACTIVE_STORE_JOIN)
+        .outerjoin(DatasetStoreMetadata, DatasetStoreMetadata.store_id == DatasetStore.id)
         .order_by(Dataset.created_at, Dataset.id)
+        .options(*DEFER_FACTS)
     )
-    result = await db.exec(statement)
-    return DatasetAdminListResponse(
-        datasets=[_dataset_to_admin_response(d, m) for d, m in result.all()]
-    )
+    rows = (await db.exec(statement)).all()
+    fields = await load_fields(db)
+    bindings = await load_all_bindings(db, (d.id for d, _, _ in rows))
+    id_columns = await load_id_columns_for_stores(db, [s.id for _, s, _ in rows])
+    lineage = await load_lineage(db, [d.id for d, _, _ in rows])
+    terms = await load_constant_terms(
+        db, set().union(*(constant_keys(d.id, bindings[d.id]) for d, _, _ in rows)))
+    return DatasetAdminListResponse(datasets=[
+        await _dataset_to_admin_response(
+            db, d, s, m, fields, bindings[d.id], lineage.get(d.id, []), id_columns[s.id], terms)
+        for d, s, m in rows
+    ])
 
 
 @router.post("/datasets", status_code=201)
@@ -376,33 +457,42 @@ async def create_dataset(
             data["collection_id"] = uuid.UUID(data["collection_id"])
         except ValueError:
             raise HTTPException(status_code=422, detail="Invalid collection_id format")
-    if data.get("default_view") is not None:
+    default_view = data.pop("default_view")
+    if default_view is not None:
         try:
-            data["default_view"] = validate_default_view(data["default_view"])
+            default_view = validate_default_view(default_view)
         except DefaultViewError as exc:
             raise HTTPException(status_code=422, detail=f"invalid default_view: {exc}")
     dataset = Dataset(**data)
     db.add(dataset)
     try:
-        await db.commit()
+        await db.flush()
     except IntegrityError:
         await db.rollback()
         raise HTTPException(status_code=409, detail="Dataset with this slug already exists")
+    store = await add_store(
+        db, dataset, datasource_id=dataset.datasource_id, path=dataset.path
+    )
+    store.default_view = default_view
+    await activate_store(db, dataset, store)
+    await db.commit()
     await db.refresh(dataset)
+    await db.refresh(store)
 
     # Best-effort: a store that cannot be read must not fail the catalog write.
     datasource = (
-        await db.exec(select(Datasource).where(Datasource.id == dataset.datasource_id))
+        await db.exec(select(Datasource).where(Datasource.id == store.datasource_id))
     ).one()
-    metadata = await harvest_and_store(db, dataset, datasource)
+    metadata = await harvest_and_store(db, dataset, store, datasource)
     await db.commit()
     # commit() expires every object in the session, dataset included — refresh
     # it too, or the response build below triggers an implicit lazy-load that
     # raises MissingGreenlet under the async driver.
     await db.refresh(dataset)
+    await db.refresh(store)
     await db.refresh(metadata)
 
-    return _dataset_to_admin_response(dataset, metadata)
+    return await _dataset_to_admin_response(db, dataset, store, metadata)
 
 
 @router.post("/datasets/metadata/refresh")
@@ -410,7 +500,7 @@ async def refresh_all_dataset_metadata(
     payload: BulkRefreshRequest,
     db: AsyncSession = Depends(get_db),
 ) -> BulkRefreshResponse:
-    """Re-harvest metadata for every dataset, or only the stale ones.
+    """Re-harvest the active store of every dataset, or only the stale ones.
 
     Sequential by design: catalogs hold dozens of datasets, and serial
     execution keeps the report ordered and datasource load predictable. This is
@@ -422,20 +512,22 @@ async def refresh_all_dataset_metadata(
     cutoff = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(hours=cutoff_hours)
 
     statement = (
-        select(Dataset, Datasource, DatasetMetadata)
-        .join(Datasource)
-        .outerjoin(DatasetMetadata, DatasetMetadata.dataset_id == Dataset.id)
+        select(Dataset, DatasetStore, Datasource, DatasetStoreMetadata)
+        .join(DatasetStore, ACTIVE_STORE_JOIN)
+        .join(Datasource, Datasource.id == DatasetStore.datasource_id)
+        .outerjoin(DatasetStoreMetadata, DatasetStoreMetadata.store_id == DatasetStore.id)
     )
     rows = (await db.exec(statement)).all()
 
     results: list[RefreshResult] = []
-    for dataset, datasource, metadata in rows:
+    for dataset, store, datasource, metadata in rows:
         # Every object from the bulk `rows` fetch above may have been expired
         # by a *previous* iteration's commit (below) — refresh before touching
         # any attribute, or an access on an expired object triggers an
         # implicit lazy-load that raises MissingGreenlet under the async
         # driver (see the same pattern elsewhere in this file).
         await db.refresh(dataset)
+        await db.refresh(store)
         await db.refresh(datasource)
         if metadata is not None:
             await db.refresh(metadata)
@@ -445,7 +537,7 @@ async def refresh_all_dataset_metadata(
             fresh = metadata is not None and metadata.fetched_at is not None and metadata.fetched_at > cutoff
             if fresh:
                 continue
-        row = await harvest_and_store(db, dataset, datasource)
+        row = await harvest_and_store(db, dataset, store, datasource)
         results.append(RefreshResult(slug=dataset.slug, status=row.status, error=row.error))
         # Commit after each dataset, not once at the end: a sweep spans dozens
         # of sequential harvests, and a gateway timeout or client disconnect
@@ -463,21 +555,27 @@ async def refresh_dataset_metadata(
     slug: str,
     db: AsyncSession = Depends(get_db),
 ) -> DatasetAdminResponse:
-    """Re-harvest metadata for one dataset."""
-    statement = select(Dataset, Datasource).join(Datasource).where(Dataset.slug == slug)
+    """Re-harvest the active store of one dataset."""
+    statement = (
+        select(Dataset, DatasetStore, Datasource)
+        .join(DatasetStore, ACTIVE_STORE_JOIN)
+        .join(Datasource, Datasource.id == DatasetStore.datasource_id)
+        .where(Dataset.slug == slug)
+    )
     row = (await db.exec(statement)).first()
     if row is None:
         raise HTTPException(status_code=404, detail="Dataset not found")
-    dataset, datasource = row
+    dataset, store, datasource = row
 
-    metadata = await harvest_and_store(db, dataset, datasource)
+    metadata = await harvest_and_store(db, dataset, store, datasource)
     await db.commit()
     # commit() expires every object in the session, dataset included — refresh
     # it too, or the response build below triggers an implicit lazy-load that
     # raises MissingGreenlet under the async driver (see create_dataset above).
     await db.refresh(dataset)
+    await db.refresh(store)
     await db.refresh(metadata)
-    return _dataset_to_admin_response(dataset, metadata)
+    return await _dataset_to_admin_response(db, dataset, store, metadata)
 
 
 @router.put("/datasets/{slug}")
@@ -491,57 +589,79 @@ async def update_dataset(
     if dataset is None:
         raise HTTPException(status_code=404, detail="Dataset not found")
     updates = payload.model_dump(exclude_unset=True)
+    new_status = updates.pop("primary_status", None)
+    new_parents = updates.pop("derived_from", None)
     if updates.get("collection_id") is not None:
         try:
             updates["collection_id"] = uuid.UUID(updates["collection_id"])
         except ValueError:
             raise HTTPException(status_code=422, detail="Invalid collection_id format")
-    if updates.get("default_view") is not None:
+    # The view belongs to the live store (after any path switch below).
+    set_view = "default_view" in updates
+    default_view = updates.pop("default_view", None)
+    if default_view is not None:
         try:
-            updates["default_view"] = validate_default_view(updates["default_view"])
+            default_view = validate_default_view(default_view)
         except DefaultViewError as exc:
             raise HTTPException(status_code=422, detail=f"invalid default_view: {exc}")
-    previous_path = dataset.path
-    previous_datasource_id = dataset.datasource_id
+    store = await get_active_store(db, dataset.id)
+    # The path is not a dataset field to set: a new path means a different
+    # store, so it switches the active store instead.
+    new_path = updates.pop("path", None)
+    if new_path is not None and new_path != store.path:
+        datasource = (
+            await db.exec(select(Datasource).where(Datasource.id == store.datasource_id))
+        ).one()
+        target = (
+            await db.exec(
+                select(DatasetStore).where(
+                    DatasetStore.dataset_id == dataset.id,
+                    DatasetStore.datasource_id == store.datasource_id,
+                    DatasetStore.path == new_path,
+                )
+            )
+        ).first()
+        if target is None:
+            target = await add_store(
+                db, dataset, datasource_id=store.datasource_id, path=new_path
+            )
+            # Commit before the network harvest so SQLite's write lock is not
+            # held across it.
+            await db.commit()
+            for row in (dataset, datasource, store, target):
+                await db.refresh(row)
+        # Always re-harvest the store switched to: a reused store's row may be
+        # old, or only a record of a failed attempt.
+        target_metadata = await harvest_and_store(db, dataset, target, datasource)
+        problems = explorable_problems(target_metadata)
+        # The store is kept, inactive, even when it is refused.
+        await db.commit()
+        if problems:
+            raise not_explorable(problems)
+        await db.refresh(dataset)
+        await db.refresh(target)
+        await db.refresh(target_metadata)
+        await activate_store(db, dataset, target)
+        await suggest_on_activation(db, dataset, target_metadata)
+        store = target
+
     for key, value in updates.items():
         setattr(dataset, key, value)
+    if set_view:
+        store.default_view = default_view
+        store.updated_at = utcnow()
+        db.add(store)
+    if new_status is not None or new_parents is not None:
+        await set_lineage(
+            db, dataset, new_status or dataset.primary_status, new_parents
+        )
     dataset.updated_at = utcnow()
     db.add(dataset)
     await db.commit()
     await db.refresh(dataset)
-
-    store_moved = (
-        dataset.path != previous_path
-        # Dormant until DatasetUpdate grows a datasource_id field — do not
-        # remove this clause as dead code. Once that field exists, this is
-        # what makes moving a dataset to a different datasource trigger a
-        # re-harvest; deleting it would make that future addition silently
-        # skip it.
-        or dataset.datasource_id != previous_datasource_id
-    )
-
-    if store_moved:
-        datasource = (
-            await db.exec(select(Datasource).where(Datasource.id == dataset.datasource_id))
-        ).one()
-        # The store the dataset now points at differs from the one that
-        # produced the retained values, so a failed re-harvest here must not
-        # preserve them — see store_harvest_result's clear_stale_values.
-        metadata = await harvest_and_store(
-            db, dataset, datasource, clear_stale_values=True
-        )
-        await db.commit()
-        # See the same refresh in create_dataset: commit() expires dataset too.
-        await db.refresh(dataset)
-        await db.refresh(metadata)
-    else:
-        metadata = (
-            await db.exec(
-                select(DatasetMetadata).where(DatasetMetadata.dataset_id == dataset.id)
-            )
-        ).first()
-
-    return _dataset_to_admin_response(dataset, metadata)
+    await db.refresh(store)
+    metadata = await _store_metadata(db, store.id)
+    return await _dataset_to_admin_response(db, dataset, store, metadata)
 
 
 @router.delete("/datasets/{slug}", status_code=204)
@@ -636,3 +756,113 @@ async def delete_collection(
     await db.delete(collection)
     await db.commit()
     return Response(status_code=204)
+
+
+# --- MCP resources and OAuth connections ---
+
+_LOCAL_HOSTS = {"localhost", "127.0.0.1"}
+
+
+class McpResourceCreate(BaseModel):
+    url: str
+    name: str
+
+    @field_validator("url")
+    @classmethod
+    def _absolute_https(cls, v: str) -> str:
+        try:
+            parts = urlparse(v)
+            host = parts.hostname
+        except ValueError as exc:
+            raise ValueError("url must be an absolute https URL") from exc
+        if not host or not (
+            parts.scheme == "https" or (parts.scheme == "http" and host in _LOCAL_HOSTS)
+        ):
+            raise ValueError("url must be an absolute https URL (http only for localhost)")
+        return v
+
+
+class McpResourceCreated(BaseModel):
+    id: str
+    url: str
+    name: str
+    key: str
+
+
+class McpResourceResponse(BaseModel):
+    id: str
+    url: str
+    name: str
+    created_at: datetime
+    revoked_at: datetime | None
+
+
+class McpResourceListResponse(BaseModel):
+    mcp_resources: list[McpResourceResponse]
+
+
+class GrantsRevokedResponse(BaseModel):
+    revoked: int
+
+
+@router.post("/mcp-resources", status_code=201)
+async def create_mcp_resource(
+    body: McpResourceCreate, db: AsyncSession = Depends(get_db)
+) -> McpResourceCreated:
+    """Register an MCP server. The key is returned here once and never again."""
+    existing = await oauth_store.find_mcp_resource_by_url(db, body.url)
+    if existing is not None:
+        if existing.revoked_at is None:
+            raise HTTPException(409, "An MCP resource with this URL already exists")
+        key, resource = await oauth_store.rotate_mcp_resource_key(db, existing, name=body.name)
+    else:
+        try:
+            key, resource = await oauth_store.create_mcp_resource(db, url=body.url, name=body.name)
+        except IntegrityError:
+            await db.rollback()
+            raise HTTPException(409, "An MCP resource with this URL already exists")
+    return McpResourceCreated(id=str(resource.id), url=resource.url, name=resource.name, key=key)
+
+
+@router.get("/mcp-resources")
+async def list_mcp_resources(db: AsyncSession = Depends(get_db)) -> McpResourceListResponse:
+    result = await db.exec(select(McpResource).order_by(McpResource.created_at))
+    return McpResourceListResponse(
+        mcp_resources=[
+            McpResourceResponse(
+                id=str(r.id), url=r.url, name=r.name, created_at=r.created_at, revoked_at=r.revoked_at
+            )
+            for r in result.all()
+        ]
+    )
+
+
+@router.delete("/mcp-resources/{resource_id}", status_code=204)
+async def revoke_mcp_resource(resource_id: uuid.UUID, db: AsyncSession = Depends(get_db)) -> Response:
+    resource = await db.get(McpResource, resource_id)
+    if resource is None:
+        raise HTTPException(404, "MCP resource not found")
+    if resource.revoked_at is None:
+        resource.revoked_at = utcnow()
+        db.add(resource)
+        await db.commit()
+    return Response(status_code=204)
+
+
+@router.delete("/oauth/grants/{user_sub}")
+async def revoke_user_grants(
+    user_sub: str,
+    request: Request,
+    actor: AdminActor = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+) -> GrantsRevokedResponse:
+    """End all of a user's MCP connections; their tokens stop working at once.
+
+    Superseded by ``POST /admin/users/{id}/revoke-mcp``. A stored user's revocation
+    is audited; a subject with no users row has nothing to audit against.
+    """
+    issuer = request.app.state.settings.resolved_issuer
+    account = await users._find_account(db, issuer, user_sub) if issuer else None
+    if account is not None:
+        return GrantsRevokedResponse(revoked=await users.revoke_mcp(db, actor, account.id))
+    return GrantsRevokedResponse(revoked=await oauth_store.revoke_user_grants(db, user_sub))

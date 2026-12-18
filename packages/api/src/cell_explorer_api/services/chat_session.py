@@ -15,11 +15,16 @@ from cell_explorer_agent.config import AgentConfig
 from cell_explorer_agent.llm.anthropic import AnthropicLLMClient
 from cell_explorer_agent.llm.base import LLMClient
 from cell_explorer_agent.tools import build_v1_catalog
+import structlog
 
+from cell_explorer_api import request_context
 from cell_explorer_api.auth.models import User
 from cell_explorer_api.config import Settings
-from cell_explorer_api.db.models import Dataset, Datasource
+from cell_explorer_api.db.models import Dataset, DatasetStore, DatasetStoreMetadata, Datasource
 from cell_explorer_api.services.access import user_can_access
+from cell_explorer_api.services.access_report import needs_roles
+from cell_explorer_api.services.descriptors import effective_descriptors
+from cell_explorer_api.services.dataset_stores import ACTIVE_STORE_JOIN, store_fetch_url
 from cell_explorer_api.services.credentials import (
     CredentialError,
     credential_to_headers,
@@ -29,6 +34,8 @@ from cell_explorer_api.services.zarr_adapter import (
     AnnDataZarrAccess,
     StrataZarrAccess,
 )
+
+log = structlog.get_logger(__name__)
 
 # Heavy imports deferred to call time (via module-level import that can be patched in tests)
 from zarr_access import AnnDataStore, StrataStore, ZarrStore
@@ -43,14 +50,20 @@ from zarr_access import AnnDataStore, StrataStore, ZarrStore
 # dev). Stale entries accumulate on edits but the leak is bounded by edit
 # frequency and dataset count.
 #
+# A metadata refresh changes the stored descriptors without bumping
+# updated_at, so the key also carries the store id and the effective
+# x_value_type (the only descriptor that reaches the context).
+#
 # See issue #101.
-_dataset_ctx_cache: dict[tuple[str, datetime], DatasetContext] = {}
+_dataset_ctx_cache: dict[tuple, DatasetContext] = {}
 
 
 async def _build_dataset_context_cached(
     adapter: AnnDataZarrAccess,
     *,
     dataset: Dataset,
+    store_id: object = None,
+    x_value_type: str = "unknown",
 ) -> DatasetContext:
     """Cached wrapper around build_dataset_context.
 
@@ -60,7 +73,7 @@ async def _build_dataset_context_cached(
     DatasetContext means subsequent requests for the same Dataset row pay
     only the cost of opening the zarr store, not the per-column reads.
     """
-    key = (dataset.slug, dataset.updated_at)
+    key = (dataset.slug, dataset.updated_at, store_id, x_value_type)
     if key not in _dataset_ctx_cache:
         _dataset_ctx_cache[key] = await build_dataset_context(
             adapter,
@@ -68,6 +81,7 @@ async def _build_dataset_context_cached(
             name=dataset.name,
             description=dataset.description or "",
             prompt_addendum=dataset.prompt_addendum,
+            x_value_type=x_value_type,
         )
     return _dataset_ctx_cache[key]
 
@@ -96,6 +110,22 @@ class ChatDisabledError(ChatSessionError):
     """Raised when chat is not enabled for the requested dataset."""
 
 
+async def _resolve_chat_target(
+    dataset_slug: str, db: AsyncSession
+) -> tuple[Dataset, DatasetStore, Datasource]:
+    """The dataset with its active store and that store's datasource."""
+    stmt = (
+        select(Dataset, DatasetStore, Datasource)
+        .join(DatasetStore, ACTIVE_STORE_JOIN)
+        .join(Datasource, Datasource.id == DatasetStore.datasource_id)
+        .where(Dataset.slug == dataset_slug)
+    )
+    row = (await db.exec(stmt)).first()
+    if row is None:
+        raise DatasetNotFoundError(f"dataset {dataset_slug!r} not found")
+    return row
+
+
 async def assert_chat_access(
     *,
     user: User,
@@ -111,18 +141,21 @@ async def assert_chat_access(
     Used by the cheap endpoints (/threads, /threads/{id}, DELETE) that
     need the same authorization but don't need a working LLM session.
 
-    Returns the resolved Dataset (with datasource attached) for use as
-    an FK target.
+    Returns the resolved Dataset for use as an FK target.
     """
-    stmt = select(Dataset, Datasource).join(Datasource).where(Dataset.slug == dataset_slug)
-    result = await db.exec(stmt)
-    row = result.first()
-    if row is None:
-        raise DatasetNotFoundError(f"dataset {dataset_slug!r} not found")
-    dataset, datasource = row
-    dataset.datasource = datasource
+    dataset, _store, _datasource = await _gated_chat_target(
+        user=user, dataset_slug=dataset_slug, db=db
+    )
+    return dataset
 
+
+async def _gated_chat_target(
+    *, user: User, dataset_slug: str, db: AsyncSession
+) -> tuple[Dataset, DatasetStore, Datasource]:
+    dataset, store, datasource = await _resolve_chat_target(dataset_slug, db)
+    request_context.note_dataset(dataset.slug)
     if not user_can_access(dataset, user=user):
+        request_context.note_denial(f"private: {needs_roles(dataset)}")
         roles = ", ".join(dataset.required_roles) if dataset.required_roles else "(none)"
         raise AccessDeniedError(
             f"insufficient permissions for {dataset_slug!r}; required roles: {roles}"
@@ -133,7 +166,7 @@ async def assert_chat_access(
             f"chat is not enabled for dataset {dataset_slug!r}"
         )
 
-    return dataset
+    return dataset, store, datasource
 
 
 async def make_chat_agent(
@@ -149,26 +182,26 @@ async def make_chat_agent(
     agent_config = agent_config or AgentConfig()
 
     # 1, 2, 2.5: dataset lookup + access check + chat-enabled gate
-    dataset = await assert_chat_access(user=user, dataset_slug=dataset_slug, db=db)
-    datasource = dataset.datasource
-    assert datasource is not None  # assert_chat_access attaches it
+    dataset, store, datasource = await _gated_chat_target(
+        user=user, dataset_slug=dataset_slug, db=db
+    )
 
     # 3. Mint credentials (private only) and compute URL + headers.
     # Server-side fetches must use fetch_base_url (internal_base_url || base_url)
     # because the API and the client may have different network views of the
     # datasource (docker-compose: container-network hostname vs host-port URL).
-    # The credential token (if any) is signed for the dataset path, not the URL,
+    # The credential token (if any) is signed for the store path, not the URL,
     # so the same token works regardless of which URL fetches it.
     if dataset.is_public:
-        url = f"{datasource.fetch_base_url}/{dataset.path}"
+        url = store_fetch_url(datasource, store)
         headers: dict[str, str] = {}
     else:
         try:
-            credential = mint_credentials(datasource, dataset.path)
+            credential = mint_credentials(datasource, store.path)
             headers = credential_to_headers(credential)
         except CredentialError as exc:
             raise CredentialMintError(str(exc)) from exc
-        url = f"{datasource.fetch_base_url}/{dataset.path}"
+        url = store_fetch_url(datasource, store)
 
     # 4. Open the zarr stack
     try:
@@ -176,13 +209,30 @@ async def make_chat_agent(
         anndata = await AnnDataStore.open(zarr_store)
         strata_store = await StrataStore.open(zarr_store)
     except Exception as exc:
+        log.warning(
+            "dataset.open_failed",
+            ds=dataset.slug, path=store.path, error=f"{type(exc).__name__}: {exc}"[:500],
+        )
         raise ZarrUnreachableError(str(exc)) from exc
 
-    adapter = AnnDataZarrAccess(anndata, zarr_store=zarr_store)
+    meta = await db.get(DatasetStoreMetadata, store.id)
+    descriptors = effective_descriptors(
+        meta.descriptors if meta else None, store.descriptor_overrides or {}
+    )
+    adapter = AnnDataZarrAccess(
+        anndata,
+        zarr_store=zarr_store,
+        gene_symbol_column=descriptors["gene_symbol_column"],
+    )
     strata_adapter = StrataZarrAccess(strata_store)
 
-    # 5. Build DatasetContext + tool catalog (ctx is cached per (slug, updated_at))
-    ctx = await _build_dataset_context_cached(adapter, dataset=dataset)
+    # 5. Build DatasetContext + tool catalog (ctx is cached per slug, updated_at, store, value type)
+    ctx = await _build_dataset_context_cached(
+        adapter,
+        dataset=dataset,
+        store_id=store.id,
+        x_value_type=descriptors["x_value_type"],
+    )
     # Only register the strata-powered tool if the dataset has coarse tables.
     # Empty -> pass None so the LLM only sees the X-scan compare_groups.
     strata_for_catalog = strata_adapter if strata_adapter.coarse_slugs() else None

@@ -1,6 +1,5 @@
 """Authentication endpoints."""
 
-import logging
 import re
 import secrets
 import time
@@ -10,19 +9,23 @@ import jwt as _jwt
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import RedirectResponse
 from sqlmodel.ext.asyncio.session import AsyncSession
+import structlog
 
+from cell_explorer_api import request_context
 from cell_explorer_api.auth.anonymous import ANON_COOKIE, anon_id_from_cookie
 from cell_explorer_api.auth.dependencies import require_auth
 from cell_explorer_api.db import get_db
+from cell_explorer_api.services import users
 from cell_explorer_api.services.threads import claim_anonymous
 from cell_explorer_api.auth.oidc import OidcClient
 from cell_explorer_api.auth.models import User
 
-logger = logging.getLogger(__name__)
-
+log = structlog.get_logger(__name__)
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 _LOCALHOST_REDIRECT_RE = re.compile(r"^http://(localhost|127\.0\.0\.1):\d{1,5}(/.*)?$")
+# The one API path login may return to: the MCP consent page (request ids are token_urlsafe).
+_CONSENT_NEXT_RE = re.compile(r"/api/oauth/consent\?request=[A-Za-z0-9_-]+")
 _CLI_STATE_EXP_SECONDS = 600  # 10 minutes
 _LOGIN_FLOW_COOKIE_MAX_AGE = 600
 # Set by logout so the next login asks which account to use. Long enough to
@@ -72,8 +75,11 @@ def _safe_next_path(next_path: str | None) -> str:
 
     Only a path is accepted, never a URL: anything that a browser could resolve to another
     origin (``//host``, ``/\\host``, a scheme) falls back to the index page, so the parameter
-    cannot be used as an open redirect. API paths fall back too, since they are not pages.
+    cannot be used as an open redirect. API paths fall back too, since they are not pages,
+    except the MCP sign-in consent page for a pending request.
     """
+    if _CONSENT_NEXT_RE.fullmatch(next_path or ""):
+        return next_path
     if (
         not next_path
         or not next_path.startswith("/")
@@ -255,7 +261,7 @@ async def callback(request: Request, code: str, state: str, db: AsyncSession = D
             user = oidc.decode_token(tokens["access_token"])
             await claim_anonymous(db, anon_id=anon_id, user_sub=user.sub)
         except Exception:
-            logger.warning("Could not move anonymous conversations on sign-in", exc_info=True)
+            log.warning("auth.anonymous_conversations_move_failed", exc_info=True)
         response.delete_cookie(ANON_COOKIE, path="/api")
     response.delete_cookie("cce_state", path="/api/auth")
     response.delete_cookie("cce_next", path="/api/auth")
@@ -283,7 +289,7 @@ async def logout(request: Request):
         try:
             await oidc.end_session(refresh_token)
         except Exception:
-            logger.warning("Could not end the provider session on logout", exc_info=True)
+            log.warning("auth.provider_logout_failed", exc_info=True)
     response = Response(status_code=200)
     _clear_token_cookies(response)
     response.set_cookie(
@@ -311,11 +317,13 @@ async def refresh(request: Request):
     _require_auth_enabled(request)
     refresh_token = request.cookies.get("cce_refresh")
     if not refresh_token:
+        request_context.note_denial("not signed in")
         raise HTTPException(status_code=401, detail="No refresh cookie")
     oidc: OidcClient = request.app.state.oidc
     try:
         tokens = await oidc.refresh_token(refresh_token)
     except Exception:
+        request_context.note_denial("not signed in")
         raise HTTPException(status_code=401, detail="Refresh failed")
     response = Response(status_code=204)
     _set_token_cookies(
@@ -337,12 +345,19 @@ async def token_exchange(request: Request):
     if not access_token:
         return Response(status_code=400, content="accessToken required")
     try:
-        user = oidc.decode_token(access_token)
+        token_user = oidc.decode_token(access_token)
     except Exception:
+        request_context.note_denial("not signed in")
         return Response(status_code=401, content="Invalid token")
+    settings = request.app.state.settings
+    try:
+        user = await users.resolve_person(request.app.state.db_engine, settings, token_user)
+    except users.AccountDisabled:
+        request_context.note_denial("account disabled")
+        raise HTTPException(status_code=403, detail="account_disabled")
+    request_context.note_user(str(user.id) if user.id else None)
     response = Response(status_code=200)
     defaults = _cookie_defaults(request)
-    settings = request.app.state.settings
     response.set_cookie("cce_access", access_token, max_age=settings.access_cookie_max_age, **defaults)
     response.body = user.model_dump_json().encode()
     response.media_type = "application/json"

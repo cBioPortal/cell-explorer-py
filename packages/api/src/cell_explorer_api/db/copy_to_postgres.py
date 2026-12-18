@@ -1,9 +1,12 @@
 """Copy a SQLite catalog into an empty Postgres database migrated to the same revision.
 
 One-off move of a deployment's catalog off SQLite. Every table is copied in
-foreign-key order with its ids unchanged (all primary keys are UUIDs, so no
-sequences need resetting), then read back and compared row by row. The copy
+foreign-key order with its ids unchanged (integer primary keys, such as
+reference_releases.id, get their Postgres sequence moved past the copied ids),
+then read back and compared row by row. The copy
 is one transaction: on any failure nothing is written, and it can be re-run.
+Tables a migration seeds (the default filters) are replaced by the source's
+rows, so a freshly migrated target still counts as empty.
 
 Usage:
     cd packages/api
@@ -20,7 +23,7 @@ import os
 import sys
 from pathlib import Path
 
-from sqlalchemy import Table, func, insert, select, text
+from sqlalchemy import Integer, Table, func, insert, select, text
 from sqlalchemy.ext.asyncio import AsyncConnection
 from sqlmodel import SQLModel
 
@@ -28,6 +31,8 @@ from cell_explorer_api.db import create_engine
 from cell_explorer_api.db import models  # noqa: F401 — register tables
 
 BATCH_SIZE = 500
+# Tables `alembic upgrade head` fills with default rows; the source's rows replace them.
+SEEDED = {"fields", "filters", "reference_releases"}
 
 
 class CopyError(Exception):
@@ -76,6 +81,18 @@ async def _orphans(conn: AsyncConnection) -> list[str]:
     return found
 
 
+async def _reset_sequence(conn: AsyncConnection, table: Table) -> None:
+    """Move a single integer primary key's serial sequence past the copied ids."""
+    pk = list(table.primary_key.columns)
+    if len(pk) != 1 or not isinstance(pk[0].type, Integer):
+        return
+    await conn.execute(text(
+        f"SELECT setval(pg_get_serial_sequence('{table.name}', '{pk[0].name}'), "
+        f"COALESCE((SELECT MAX({pk[0].name}) FROM {table.name}), 1), "
+        f"(SELECT COUNT(*) > 0 FROM {table.name}))"
+    ))
+
+
 async def copy(sqlite_url: str, postgres_url: str) -> dict[str, int]:
     """Copy every table; return the row count per table."""
     source_engine = create_engine(sqlite_url)
@@ -88,12 +105,19 @@ async def copy(sqlite_url: str, postgres_url: str) -> dict[str, int]:
                     f"revision mismatch: source {source_rev}, target {target_rev}; "
                     "run `alembic upgrade head` against both first"
                 )
-            not_empty = [t.name for t in _tables() if await _count(target, t)]
+            not_empty = [
+                t.name for t in _tables() if t.name not in SEEDED and await _count(target, t)
+            ]
             if not_empty:
                 raise CopyError(f"target tables are not empty: {', '.join(not_empty)}")
             orphans = await _orphans(source)
             if orphans:
                 raise CopyError("source has orphaned rows:\n  " + "\n  ".join(orphans))
+
+            # Children first, so a seeded table's rows go before the ones they point at.
+            for table in reversed(_tables()):
+                if table.name in SEEDED:
+                    await target.execute(table.delete())
 
             counts = {}
             for table in _tables():
@@ -103,6 +127,7 @@ async def copy(sqlite_url: str, postgres_url: str) -> dict[str, int]:
                 if await _rows(target, table) != rows:
                     raise CopyError(f"{table.name}: rows read back from Postgres differ")
                 counts[table.name] = len(rows)
+                await _reset_sequence(target, table)
             return counts
     finally:
         await source_engine.dispose()

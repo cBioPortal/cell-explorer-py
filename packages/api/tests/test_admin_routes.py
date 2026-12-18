@@ -8,8 +8,11 @@ from sqlmodel import SQLModel
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from cell_explorer_api.config import Settings
-from cell_explorer_api.db.models import Datasource, DatasourceType
+from cell_explorer_api.db.models import (
+    DATASOURCE_TYPE_DESCRIPTIONS, Dataset, DatasetFieldBinding, Datasource, DatasourceType,
+)
 from cell_explorer_api.main import create_app
+from cell_explorer_api.services.dataset_stores import get_active_store
 
 API_KEY = "test-admin-key"
 AUTH_HEADER = {"Authorization": f"Bearer {API_KEY}"}
@@ -25,11 +28,14 @@ def app():
 
 
 @pytest_asyncio.fixture()
-async def ready_app(app):
-    """App with tables created."""
+async def ready_app(app, seed_filters):
+    """App with tables created and the default filters seeded."""
     engine = create_async_engine("sqlite+aiosqlite://")
     async with engine.begin() as conn:
         await conn.run_sync(SQLModel.metadata.create_all)
+    async with AsyncSession(engine) as session:
+        seed_filters(session)
+        await session.commit()
     app.state.db_engine = engine
     return app
 
@@ -70,6 +76,7 @@ def test_create_datasource(ready_app):
     data = response.json()
     assert data["name"] == "New CDN"
     assert data["type"] == "s3_cloudfront"
+    assert data["type_description"] == "S3 behind CloudFront. Private datasets get signed cookies."
     assert "id" in data
 
 
@@ -89,6 +96,7 @@ def test_create_datasource_with_internal_base_url(ready_app):
     data = response.json()
     assert data["base_url"] == "http://localhost:8002"
     assert data["internal_base_url"] == "http://zarr-server:8000"
+    assert data["type_description"] == "HTTP server behind a token proxy. Private datasets get a signed JWT."
 
 
 def test_update_datasource_internal_base_url(seeded_app):
@@ -110,6 +118,8 @@ def test_list_datasources(seeded_app):
     data = response.json()
     assert len(data["datasources"]) == 1
     assert data["datasources"][0]["name"] == "Test CDN"
+    source = data["datasources"][0]
+    assert source["type_description"] == DATASOURCE_TYPE_DESCRIPTIONS[DatasourceType(source["type"])]
 
 
 def test_update_datasource(seeded_app):
@@ -122,6 +132,49 @@ def test_update_datasource(seeded_app):
     )
     assert response.status_code == 200
     assert response.json()["name"] == "Updated CDN"
+    assert response.json()["type_description"]
+
+
+def test_delete_datasource(seeded_app):
+    ds_id = seeded_app.state.test_datasource_id
+    client = TestClient(seeded_app)
+    response = client.delete(f"/api/admin/datasources/{ds_id}", headers=AUTH_HEADER)
+    assert response.status_code == 204
+    listed = client.get("/api/admin/datasources", headers=AUTH_HEADER).json()
+    assert listed["datasources"] == []
+
+
+@pytest.mark.parametrize(
+    ("slugs", "detail"),
+    [(("one",), "Datasource still has 1 store"), (("one", "two"), "Datasource still has 2 stores")],
+)
+def test_delete_datasource_in_use_is_refused(seeded_app, slugs, detail):
+    ds_id = seeded_app.state.test_datasource_id
+    client = TestClient(seeded_app)
+    for slug in slugs:
+        created = client.post(
+            "/api/admin/datasets",
+            json={"datasource_id": ds_id, "name": slug, "slug": slug, "path": f"{slug}.zarr", "is_public": True},
+            headers=AUTH_HEADER,
+        )
+        assert created.status_code == 201, created.text
+    response = client.delete(f"/api/admin/datasources/{ds_id}", headers=AUTH_HEADER)
+    assert response.status_code == 409
+    assert response.json()["detail"] == detail
+    assert len(client.get("/api/admin/datasources", headers=AUTH_HEADER).json()["datasources"]) == 1
+    assert client.get("/api/datasets/one").status_code == 200
+
+
+@pytest.mark.parametrize("ds_id", ["00000000-0000-0000-0000-000000000000", "not-a-uuid"])
+def test_delete_datasource_not_found(ready_app, ds_id):
+    client = TestClient(ready_app)
+    response = client.delete(f"/api/admin/datasources/{ds_id}", headers=AUTH_HEADER)
+    assert response.status_code == 404
+
+
+def test_every_datasource_type_has_a_description():
+    for member in DatasourceType:
+        assert DATASOURCE_TYPE_DESCRIPTIONS[member].strip()
 
 
 def test_admin_requires_auth(ready_app):
@@ -497,3 +550,82 @@ def test_admin_put_sets_anonymous_chat(seeded_app):
     )
     assert response.status_code == 200, response.text
     assert response.json()["anonymous_chat"] is True
+
+
+def test_admin_dataset_includes_bindings(seeded_app):
+    import asyncio
+    from datetime import datetime, timezone
+
+    from sqlmodel import select
+
+    from factories import make_dataset
+
+    async def _seed():
+        async with AsyncSession(seeded_app.state.db_engine) as session:
+            ds = (await session.exec(select(Datasource))).first()
+            facts = {"dtype": "categorical", "cardinality": 3, "values": ["a"]}
+            await make_dataset(
+                session, datasource=ds, name="M", slug="m",
+                is_public=True,
+                metadata=dict(
+                    status="ok", n_obs=1, n_vars=1, zarr_version=3,
+                    obsm_keys=[], obs_columns=[], var_columns=[], layers=[],
+                    fetched_at=datetime.now(timezone.utc).replace(tzinfo=None),
+                    obs_facets={"cell_type": facts, "author_cell_type": facts},
+                ),
+            )
+            m = (await session.exec(select(Dataset).where(Dataset.slug == "m"))).one()
+            session.add(DatasetFieldBinding(
+                store_id=(await get_active_store(session, m.id)).id,
+                field_key="cell_type", source_column="author_cell_type"))
+            await session.commit()
+
+    asyncio.run(_seed())
+    res = TestClient(seeded_app).get("/api/admin/datasets", headers=AUTH_HEADER)
+    assert res.status_code == 200
+    body = res.json()["datasets"][0]
+    binding = next(b for b in body["bindings"] if b["field"] == "cell_type")
+    assert (binding["state"], binding["column"]) == ("column", "author_cell_type")
+    cols = {c["name"]: c for c in body["metadata"]["obs_columns"]}
+    assert cols["author_cell_type"]["facet"] == "cell_type"
+    assert cols["cell_type"]["facet"] is None
+
+
+def test_admin_dataset_list_does_not_load_value_facts(seeded_app, monkeypatch):
+    """Value facts can be large and the admin list never uses them: the query defers them."""
+    import asyncio
+    from datetime import datetime, timezone
+
+    from sqlalchemy import inspect
+    from sqlmodel import select
+
+    from cell_explorer_api.routes import admin as routes
+    from factories import make_dataset
+
+    async def _seed():
+        async with AsyncSession(seeded_app.state.db_engine) as session:
+            ds = (await session.exec(select(Datasource))).first()
+            await make_dataset(
+                session, datasource=ds, name="M", slug="m", is_public=True,
+                metadata=dict(
+                    status="ok", n_obs=1, n_vars=1, zarr_version=3,
+                    obsm_keys=[], obs_columns=[], var_columns=[], layers=[],
+                    fetched_at=datetime.now(timezone.utc).replace(tzinfo=None),
+                    value_facts={"cell_type": {"values": ["SECRET-VALUE"]}},
+                ),
+            )
+            await session.commit()
+
+    asyncio.run(_seed())
+    seen = []
+    original = routes._dataset_to_admin_response
+
+    async def spy(db, dataset, store, metadata, *args, **kwargs):
+        if metadata is not None:
+            seen.append(inspect(metadata).unloaded)
+        return await original(db, dataset, store, metadata, *args, **kwargs)
+
+    monkeypatch.setattr(routes, "_dataset_to_admin_response", spy)
+    res = TestClient(seeded_app).get("/api/admin/datasets", headers=AUTH_HEADER)
+    assert res.status_code == 200, res.text
+    assert seen and all("value_facts" in unloaded for unloaded in seen)
