@@ -24,7 +24,7 @@ from cell_explorer_api.db.models import (
 )
 from cell_explorer_api.reference.fields import ORGANISM_LABELS, field_reference
 from cell_explorer_api.services.fields import (
-    FieldDef, Resolved, load_store_bindings, resolve_for_dataset,
+    IDENTIFIER_FIELDS, FieldDef, Resolved, load_store_bindings, resolve_for_dataset,
 )
 
 HISTORY_ROWS_PER_BATCH = 20
@@ -102,7 +102,7 @@ def mapped_fields(resolved: Mapping[str, Resolved], fields: Sequence[FieldDef]) 
     out = []
     for f in fields:
         r = resolved.get(f.key)
-        if f.kind == "schema" and r is not None and r.problem is None and (
+        if f.kind == "schema" and f.key not in IDENTIFIER_FIELDS and r is not None and r.problem is None and (
                 r.column is not None or r.constant is not None):
             out.append(f)
     return out

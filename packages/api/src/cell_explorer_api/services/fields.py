@@ -32,7 +32,7 @@ from cell_explorer_api.db.models import (
 from cell_explorer_api.services.dataset_stores import ACTIVE_STORE_JOIN
 
 # (key, label, canonical). The fixed schema fields, seeded by the fields migration
-# (which freezes its own copy). Only `is_primary` has a canonical other than its key.
+# (which freezes its own copy). Only `is_primary` has a canonical other than its key (and never auto-binds).
 SCHEMA_FIELDS: tuple[tuple[str, str, str], ...] = (
     ("tissue", "Tissue", "tissue"),
     ("cell_type", "Cell type", "cell_type"),
@@ -43,7 +43,16 @@ SCHEMA_FIELDS: tuple[tuple[str, str, str], ...] = (
     ("sex", "Sex", "sex"),
     ("development_stage", "Development stage", "development_stage"),
     ("is_primary", "Is primary data", "is_primary_data"),
+    ("donor_id", "Donor ID", "donor_id"),
+    ("sample_id", "Sample ID", "sample_id"),
 )
+
+# Free-text identifiers: never mapped to ontology terms.
+IDENTIFIER_FIELDS: tuple[str, ...] = ("donor_id", "sample_id")
+
+# Fields that bind only explicitly: their canonical is a CELLxGENE column name we
+# never detect implicitly.
+NO_AUTO_FIELDS: frozenset[str] = frozenset({"is_primary"})
 
 # Above this many distinct values a column is not a usable filter, and shipping
 # its values would dominate the catalogue response.
@@ -232,6 +241,9 @@ def resolve_bindings(
 
     for f in fields:
         if f.key in bindings:
+            continue
+        if f.key in NO_AUTO_FIELDS:
+            result[f.key] = Resolved(f.key, "auto", None, None, None, None)
             continue
         facts = by_name.get(f.canonical)
         if (

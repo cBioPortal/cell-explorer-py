@@ -225,6 +225,18 @@ async def test_harmonised(seeded):
     assert c.missing == {"explorable": [], "described": [], "harmonised": []}
 
 
+async def test_identifier_fields_do_not_change_level(seeded):
+    md = _metadata()
+    md["obs_columns"] = [*md["obs_columns"], "donor_id"]
+    md["obs_facets"] = {**md["obs_facets"],
+                        "donor_id": {"dtype": "categorical", "cardinality": 2, "values": ["D1", "D2"]}}
+    bound = {**{k: (k, None) for k in VALUES}, "donor_id": ("donor_id", None)}
+    slug, _ = await _make(seeded, "donor-bound", metadata=md, bindings=bound,
+                          confirm=tuple(VALUES))
+    c = await _run(seeded, slug)
+    assert c.level == "harmonised"
+
+
 async def test_deprecated_blocks_harmonised(seeded):
     slug, _ = await _make(seeded, "c-dep", confirm=tuple(VALUES), deprecate=("cell_type",))
     c = await _run(seeded, slug)

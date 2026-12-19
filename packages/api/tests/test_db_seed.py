@@ -20,7 +20,7 @@ async def test_seed_inserts_default_filters_once(tmp_path):
     await engine.dispose()
     assert [r.key for r in rows] == ["tissue", "cell_type", "disease", "assay"]
     assert fields["tissue"].suggested == ["organ", "tissue_site"]
-    assert len(fields) == 9
+    assert len(fields) == 11
 
 
 @pytest.mark.asyncio

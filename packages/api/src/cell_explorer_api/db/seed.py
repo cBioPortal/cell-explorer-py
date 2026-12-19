@@ -27,7 +27,9 @@ def add_default_filters(session: AsyncSession) -> None:
     The caller commits.
     """
     suggested = {key: names for key, _, _, _, names in _load_migration("e3a9c7f1b2d4").SEED_FILTERS}
-    for key, label, canonical in _load_migration("b8e2f4a6c1d3").SEED_FIELDS:
+    fields = (*_load_migration("b8e2f4a6c1d3").SEED_FIELDS,
+              *_load_migration("e5a1c3b7d9f2").NEW_FIELDS)
+    for key, label, canonical in fields:
         session.add(Field(key=key, label=label, kind="schema", canonical=canonical,
                           suggested=suggested.get(key, [])))
     for key, _, order, _, _ in _load_migration("e3a9c7f1b2d4").SEED_FILTERS:
