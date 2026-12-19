@@ -47,12 +47,17 @@ def _old_db(tmp_path):
     return db, url
 
 
-def test_schema_fields_match_the_frozen_migration_copy():
-    path = API_ROOT / "alembic/versions/b8e2f4a6c1d3_fields.py"
-    spec = importlib.util.spec_from_file_location("fields_migration", path)
+def _load_migration(name):
+    spec = importlib.util.spec_from_file_location(name, API_ROOT / f"alembic/versions/{name}.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    assert module.SEED_FIELDS == SCHEMA_FIELDS
+    return module
+
+
+def test_schema_fields_match_the_frozen_migration_copies():
+    seed = _load_migration("b8e2f4a6c1d3_fields").SEED_FIELDS
+    added = _load_migration("e5a1c3b7d9f2_add_identifier_fields").NEW_FIELDS
+    assert seed + added == SCHEMA_FIELDS
 
 
 def test_filters_become_fields(tmp_path):

@@ -31,8 +31,8 @@ FILTERS = (
     fd("assay", 40),
 )
 OTHERS = (
-    fd("cancer_type"), fd("development_stage"), fd("is_primary", canonical="is_primary_data"),
-    fd("organism"), fd("sex"),
+    fd("cancer_type"), fd("development_stage"), fd("donor_id"),
+    fd("is_primary", canonical="is_primary_data"), fd("organism"), fd("sample_id"), fd("sex"),
 )
 FIELDS = FILTERS + OTHERS
 # Disease turned off.
@@ -247,12 +247,13 @@ async def test_load_fields_orders_filters_then_other_fields_by_key(filter_db):
     fields = await load_fields(filter_db)
     assert [f.key for f in fields] == [
         "grade", "tissue", "cell_type", "disease", "assay",
-        "cancer_type", "development_stage", "is_primary", "organism", "sex",
+        "cancer_type", "development_stage", "donor_id", "is_primary", "organism",
+        "sample_id", "sex",
     ]
     assert fields[0] == FieldDef("grade", "Grade", "custom", "grade", ("tumour_grade",), 5, False)
     assert fields[1] == FieldDef("tissue", "Tissue", "schema", "tissue",
                                  ("organ", "tissue_site"), 10, True)
-    assert fields[-2] == FieldDef("organism", "Organism", "schema", "organism", (), None, False)
+    assert fields[-3] == FieldDef("organism", "Organism", "schema", "organism", (), None, False)
 
 
 async def test_load_bindings(filter_db):

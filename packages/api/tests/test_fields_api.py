@@ -65,7 +65,7 @@ def test_list_puts_filters_first(client):
     res = client.get("/api/admin/fields", headers=AUTH)
     assert res.status_code == 200
     assert _keys(res) == ["tissue", "cell_type", "disease", "assay", "cancer_type",
-                          "development_stage", "is_primary", "organism", "sex"]
+                          "development_stage", "donor_id", "is_primary", "organism", "sample_id", "sex"]
     first = res.json()["fields"][0]
     assert first == {
         "key": "tissue", "label": "Tissue", "kind": "schema", "canonical": "tissue",
